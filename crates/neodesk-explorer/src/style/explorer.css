@@ -1094,6 +1094,14 @@ window.explorer dropdown popover listview > row {
   min-height: 28px;
 }
 
+window.explorer dropdown popover listview > row > box {
+  border-spacing: 12px;
+}
+
+window.explorer dropdown popover listview > row image {
+  margin-left: 12px;
+}
+
 window.explorer dropdown popover listview > row:hover,
 window.explorer dropdown popover listview > row:selected {
   background: var(--MenuFlyoutItemBackgroundPointerOver);

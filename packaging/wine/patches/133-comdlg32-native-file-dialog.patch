@@ -42,7 +42,7 @@ index b311565..d90d957 100644
  		actctx.cbSize = sizeof(actctx);
  		actctx.hModule = COMDLG32_hInstance;
 diff --git a/dlls/comdlg32/filedlg.c b/dlls/comdlg32/filedlg.c
-index de7e938..d70e476 100644
+index de7e938..d16c670 100644
 --- a/dlls/comdlg32/filedlg.c
 +++ b/dlls/comdlg32/filedlg.c
 @@ -62,6 +62,7 @@
@@ -53,7 +53,7 @@ index de7e938..d70e476 100644
  #include "cderr.h"
  #include "shellapi.h"
  #include "shlobj.h"
-@@ -532,6 +533,433 @@ static void init_filedlg_infoA(OPENFILENAMEA *ofn, FileOpenDlgInfos *info)
+@@ -532,11 +533,490 @@ static void init_filedlg_infoA(OPENFILENAMEA *ofn, FileOpenDlgInfos *info)
   *
   * Call GetFileName95 with this structure and clean the memory.
   */
@@ -85,9 +85,7 @@ index de7e938..d70e476 100644
 +
 +    if (flags & (OFN_ENABLEHOOK | OFN_ENABLETEMPLATE | OFN_ENABLETEMPLATEHANDLE))
 +        return FALSE;
-+    /* Legacy Win3.1 space-delimited multiselect requires 8.3 short paths; keep built-in dialog. */
-+    if ((flags & OFN_ALLOWMULTISELECT) && !(flags & OFN_EXPLORER))
-+        return FALSE;
++
 +
 +    memset(&req, 0, sizeof(req));
 +    req.owner = info->unicode ? ofnW->hwndOwner : ofnA->hwndOwner;
@@ -210,6 +208,7 @@ index de7e938..d70e476 100644
 +
 +    req.title = title_w;
 +    req.initial_folder = init_dir_w;
++    req.default_ext = def_ext_w;
 +    req.filters = filters;
 +    req.filter_count = filter_count;
 +
@@ -266,18 +265,14 @@ index de7e938..d70e476 100644
 +                {
 +                    BOOL stripped = FALSE;
 +                    single = neodesk_strip_path_quotes(res.paths[0], &stripped);
-+                    if (single && !res.quoted && !stripped && def_ext_w && def_ext_w[0] &&
-+                        !PathFileExistsW(single))
++                    if (single && !res.quoted && !stripped && !PathFileExistsW(single))
 +                    {
-+                        WCHAR *with_ext = neodesk_apply_save_extension(single, def_ext_w, active_spec,
-+                                                                       FALSE, FALSE);
-+                        if (with_ext && PathFileExistsW(with_ext))
++                        WCHAR *with_ext = neodesk_apply_open_extension(single, def_ext_w, active_spec);
++                        if (with_ext)
 +                        {
 +                            free(single);
 +                            single = with_ext;
 +                        }
-+                        else
-+                            free(with_ext);
 +                    }
 +                }
 +                if (!single)
@@ -367,13 +362,32 @@ index de7e938..d70e476 100644
 +                }
 +                out_flags &= ~OFN_EXTENSIONDIFFERENT;
 +                /* Multi-select: compute longest common directory prefix so selections from
-+                 * recursive search subdirectories preserve relative parent directories. */
++                 * recursive search subdirectories preserve relative parent directories.
++                 * Without OFN_EXPLORER, Windows uses space-delimited 8.3 short paths. */
 +                WCHAR sep_ch = (flags & OFN_EXPLORER) ? 0 : ' ';
++                WCHAR **pack_paths = res.paths;
++                WCHAR **short_paths = NULL;
 +                size_t dir_len, rel_off, total_w;
 +                WCHAR *outp;
 +                BOOL common_ok = TRUE;
 +
-+                lstrcpynW(target_dir, res.paths[0], ARRAY_SIZE(target_dir));
++                if (!(flags & OFN_EXPLORER))
++                {
++                    short_paths = calloc(res.path_count, sizeof(WCHAR *));
++                    if (short_paths)
++                    {
++                        for (i = 0; i < res.path_count; i++)
++                        {
++                            WCHAR sbuf[MAX_PATH];
++                            DWORD slen = GetShortPathNameW(res.paths[i], sbuf, ARRAY_SIZE(sbuf));
++                            short_paths[i] = wcsdup((slen > 0 && slen < ARRAY_SIZE(sbuf)) ? sbuf : res.paths[i]);
++                            if (!short_paths[i]) short_paths[i] = res.paths[i];
++                        }
++                        pack_paths = short_paths;
++                    }
++                }
++
++                lstrcpynW(target_dir, pack_paths[0], ARRAY_SIZE(target_dir));
 +                PathRemoveFileSpecW(target_dir);
 +                for (i = 1; i < res.path_count; i++)
 +                {
@@ -383,11 +397,11 @@ index de7e938..d70e476 100644
 +                        if (!dlen) { common_ok = FALSE; break; }
 +                        if (target_dir[dlen - 1] == '\\')
 +                        {
-+                            if (!wcsnicmp(res.paths[i], target_dir, dlen)) break;
++                            if (!wcsnicmp(pack_paths[i], target_dir, dlen)) break;
 +                            common_ok = FALSE;
 +                            break;
 +                        }
-+                        if (!wcsnicmp(res.paths[i], target_dir, dlen) && res.paths[i][dlen] == '\\')
++                        if (!wcsnicmp(pack_paths[i], target_dir, dlen) && pack_paths[i][dlen] == '\\')
 +                            break;
 +                        if (!PathRemoveFileSpecW(target_dir) || wcslen(target_dir) >= dlen)
 +                        {
@@ -400,6 +414,12 @@ index de7e938..d70e476 100644
 +
 +                if (!common_ok)
 +                {
++                    if (short_paths)
++                    {
++                        for (i = 0; i < res.path_count; i++)
++                            if (short_paths[i] != res.paths[i]) free(short_paths[i]);
++                        free(short_paths);
++                    }
 +                    MessageBoxW(req.owner, L"Selected files must be on the same drive.",
 +                                req.title ? req.title : L"Open", MB_OK | MB_ICONWARNING);
 +                    neodesk_free_chooser_result(&res);
@@ -410,10 +430,20 @@ index de7e938..d70e476 100644
 +                rel_off = (dir_len > 0 && target_dir[dir_len - 1] == '\\') ? dir_len : (dir_len + 1);
 +                total_w = dir_len + 1;
 +                for (i = 0; i < res.path_count; i++)
-+                    total_w += wcslen(res.paths[i] + rel_off) + 1;
++                    total_w += wcslen(pack_paths[i] + rel_off) + 1;
 +                total_w += 1; /* double-NUL */
 +                packed_w = calloc(total_w, sizeof(WCHAR));
-+                if (!packed_w) { *ret_out = FALSE; break; }
++                if (!packed_w)
++                {
++                    if (short_paths)
++                    {
++                        for (i = 0; i < res.path_count; i++)
++                            if (short_paths[i] != res.paths[i]) free(short_paths[i]);
++                        free(short_paths);
++                    }
++                    *ret_out = FALSE;
++                    break;
++                }
 +                outp = packed_w;
 +                memcpy(outp, target_dir, dir_len * sizeof(WCHAR));
 +                outp += dir_len;
@@ -421,7 +451,7 @@ index de7e938..d70e476 100644
 +                file_off = (WORD)(dir_len + 1);
 +                for (i = 0; i < res.path_count; i++)
 +                {
-+                    const WCHAR *rel = res.paths[i] + rel_off;
++                    const WCHAR *rel = pack_paths[i] + rel_off;
 +                    size_t rlen = wcslen(rel);
 +                    memcpy(outp, rel, rlen * sizeof(WCHAR));
 +                    outp += rlen;
@@ -429,7 +459,17 @@ index de7e938..d70e476 100644
 +                }
 +                if (flags & OFN_EXPLORER) *outp++ = 0;
 +                packed_len = (UINT)(outp - packed_w);
++                if (short_paths)
++                {
++                    for (i = 0; i < res.path_count; i++)
++                        if (short_paths[i] != res.paths[i]) free(short_paths[i]);
++                    free(short_paths);
++                }
 +            }
++
++            /* Windows 11 updates the working folder even when FNERR_BUFFERTOOSMALL is returned. */
++            if (target_dir[0] && !(flags & OFN_NOCHANGEDIR))
++                SetCurrentDirectoryW(target_dir);
 +
 +            if (info->unicode)
 +            {
@@ -446,6 +486,13 @@ index de7e938..d70e476 100644
 +                ofnW->nFileOffset = file_off;
 +                ofnW->nFileExtension = ext_off;
 +                ofnW->Flags = out_flags;
++                if (ofnW->lpstrFileTitle && ofnW->nMaxFileTitle)
++                {
++                    if (res.path_count > 1 && (flags & OFN_ALLOWMULTISELECT))
++                        ofnW->lpstrFileTitle[0] = 0;
++                    else
++                        lstrcpynW(ofnW->lpstrFileTitle, PathFindFileNameW(ofnW->lpstrFile), ofnW->nMaxFileTitle);
++                }
 +            }
 +            else
 +            {
@@ -464,10 +511,15 @@ index de7e938..d70e476 100644
 +                ofnA->nFileExtension = ext_off
 +                    ? (WORD)WideCharToMultiByte(CP_ACP, 0, packed_w, ext_off, NULL, 0, NULL, NULL) : 0;
 +                ofnA->Flags = out_flags;
++                if (ofnA->lpstrFileTitle && ofnA->nMaxFileTitle)
++                {
++                    if (res.path_count > 1 && (flags & OFN_ALLOWMULTISELECT))
++                        ofnA->lpstrFileTitle[0] = 0;
++                    else
++                        lstrcpynA(ofnA->lpstrFileTitle, PathFindFileNameA(ofnA->lpstrFile), ofnA->nMaxFileTitle);
++                }
 +            }
 +
-+            if (target_dir[0] && !(flags & OFN_NOCHANGEDIR))
-+                SetCurrentDirectoryW(target_dir);
 +            free(packed_w);
 +            COMDLG32_SetCommDlgExtendedError(0);
 +            *ret_out = TRUE;
@@ -487,12 +539,20 @@ index de7e938..d70e476 100644
  static BOOL GetFileDialog95(FileOpenDlgInfos *info, UINT dlg_type)
  {
      WCHAR *current_dir = NULL;
-@@ -545,17 +973,20 @@ static BOOL GetFileDialog95(FileOpenDlgInfos *info, UINT dlg_type)
+     unsigned int i;
+-    BOOL ret;
++    BOOL ret, handled_native;
+ 
+     /* save current directory */
+     if (info->ofnInfos->Flags & OFN_NOCHANGEDIR)
+@@ -545,21 +1025,26 @@ static BOOL GetFileDialog95(FileOpenDlgInfos *info, UINT dlg_type)
          GetCurrentDirectoryW(MAX_PATH, current_dir);
      }
  
 -    switch (dlg_type)
-+    if (!try_neodesk_ofn_dialog(info, dlg_type, &ret))
++    handled_native = try_neodesk_ofn_dialog(info, dlg_type, &ret);
++
++    if (!handled_native)
      {
 -    case OPEN_DIALOG:
 -        ret = GetFileName95(info);
@@ -517,8 +577,14 @@ index de7e938..d70e476 100644
 +        }
      }
  
-     /* set the lpstrFileTitle */
-@@ -3330,6 +3761,16 @@ static void FILEDLG95_LOOKIN_Init(HWND hwndCombo)
+-    /* set the lpstrFileTitle */
+-    if (ret && info->ofnInfos->lpstrFile && info->ofnInfos->lpstrFileTitle)
++    /* set the lpstrFileTitle (native chooser already populated it for single/multi-select) */
++    if (!handled_native && ret && info->ofnInfos->lpstrFile && info->ofnInfos->lpstrFileTitle)
+     {
+         if (info->unicode)
+         {
+@@ -3330,6 +3815,16 @@ static void FILEDLG95_LOOKIN_Init(HWND hwndCombo)
      {
        while (S_OK == IEnumIDList_Next(lpeRoot, 1, &pidlTmp, NULL))
        {
@@ -535,8 +601,24 @@ index de7e938..d70e476 100644
  	FILEDLG95_LOOKIN_AddItem(hwndCombo, pidlTmp,LISTEND);
  
  	/* If the unixfs extension is rooted, we don't expand the drives by default */
+@@ -4120,8 +4615,13 @@ static inline BOOL valid_struct_size( DWORD size )
+ 
+ static inline BOOL is_win16_looks(DWORD flags)
+ {
+-    return (flags & (OFN_ALLOWMULTISELECT|OFN_ENABLEHOOK|OFN_ENABLETEMPLATE) &&
+-            !(flags & OFN_EXPLORER));
++    if (!(flags & (OFN_ALLOWMULTISELECT|OFN_ENABLEHOOK|OFN_ENABLETEMPLATE)) ||
++        (flags & OFN_EXPLORER))
++        return FALSE;
++    if (!(flags & (OFN_ENABLEHOOK|OFN_ENABLETEMPLATE|OFN_ENABLETEMPLATEHANDLE)) &&
++        neodesk_portal_available())
++        return FALSE;
++    return TRUE;
+ }
+ 
+ /* ------------------ APIs ---------------------- */
 diff --git a/dlls/comdlg32/itemdlg.c b/dlls/comdlg32/itemdlg.c
-index 632648f..b660cb0 100644
+index 632648f..5e42def 100644
 --- a/dlls/comdlg32/itemdlg.c
 +++ b/dlls/comdlg32/itemdlg.c
 @@ -32,6 +32,7 @@
@@ -612,7 +694,7 @@ index 632648f..b660cb0 100644
          break;
  
      case ONOPEN_OPEN:
-@@ -3865,17 +3900,579 @@ static INT_PTR CALLBACK itemdlg_dlgproc(HWND hwnd, UINT umessage, WPARAM wparam,
+@@ -3865,17 +3900,572 @@ static INT_PTR CALLBACK itemdlg_dlgproc(HWND hwnd, UINT umessage, WPARAM wparam,
      return FALSE;
  }
  
@@ -809,6 +891,7 @@ index 632648f..b660cb0 100644
 +    req.title = This->custom_title;
 +    req.accept_label = This->custom_okbutton;
 +    req.initial_name = This->set_filename;
++    req.default_ext = This->default_ext;
 +    req.cancel = &cancel;
 +
 +    if (This->psi_folder && SUCCEEDED(IShellItem_GetDisplayName(This->psi_folder, SIGDN_FILESYSPATH, &folder_path)))
@@ -950,18 +1033,14 @@ index 632648f..b660cb0 100644
 +                        hr = E_OUTOFMEMORY;
 +                        break;
 +                    }
-+                    if (!res.quoted && !stripped && This->default_ext && This->default_ext[0] &&
-+                        !PathFileExistsW(open_final))
++                    if (!res.quoted && !stripped && !PathFileExistsW(open_final))
 +                    {
-+                        WCHAR *with_ext = neodesk_apply_save_extension(open_final, This->default_ext, active_spec,
-+                                                                       FALSE, FALSE);
-+                        if (with_ext && PathFileExistsW(with_ext))
++                        WCHAR *with_ext = neodesk_apply_open_extension(open_final, This->default_ext, active_spec);
++                        if (with_ext)
 +                        {
 +                            free(open_final);
 +                            open_final = with_ext;
 +                        }
-+                        else
-+                            free(with_ext);
 +                    }
 +                    if (!(This->options & FOS_NOVALIDATE) &&
 +                        (!neodesk_validate_save_parent(parent, This->custom_title, open_final,
@@ -1095,12 +1174,8 @@ index 632648f..b660cb0 100644
 +                }
 +                else
 +                {
-+                    const WCHAR *fname = PathFindFileNameW(first_final);
-+                    LocalFree(This->set_filename);
-+                    This->set_filename = (fname && *fname) ? StrDupW(fname) : NULL;
 +                    free(retry_name);
 +                    retry_name = NULL;
-+                    req.initial_name = This->set_filename;
 +
 +                    if (This->psia_selection) IShellItemArray_Release(This->psia_selection);
 +                    This->psia_selection = This->psia_results;
@@ -1193,7 +1268,16 @@ index 632648f..b660cb0 100644
      if (COMDLG32_hActCtx != INVALID_HANDLE_VALUE)
          ActivateActCtx(COMDLG32_hActCtx, &ctx_cookie);
  
-@@ -4406,7 +5003,14 @@ static HRESULT WINAPI IFileDialog2_fnClose(IFileDialog2 *iface, HRESULT hr)
+@@ -4371,7 +4961,7 @@ static HRESULT WINAPI IFileDialog2_fnGetResult(IFileDialog2 *iface, IShellItem *
+         if(SUCCEEDED(hr))
+         {
+             if(item_count != 1)
+-                return E_FAIL;
++                return E_UNEXPECTED;
+ 
+             /* Adds a reference. */
+             hr = IShellItemArray_GetItemAt(This->psia_results, 0, ppsi);
+@@ -4406,7 +4996,14 @@ static HRESULT WINAPI IFileDialog2_fnClose(IFileDialog2 *iface, HRESULT hr)
      FileDialogImpl *This = impl_from_IFileDialog2(iface);
      TRACE("%p (0x%08lx)\n", This, hr);
  
@@ -1211,10 +1295,10 @@ index 632648f..b660cb0 100644
      return S_OK;
 diff --git a/dlls/comdlg32/neodesk_chooser.c b/dlls/comdlg32/neodesk_chooser.c
 new file mode 100644
-index 0000000..6a0d0fe
+index 0000000..9e2cdf3
 --- /dev/null
 +++ b/dlls/comdlg32/neodesk_chooser.c
-@@ -0,0 +1,944 @@
+@@ -0,0 +1,1021 @@
 +/*
 + * Native NeoDesk File Explorer dialog bridge for comdlg32 (PE side)
 + *
@@ -1801,6 +1885,16 @@ index 0000000..6a0d0fe
 +                    keep = TRUE;
 +                }
 +            }
++            if (!keep && __wine_unixlib_handle)
++            {
++                char ext_utf8[64];
++                if (WideCharToMultiByte(CP_UTF8, 0, dot + 1, -1, ext_utf8, sizeof(ext_utf8), NULL, NULL) > 0)
++                {
++                    struct portal_ext_known_params ek = { (UINT64)(ULONG_PTR)ext_utf8, 0, 0 };
++                    if (COMDLG32_UNIX_CALL(portal_ext_known, &ek) == STATUS_SUCCESS && ek.known)
++                        keep = TRUE;
++                }
++            }
 +            if (keep) return clean;
 +        }
 +    }
@@ -1817,6 +1911,72 @@ index 0000000..6a0d0fe
 +    memcpy(out + plen, append, (elen + 1) * sizeof(WCHAR));
 +    free(clean);
 +    return out;
++}
++
++WCHAR *neodesk_apply_open_extension(const WCHAR *path, const WCHAR *default_ext,
++                                    const WCHAR *active_spec)
++{
++    const WCHAR *fname, *p;
++    size_t plen;
++
++    if (!path || !*path) return NULL;
++    if (PathFileExistsW(path)) return NULL;
++    fname = PathFindFileNameW(path);
++    if (!fname || !*fname) return NULL;
++    plen = wcslen(path);
++    if (path[plen - 1] == '.') return NULL;
++
++    if (active_spec && active_spec[0])
++    {
++        p = active_spec;
++        while (*p)
++        {
++            const WCHAR *start, *end;
++            while (*p == ' ' || *p == '\t' || *p == ';') p++;
++            if (!*p) break;
++            start = p;
++            while (*p && *p != ';') p++;
++            end = p;
++            while (end > start && (end[-1] == ' ' || end[-1] == '\t')) end--;
++            if (end - start > 2 && start[0] == '*' && start[1] == '.')
++            {
++                const WCHAR *e = start + 2;
++                size_t elen = (size_t)(end - e);
++                if (elen > 0 && elen < 60 && !wmemchr(e, '*', elen) && !wmemchr(e, '?', elen))
++                {
++                    WCHAR *trial = malloc((plen + 1 + elen + 1) * sizeof(WCHAR));
++                    if (trial)
++                    {
++                        memcpy(trial, path, plen * sizeof(WCHAR));
++                        trial[plen] = '.';
++                        memcpy(trial + plen + 1, e, elen * sizeof(WCHAR));
++                        trial[plen + 1 + elen] = 0;
++                        if (PathFileExistsW(trial)) return trial;
++                        free(trial);
++                    }
++                }
++            }
++        }
++    }
++
++    if (default_ext && default_ext[0])
++    {
++        const WCHAR *d = (default_ext[0] == '.') ? default_ext + 1 : default_ext;
++        size_t dlen = wcslen(d);
++        if (dlen > 0 && dlen < 60)
++        {
++            WCHAR *trial = malloc((plen + 1 + dlen + 1) * sizeof(WCHAR));
++            if (trial)
++            {
++                memcpy(trial, path, plen * sizeof(WCHAR));
++                trial[plen] = '.';
++                memcpy(trial + plen + 1, d, (dlen + 1) * sizeof(WCHAR));
++                if (PathFileExistsW(trial)) return trial;
++                free(trial);
++            }
++        }
++    }
++    return NULL;
 +}
 +
 +BOOL neodesk_portal_available(void)
@@ -1913,6 +2073,7 @@ index 0000000..6a0d0fe
 +        }
 +    }
 +    bb_append_cstr(&bb, dosdevices_buf);
++    bb_append_wstr_utf8(&bb, req->default_ext);
 +
 +    bb_append_u32(&bb, req->filter_count);
 +    bb_append_u32(&bb, req->current_filter < req->filter_count ? req->current_filter : NEODESK_PORTAL_NO_FILTER);
@@ -2161,10 +2322,10 @@ index 0000000..6a0d0fe
 +}
 diff --git a/dlls/comdlg32/neodesk_chooser.h b/dlls/comdlg32/neodesk_chooser.h
 new file mode 100644
-index 0000000..d9496de
+index 0000000..aca0c82
 --- /dev/null
 +++ b/dlls/comdlg32/neodesk_chooser.h
-@@ -0,0 +1,101 @@
+@@ -0,0 +1,106 @@
 +/*
 + * Native NeoDesk File Explorer dialog bridge for comdlg32
 + *
@@ -2219,6 +2380,7 @@ index 0000000..d9496de
 +    const WCHAR *accept_label;
 +    const WCHAR *initial_folder;
 +    const WCHAR *initial_name;
++    const WCHAR *default_ext;
 +    const struct neodesk_chooser_filter *filters;
 +    UINT filter_count;
 +    UINT current_filter; /* 0-based index, or (UINT)-1 */
@@ -2250,6 +2412,10 @@ index 0000000..d9496de
 +                                    const WCHAR *active_spec, BOOL was_quoted,
 +                                    BOOL strict_file_types);
 +
++/* Try active filter extensions and default_ext for an unquoted Open filename that does not exist as typed. */
++WCHAR *neodesk_apply_open_extension(const WCHAR *path, const WCHAR *default_ext,
++                                    const WCHAR *active_spec);
++
 +/* Strip outer double quotes around a filename component if a fallback portal returned them. */
 +WCHAR *neodesk_strip_path_quotes(const WCHAR *path, BOOL *was_quoted_out);
 +
@@ -2268,10 +2434,10 @@ index 0000000..d9496de
 +#endif /* __COMDLG32_NEODESK_CHOOSER_H */
 diff --git a/dlls/comdlg32/portal.c b/dlls/comdlg32/portal.c
 new file mode 100644
-index 0000000..53ccbf5
+index 0000000..d4affda
 --- /dev/null
 +++ b/dlls/comdlg32/portal.c
-@@ -0,0 +1,1645 @@
+@@ -0,0 +1,1709 @@
 +/*
 + * Native XDG FileChooser portal backend for comdlg32
 + *
@@ -2420,6 +2586,7 @@ index 0000000..53ccbf5
 +    char *current_folder;
 +    char *current_name;
 +    char *wine_dosdevices;
++    char *default_ext;
 +    struct portal_filter *filters;
 +    UINT32 filter_count;
 +    UINT32 current_filter_idx;
@@ -2461,6 +2628,7 @@ index 0000000..53ccbf5
 +    free(d->current_folder);
 +    free(d->current_name);
 +    free(d->wine_dosdevices);
++    free(d->default_ext);
 +    if (d->filters)
 +    {
 +        for (i = 0; i < d->filter_count; i++)
@@ -2538,6 +2706,7 @@ index 0000000..53ccbf5
 +    if (!read_cstr(buf, len, &off, &d->current_folder)) goto fail;
 +    if (!read_cstr(buf, len, &off, &d->current_name)) goto fail;
 +    if (!read_cstr(buf, len, &off, &d->wine_dosdevices)) goto fail;
++    if (!read_cstr(buf, len, &off, &d->default_ext)) goto fail;
 +    if (!read_u32(buf, len, &off, &fcount)) goto fail;
 +    if (!read_u32(buf, len, &off, &d->current_filter_idx)) goto fail;
 +
@@ -2715,20 +2884,19 @@ index 0000000..53ccbf5
 +        if (!append_variant_bool(&dict, "windows_paths", TRUE)) return FALSE;
 +        if (d->wine_dosdevices && d->wine_dosdevices[0])
 +        {
-+            if (!stat(d->wine_dosdevices, &st) && S_ISDIR(st.st_mode))
++            char alt[PATH_MAX];
++            int n = snprintf(alt, sizeof(alt), "%s/dosdevices", d->wine_dosdevices);
++            if (n > 0 && (size_t)n < sizeof(alt) && !stat(alt, &st) && S_ISDIR(st.st_mode))
++            {
++                if (!append_variant_byte_path(&dict, "wine_dosdevices", alt)) return FALSE;
++            }
++            else if (!stat(d->wine_dosdevices, &st) && S_ISDIR(st.st_mode))
 +            {
 +                if (!append_variant_byte_path(&dict, "wine_dosdevices", d->wine_dosdevices)) return FALSE;
 +            }
-+            else
-+            {
-+                char alt[PATH_MAX];
-+                int n = snprintf(alt, sizeof(alt), "%s/dosdevices", d->wine_dosdevices);
-+                if (n > 0 && (size_t)n < sizeof(alt) && !stat(alt, &st) && S_ISDIR(st.st_mode))
-+                {
-+                    if (!append_variant_byte_path(&dict, "wine_dosdevices", alt)) return FALSE;
-+                }
-+            }
 +        }
++        if (d->default_ext && d->default_ext[0])
++            if (!append_variant_string(&dict, "default_ext", d->default_ext)) return FALSE;
 +    }
 +    if (!(d->flags & NEODESK_PORTAL_FLAG_SAVE))
 +    {
@@ -3890,6 +4058,66 @@ index 0000000..53ccbf5
 +    return STATUS_SUCCESS;
 +}
 +
++static BOOL ext_in_mime_globs(const char *ext_lower)
++{
++    static const char *const win_builtin_exts[] = {
++        "bat", "bak", "cab", "cfg", "cmd", "dat", "dll", "dmp", "drv",
++        "exe", "inf", "ini", "lnk", "log", "msi", "reg", "sys", "tmp", "url"
++    };
++    FILE *fp;
++    char line[512];
++    size_t i, elen = strlen(ext_lower);
++
++    for (i = 0; i < ARRAYSIZE(win_builtin_exts); i++)
++        if (!strcmp(ext_lower, win_builtin_exts[i]))
++            return TRUE;
++
++    fp = fopen("/usr/share/mime/globs2", "r");
++    if (!fp) return FALSE;
++    while (fgets(line, sizeof(line), fp))
++    {
++        char *c1, *c2, *pat, *end;
++        if (line[0] == '#' || line[0] == '\n') continue;
++        c1 = strchr(line, ':');
++        if (!c1) continue;
++        c2 = strchr(c1 + 1, ':');
++        if (!c2) continue;
++        pat = c2 + 1;
++        end = pat + strcspn(pat, ":\r\n");
++        *end = 0;
++        if (pat[0] == '*' && pat[1] == '.' && strlen(pat + 2) == elen && !strcasecmp(pat + 2, ext_lower))
++        {
++            fclose(fp);
++            return TRUE;
++        }
++    }
++    fclose(fp);
++    return FALSE;
++}
++
++static NTSTATUS portal_ext_known(void *args)
++{
++    struct portal_ext_known_params *p = args;
++    const char *raw = (const char *)(ULONG_PTR)p->ext_utf8;
++    char lower[64];
++    size_t i, len;
++
++    if (!p) return STATUS_INVALID_PARAMETER;
++    p->known = 0;
++    if (!raw || !raw[0]) return STATUS_SUCCESS;
++    if (raw[0] == '.') raw++;
++    len = strlen(raw);
++    if (!len || len >= sizeof(lower)) return STATUS_SUCCESS;
++    for (i = 0; i < len; i++)
++    {
++        unsigned char c = (unsigned char)raw[i];
++        lower[i] = (c >= 'A' && c <= 'Z') ? (char)(c + ('a' - 'A')) : (char)c;
++    }
++    lower[len] = 0;
++    p->known = ext_in_mime_globs(lower) ? 1 : 0;
++    return STATUS_SUCCESS;
++}
++
 +const unixlib_entry_t __wine_unix_call_funcs[] =
 +{
 +    portal_available,
@@ -3898,6 +4126,7 @@ index 0000000..53ccbf5
 +    portal_wait,
 +    portal_cancel,
 +    portal_realpath,
++    portal_ext_known,
 +};
 +
 +C_ASSERT(ARRAYSIZE(__wine_unix_call_funcs) == unix_funcs_count);
@@ -3912,6 +4141,7 @@ index 0000000..53ccbf5
 +    portal_wait,
 +    portal_cancel,
 +    portal_realpath,
++    portal_ext_known,
 +};
 +
 +C_ASSERT(ARRAYSIZE(__wine_unix_call_wow64_funcs) == unix_funcs_count);
@@ -3919,10 +4149,10 @@ index 0000000..53ccbf5
 +#endif /* _WIN64 */
 diff --git a/dlls/comdlg32/unixlib.h b/dlls/comdlg32/unixlib.h
 new file mode 100644
-index 0000000..331cbf6
+index 0000000..eeee6b0
 --- /dev/null
 +++ b/dlls/comdlg32/unixlib.h
-@@ -0,0 +1,106 @@
+@@ -0,0 +1,114 @@
 +/*
 + * Native desktop file dialog portal Unix library interface
 + *
@@ -4015,6 +4245,13 @@ index 0000000..331cbf6
 +    UINT32 pad;
 +};
 +
++struct portal_ext_known_params
++{
++    UINT64 ext_utf8;
++    UINT32 known;
++    UINT32 pad;
++};
++
 +enum comdlg32_unix_funcs
 +{
 +    unix_portal_available,
@@ -4023,6 +4260,7 @@ index 0000000..331cbf6
 +    unix_portal_wait,
 +    unix_portal_cancel,
 +    unix_portal_realpath,
++    unix_portal_ext_known,
 +    unix_funcs_count
 +};
 +
@@ -4208,209 +4446,3 @@ index b515c87..6a0cade 100644
      BOOL neutron_modal;
      BOOL neutron_modal_unsent;   /* NEUTRON dialog-proto keep-focus: modal for Win32, not sent (wmfix) */
      BOOL neutron_unmin_token;   /* NEUTRON unminimize-activate: an activation was asked for this xdg_toplevel */
-diff --git a/dlls/winewayland.drv/xdg-foreign-unstable-v2.xml b/dlls/winewayland.drv/xdg-foreign-unstable-v2.xml
-new file mode 100644
-index 0000000..cc3271d
---- /dev/null
-+++ b/dlls/winewayland.drv/xdg-foreign-unstable-v2.xml
-@@ -0,0 +1,200 @@
-+<?xml version="1.0" encoding="UTF-8"?>
-+<protocol name="xdg_foreign_unstable_v2">
-+
-+  <copyright>
-+    Copyright © 2015-2016 Red Hat Inc.
-+
-+    Permission is hereby granted, free of charge, to any person obtaining a
-+    copy of this software and associated documentation files (the "Software"),
-+    to deal in the Software without restriction, including without limitation
-+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
-+    and/or sell copies of the Software, and to permit persons to whom the
-+    Software is furnished to do so, subject to the following conditions:
-+
-+    The above copyright notice and this permission notice (including the next
-+    paragraph) shall be included in all copies or substantial portions of the
-+    Software.
-+
-+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
-+    THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
-+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-+    DEALINGS IN THE SOFTWARE.
-+  </copyright>
-+
-+  <description summary="Protocol for exporting xdg surface handles">
-+    This protocol specifies a way for making it possible to reference a surface
-+    of a different client. With such a reference, a client can, by using the
-+    interfaces provided by this protocol, manipulate the relationship between
-+    its own surfaces and the surface of some other client. For example, stack
-+    some of its own surface above the other clients surface.
-+
-+    In order for a client A to get a reference of a surface of client B, client
-+    B must first export its surface using xdg_exporter.export_toplevel. Upon
-+    doing this, client B will receive a handle (a unique string) that it may
-+    share with client A in some way (for example D-Bus). After client A has
-+    received the handle from client B, it may use xdg_importer.import_toplevel
-+    to create a reference to the surface client B just exported. See the
-+    corresponding requests for details.
-+
-+    A possible use case for this is out-of-process dialogs. For example when a
-+    sandboxed client without file system access needs the user to select a file
-+    on the file system, given sandbox environment support, it can export its
-+    surface, passing the exported surface handle to an unsandboxed process that
-+    can show a file browser dialog and stack it above the sandboxed client's
-+    surface.
-+
-+    Warning! The protocol described in this file is experimental and backward
-+    incompatible changes may be made. Backward compatible changes may be added
-+    together with the corresponding interface version bump. Backward
-+    incompatible changes are done by bumping the version number in the protocol
-+    and interface names and resetting the interface version. Once the protocol
-+    is to be declared stable, the 'z' prefix and the version number in the
-+    protocol and interface names are removed and the interface version number is
-+    reset.
-+  </description>
-+
-+  <interface name="zxdg_exporter_v2" version="1">
-+    <description summary="interface for exporting surfaces">
-+      A global interface used for exporting surfaces that can later be imported
-+      using xdg_importer.
-+    </description>
-+
-+    <request name="destroy" type="destructor">
-+      <description summary="destroy the xdg_exporter object">
-+	Notify the compositor that the xdg_exporter object will no longer be
-+	used.
-+      </description>
-+    </request>
-+
-+    <enum name="error">
-+      <description summary="error values">
-+        These errors can be emitted in response to invalid xdg_exporter
-+        requests.
-+      </description>
-+      <entry name="invalid_surface" value="0" summary="surface is not an xdg_toplevel"/>
-+    </enum>
-+
-+    <request name="export_toplevel">
-+      <description summary="export a toplevel surface">
-+	The export_toplevel request exports the passed surface so that it can later be
-+	imported via xdg_importer. When called, a new xdg_exported object will
-+	be created and xdg_exported.handle will be sent immediately. See the
-+	corresponding interface and event for details.
-+
-+	A surface may be exported multiple times, and each exported handle may
-+	be used to create an xdg_imported multiple times. Only xdg_toplevel
-+        equivalent surfaces may be exported, otherwise an invalid_surface
-+        protocol error is sent.
-+      </description>
-+      <arg name="id" type="new_id" interface="zxdg_exported_v2"
-+	   summary="the new xdg_exported object"/>
-+      <arg name="surface" type="object" interface="wl_surface"
-+	   summary="the surface to export"/>
-+    </request>
-+  </interface>
-+
-+  <interface name="zxdg_importer_v2" version="1">
-+    <description summary="interface for importing surfaces">
-+      A global interface used for importing surfaces exported by xdg_exporter.
-+      With this interface, a client can create a reference to a surface of
-+      another client.
-+    </description>
-+
-+    <request name="destroy" type="destructor">
-+      <description summary="destroy the xdg_importer object">
-+	Notify the compositor that the xdg_importer object will no longer be
-+	used.
-+      </description>
-+    </request>
-+
-+    <request name="import_toplevel">
-+      <description summary="import a toplevel surface">
-+	The import_toplevel request imports a surface from any client given a handle
-+	retrieved by exporting said surface using xdg_exporter.export_toplevel.
-+	When called, a new xdg_imported object will be created. This new object
-+	represents the imported surface, and the importing client can
-+	manipulate its relationship using it. See xdg_imported for details.
-+      </description>
-+      <arg name="id" type="new_id" interface="zxdg_imported_v2"
-+	   summary="the new xdg_imported object"/>
-+      <arg name="handle" type="string"
-+	   summary="the exported surface handle"/>
-+    </request>
-+  </interface>
-+
-+  <interface name="zxdg_exported_v2" version="1">
-+    <description summary="an exported surface handle">
-+      An xdg_exported object represents an exported reference to a surface. The
-+      exported surface may be referenced as long as the xdg_exported object not
-+      destroyed. Destroying the xdg_exported invalidates any relationship the
-+      importer may have established using xdg_imported.
-+    </description>
-+
-+    <request name="destroy" type="destructor">
-+      <description summary="unexport the exported surface">
-+	Revoke the previously exported surface. This invalidates any
-+	relationship the importer may have set up using the xdg_imported created
-+	given the handle sent via xdg_exported.handle.
-+      </description>
-+    </request>
-+
-+    <event name="handle">
-+      <description summary="the exported surface handle">
-+	The handle event contains the unique handle of this exported surface
-+	reference. It may be shared with any client, which then can use it to
-+	import the surface by calling xdg_importer.import_toplevel. A handle
-+	may be used to import the surface multiple times.
-+      </description>
-+      <arg name="handle" type="string" summary="the exported surface handle"/>
-+    </event>
-+  </interface>
-+
-+  <interface name="zxdg_imported_v2" version="1">
-+    <description summary="an imported surface handle">
-+      An xdg_imported object represents an imported reference to surface exported
-+      by some client. A client can use this interface to manipulate
-+      relationships between its own surfaces and the imported surface.
-+    </description>
-+
-+    <enum name="error">
-+      <description summary="error values">
-+        These errors can be emitted in response to invalid xdg_imported
-+        requests.
-+      </description>
-+      <entry name="invalid_surface" value="0" summary="surface is not an xdg_toplevel"/>
-+    </enum>
-+
-+    <request name="destroy" type="destructor">
-+      <description summary="destroy the xdg_imported object">
-+	Notify the compositor that it will no longer use the xdg_imported
-+	object. Any relationship that may have been set up will at this point
-+	be invalidated.
-+      </description>
-+    </request>
-+
-+    <request name="set_parent_of">
-+      <description summary="set as the parent of some surface">
-+        Set the imported surface as the parent of some surface of the client.
-+        The passed surface must be an xdg_toplevel equivalent, otherwise an
-+        invalid_surface protocol error is sent. Calling this function sets up
-+        a surface to surface relation with the same stacking and positioning
-+        semantics as xdg_toplevel.set_parent.
-+      </description>
-+      <arg name="surface" type="object" interface="wl_surface"
-+	   summary="the child surface"/>
-+    </request>
-+
-+    <event name="destroyed">
-+      <description summary="the imported surface handle has been destroyed">
-+	The imported surface handle has been destroyed and any relationship set
-+	up has been invalidated. This may happen for various reasons, for
-+	example if the exported surface or the exported surface handle has been
-+	destroyed, if the handle used for importing was invalid.
-+      </description>
-+    </event>
-+  </interface>
-+
-+</protocol>

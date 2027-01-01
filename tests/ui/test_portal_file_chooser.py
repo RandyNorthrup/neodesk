@@ -448,5 +448,54 @@ def test_neodesk_chooser_focus_nonexistent_quotes_and_sender_isolation(tmp_path:
             code, results = _finish_call(t, box)
             assert code == RESPONSE_CANCELLED
             assert results == {}
+
+            # 6. Typing a stem without extension under *.md filter opens existing notes.md automatically.
+            t, box, _ = _start_neodesk_choose(
+                explorer.shell.env,
+                "Open Stem Match",
+                {
+                    "is_save": GLib.Variant("b", False),
+                    "current_folder": _byte_path(docs),
+                    "filters": md_filter,
+                    "windows_paths": GLib.Variant("b", True),
+                },
+            )
+            _wait_window(explorer, "Open Stem Match", lambda: explorer.has("notes.md"))
+            explorer.type("notes")
+            explorer.key("Return")
+            code, results = _finish_call(t, box)
+            assert code == RESPONSE_OK
+            assert results["uris"] == [(docs / "notes.md").as_uri()]
+
+            # 7. Calling Request.Close() while "File not found" alert is open closes BOTH the alert and the chooser.
+            handle_alert = "/org/freedesktop/portal/desktop/request/test/alert_close"
+            t, box = _start_portal_call(
+                explorer.shell.env,
+                "OpenFile",
+                handle_alert,
+                "Open Missing Alert",
+                {"current_folder": _byte_path(docs)},
+            )
+            _wait_window(explorer, "Open Missing Alert", lambda: explorer.has("notes.md"))
+            explorer.type("definitely_missing_999.txt")
+            explorer.key("Return")
+            _wait_window(explorer, "File not found")
+            bus.call_sync(
+                PORTAL_BUS,
+                handle_alert,
+                REQUEST_IFACE,
+                "Close",
+                None,
+                None,
+                Gio.DBusCallFlags.NONE,
+                CALL_TIMEOUT_MS,
+                None,
+            )
+            code, results = _finish_call(t, box)
+            assert code == RESPONSE_OTHER
+            assert results == {}
+            assert explorer.wait(
+                lambda: "Open Missing Alert" not in explorer.titles() and "File not found" not in explorer.titles()
+            ), f"alert or chooser stayed open after Request.Close(): {explorer.titles()}"
         finally:
             bus.close_sync(None)

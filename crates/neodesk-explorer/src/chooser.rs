@@ -76,6 +76,7 @@ pub struct ChooserWindow {
     choice_controls: Vec<ChoiceControl>,
     mica: Rc<Mica>,
     done: RefCell<Option<DoneCallback>>,
+    child_dialog: RefCell<Option<gtk::Window>>,
     closed_by_portal: Cell<bool>,
     name_edited_by_user: Cell<bool>,
     updating_name_entry: Cell<bool>,
@@ -214,6 +215,7 @@ impl ChooserWindow {
             choice_controls: footer.choice_controls,
             mica,
             done: RefCell::new(Some(Box::new(on_done))),
+            child_dialog: RefCell::default(),
             closed_by_portal: Cell::new(false),
             name_edited_by_user: Cell::new(false),
             updating_name_entry: Cell::new(false),
@@ -279,11 +281,39 @@ impl ChooserWindow {
         }
     }
 
-    /// Close the window because the portal invoked `org.freedesktop.impl.portal.Request.Close()`.
+    /// Close the window (and any open child alert/prompt) because the portal invoked `Request.Close()` or caller exited.
     pub fn close_from_portal(&self) {
         self.closed_by_portal.set(true);
         self.done.borrow_mut().take();
+        self.close_child_dialog();
+        self.window.set_visible(false);
         self.window.close();
+    }
+
+    fn close_child_dialog(&self) {
+        let child = self.child_dialog.borrow_mut().take();
+        if let Some(child) = child {
+            child.set_visible(false);
+            child.close();
+        }
+    }
+
+    fn track_child_dialog(&self, dialog_win: gtk::Window) {
+        self.close_child_dialog();
+        let weak = self.me.borrow().clone();
+        let tracked = dialog_win.downgrade();
+        dialog_win.connect_close_request(move |_| {
+            if let Some(this) = weak.upgrade() {
+                let mut slot = this.child_dialog.borrow_mut();
+                if let (Some(current), Some(closed)) = (slot.as_ref(), tracked.upgrade())
+                    && current == &closed
+                {
+                    *slot = None;
+                }
+            }
+            glib::Propagation::Proceed
+        });
+        self.child_dialog.replace(Some(dialog_win));
     }
 
     fn wire_controls(
@@ -682,7 +712,7 @@ impl ChooserWindow {
         }
     }
 
-    fn resolve_typed(&self, raw: &str) -> PathBuf {
+    fn resolve_typed(&self, raw: &str) -> Option<PathBuf> {
         resolve_entry_path(&self.current_dir(), raw, &self.request.policy)
     }
 
@@ -691,12 +721,13 @@ impl ChooserWindow {
         body.set_wrap(true);
         body.set_xalign(0.0);
         let weak = self.me.borrow().clone();
-        dialogs::staying(self.window.upcast_ref(), title, body.upcast_ref(), &[("OK", true)], move |_| {
+        let alert = dialogs::staying(self.window.upcast_ref(), title, body.upcast_ref(), &[("OK", true)], move |_| {
             if let Some(this) = weak.upgrade() {
                 this.focus_name_entry();
             }
             true
         });
+        self.track_child_dialog(alert);
     }
 
     fn confirm_open_directory(&self) {
@@ -707,7 +738,14 @@ impl ChooserWindow {
             if tokens.is_empty() {
                 return;
             }
-            let resolved: Vec<PathBuf> = tokens.iter().map(|tok| self.resolve_typed(tok)).collect();
+            let Some(resolved) = tokens.iter().map(|tok| self.resolve_typed(tok)).collect::<Option<Vec<PathBuf>>>()
+            else {
+                self.show_missing_alert(
+                    "Folder not found",
+                    &format!("The path \"{trimmed}\" does not exist. Check the folder name and try again."),
+                );
+                return;
+            };
             if self.request.policy.allow_nonexistent || resolved.iter().all(|p| p.is_dir()) {
                 self.accept_paths(&resolved, quoted);
             } else {
@@ -762,15 +800,37 @@ impl ChooserWindow {
         if tokens.is_empty() {
             return;
         }
+        let filter = self.current_filter();
         if tokens.len() == 1 {
-            let candidate = self.resolve_typed(&tokens[0]);
+            let Some(candidate) = self.resolve_typed(&tokens[0]) else {
+                self.show_missing_alert(
+                    "File not found",
+                    &format!("\"{}\" could not be found. Check the path and try again.", tokens[0]),
+                );
+                return;
+            };
             if candidate.is_dir() {
                 self.set_name_entry_auto("");
                 self.tab.navigate(Place::path(&candidate));
                 self.focus_name_entry();
                 return;
             }
-            if candidate.exists() || self.request.policy.allow_nonexistent {
+            if candidate.exists() {
+                self.accept_paths(&[candidate], quoted);
+                return;
+            }
+            if !quoted
+                && let Some(with_ext) = resolve_open_with_extensions(
+                    &candidate,
+                    filter.as_ref(),
+                    self.request.policy.default_ext.as_deref(),
+                    &self.request.policy,
+                )
+            {
+                self.accept_paths(&[with_ext], false);
+                return;
+            }
+            if self.request.policy.allow_nonexistent {
                 self.accept_paths(&[candidate], quoted);
                 return;
             }
@@ -780,7 +840,30 @@ impl ChooserWindow {
             );
             return;
         }
-        let resolved: Vec<PathBuf> = tokens.iter().map(|tok| self.resolve_typed(tok)).collect();
+        let Some(resolved) = tokens
+            .iter()
+            .map(|tok| {
+                let path = self.resolve_typed(tok)?;
+                if path.exists() || quoted {
+                    Some(path)
+                } else {
+                    resolve_open_with_extensions(
+                        &path,
+                        filter.as_ref(),
+                        self.request.policy.default_ext.as_deref(),
+                        &self.request.policy,
+                    )
+                    .or(Some(path))
+                }
+            })
+            .collect::<Option<Vec<PathBuf>>>()
+        else {
+            self.show_missing_alert(
+                "File not found",
+                &format!("One or more paths in \"{trimmed}\" are invalid. Check the names and try again."),
+            );
+            return;
+        };
         if self.request.policy.allow_nonexistent || resolved.iter().all(|p| p.exists() && !p.is_dir()) {
             self.accept_paths(&resolved, quoted);
         } else {
@@ -808,14 +891,20 @@ impl ChooserWindow {
         } else {
             filter.as_ref().and_then(FileFilter::default_extension)
         };
-        let candidate = resolve_save_candidate(
+        let Some(candidate) = resolve_save_candidate(
             matches!(self.tab.place(), Place::Search { .. }),
             &self.current_dir(),
             selected_file,
             clean,
             default_ext,
             &self.request.policy,
-        );
+        ) else {
+            self.show_missing_alert(
+                "Path not found",
+                &format!("The path \"{clean}\" is invalid or the drive does not exist. Check the name and try again."),
+            );
+            return;
+        };
         self.confirm_save_path(candidate, quoted);
     }
 
@@ -851,7 +940,7 @@ impl ChooserWindow {
             body.set_xalign(0.0);
             let weak = self.me.borrow().clone();
             let target = candidate.clone();
-            dialogs::staying(
+            let prompt = dialogs::staying(
                 self.window.upcast_ref(),
                 "Replace existing file?",
                 body.upcast_ref(),
@@ -865,6 +954,7 @@ impl ChooserWindow {
                     true
                 },
             );
+            self.track_child_dialog(prompt);
             return;
         }
         self.accept_paths(&[candidate], quoted);
@@ -886,7 +976,7 @@ impl ChooserWindow {
         let entry = gtk::Entry::builder().placeholder_text("Folder name").hexpand(true).build();
         let weak = self.me.borrow().clone();
         let entry_ref = entry.clone();
-        dialogs::staying(
+        let prompt = dialogs::staying(
             self.window.upcast_ref(),
             "New Folder",
             entry.upcast_ref(),
@@ -909,6 +999,7 @@ impl ChooserWindow {
                 true
             },
         );
+        self.track_child_dialog(prompt);
     }
 
     fn accept_paths(&self, paths: &[PathBuf], quoted: bool) {
@@ -936,6 +1027,7 @@ impl ChooserWindow {
     fn finish_and_close(&self, outcome: ChooserOutcome) {
         let done = self.done.borrow_mut().take();
         self.closed_by_portal.set(true);
+        self.close_child_dialog();
         let display = WidgetExt::display(&self.window);
         self.window.set_visible(false);
         self.window.close();
@@ -1030,10 +1122,14 @@ fn parse_typed_names(trimmed: &str, allow_multiple: bool) -> (Vec<String>, bool)
 }
 
 fn infer_dosdevices(current_dir: &Path, explicit: Option<&Path>) -> Option<PathBuf> {
-    if let Some(dir) = explicit
-        && dir.is_dir()
-    {
-        return Some(dir.to_path_buf());
+    if let Some(dir) = explicit {
+        let nested = dir.join("dosdevices");
+        if nested.is_dir() {
+            return Some(nested);
+        }
+        if dir.is_dir() {
+            return Some(dir.to_path_buf());
+        }
     }
     for ancestor in current_dir.ancestors() {
         if ancestor.file_name().is_some_and(|n| n == "drive_c")
@@ -1130,19 +1226,24 @@ fn resolve_windows_segments(base: &Path, segments: &[&str]) -> PathBuf {
     cur
 }
 
-fn resolve_entry_path(current_dir: &Path, typed: &str, policy: &ChooserPolicy) -> PathBuf {
+fn resolve_entry_path(current_dir: &Path, typed: &str, policy: &ChooserPolicy) -> Option<PathBuf> {
     if policy.path_syntax == PathSyntax::Windows {
         let wine_dosdevices = policy.wine_dosdevices.as_deref();
         let bytes = typed.as_bytes();
         if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
             let drive = char::from(bytes[0]);
             let rest = &typed[2..];
-            let rooted = rest.starts_with('\\') || rest.starts_with('/');
-            if let Some(root) = drive_root_for(drive, current_dir, wine_dosdevices) {
-                let base = if rooted || !current_dir.starts_with(&root) { root } else { current_dir.to_path_buf() };
-                let segs: Vec<&str> = rest.split(['\\', '/']).collect();
-                return resolve_windows_segments(&base, &segs);
+            if rest.contains(':') {
+                return None;
             }
+            let rooted = rest.starts_with('\\') || rest.starts_with('/');
+            let root = drive_root_for(drive, current_dir, wine_dosdevices)?;
+            let base = if rooted || !current_dir.starts_with(&root) { root } else { current_dir.to_path_buf() };
+            let segs: Vec<&str> = rest.split(['\\', '/']).collect();
+            return Some(resolve_windows_segments(&base, &segs));
+        }
+        if typed.contains(':') {
+            return None;
         }
         if let Some(rest) = typed.strip_prefix('\\') {
             let root = current_dir
@@ -1152,16 +1253,49 @@ fn resolve_entry_path(current_dir: &Path, typed: &str, policy: &ChooserPolicy) -
                 .or_else(|| drive_root_for('c', current_dir, wine_dosdevices))
                 .unwrap_or_else(|| PathBuf::from("/"));
             let segs: Vec<&str> = rest.split(['\\', '/']).collect();
-            return resolve_windows_segments(&root, &segs);
+            return Some(resolve_windows_segments(&root, &segs));
         }
         if !typed.starts_with('/') {
             let segs: Vec<&str> = typed.split(['\\', '/']).collect();
-            return resolve_windows_segments(current_dir, &segs);
+            return Some(resolve_windows_segments(current_dir, &segs));
         }
     }
     let path = Path::new(typed);
     let joined = if path.is_absolute() { path.to_path_buf() } else { current_dir.join(path) };
-    normalize_lexical(&joined)
+    Some(normalize_lexical(&joined))
+}
+
+/// Try appending the active filter's concrete extensions (e.g. `*.txt`) and optional caller `default_ext`
+/// when an unquoted Open filename does not exist as typed, matching Windows 11 `GetOpenFileName` / `IFileOpenDialog`.
+fn resolve_open_with_extensions(
+    candidate: &Path,
+    filter: Option<&FileFilter>,
+    default_ext: Option<&str>,
+    policy: &ChooserPolicy,
+) -> Option<PathBuf> {
+    let parent = candidate.parent()?;
+    let name = candidate.file_name()?.to_str()?;
+    if name.is_empty() || name.ends_with('.') {
+        return None;
+    }
+    let mut exts: Vec<&str> = filter.map_or_default(FileFilter::concrete_extensions);
+    if let Some(def) = default_ext.map(|e| e.trim().trim_start_matches('.')).filter(|e| !e.is_empty())
+        && !exts.iter().any(|existing| existing.eq_ignore_ascii_case(def))
+    {
+        exts.push(def);
+    }
+    for ext in exts {
+        let with_ext_name = format!("{name}.{ext}");
+        let trial = if policy.path_syntax == PathSyntax::Windows {
+            resolve_windows_segments(parent, &[&with_ext_name])
+        } else {
+            parent.join(&with_ext_name)
+        };
+        if trial.is_file() {
+            return Some(trial);
+        }
+    }
+    None
 }
 
 fn build_header(request: &ChooserRequest) -> HeaderWidgets {
@@ -1323,14 +1457,14 @@ fn resolve_save_candidate(
     trimmed: &str,
     default_ext: Option<&str>,
     policy: &ChooserPolicy,
-) -> PathBuf {
+) -> Option<PathBuf> {
     if in_search
         && let Some((sel_name, sel_path)) = selected_file
         && sel_name == trimmed
     {
-        return sel_path.to_path_buf();
+        return Some(sel_path.to_path_buf());
     }
-    let mut candidate = resolve_entry_path(current_dir, trimmed, policy);
+    let mut candidate = resolve_entry_path(current_dir, trimmed, policy)?;
     if !candidate.is_dir()
         && candidate.extension().is_none()
         && !trimmed.ends_with('.')
@@ -1339,7 +1473,7 @@ fn resolve_save_candidate(
     {
         candidate.set_file_name(format!("{name}.{ext}"));
     }
-    candidate
+    Some(candidate)
 }
 
 fn is_local_dir_uri(uri: &str) -> bool {
@@ -1372,21 +1506,21 @@ mod tests {
 
         assert_eq!(
             resolve_save_candidate(true, root, Some(("report.txt", nested)), "report.txt", Some("txt"), &posix),
-            nested.to_path_buf()
+            Some(nested.to_path_buf())
         );
         assert_eq!(
             resolve_save_candidate(true, root, Some(("report.txt", nested)), "other", Some("txt"), &posix),
-            PathBuf::from("/tmp/docs/other.txt")
+            Some(PathBuf::from("/tmp/docs/other.txt"))
         );
         assert_eq!(
             resolve_save_candidate(false, root, None, "draft", Some("md"), &posix),
-            PathBuf::from("/tmp/docs/draft.md")
+            Some(PathBuf::from("/tmp/docs/draft.md"))
         );
         assert_eq!(
             resolve_save_candidate(false, root, None, "draft.", Some("md"), &posix),
-            PathBuf::from("/tmp/docs/draft.")
+            Some(PathBuf::from("/tmp/docs/draft."))
         );
-        assert_eq!(resolve_save_candidate(false, root, None, "new", None, &win), PathBuf::from("/tmp/docs/new"));
+        assert_eq!(resolve_save_candidate(false, root, None, "new", None, &win), Some(PathBuf::from("/tmp/docs/new")));
     }
 
     #[test]
@@ -1401,7 +1535,7 @@ mod tests {
     }
 
     #[test]
-    fn resolve_entry_path_handles_windows_relative_and_drive_paths() {
+    fn resolve_entry_path_handles_windows_relative_drive_missing_drive_and_colons() {
         let dir = tempfile::tempdir().expect("tempdir");
         let drive_c = dir.path().join("drive_c");
         let dosdevices = dir.path().join("dosdevices");
@@ -1411,6 +1545,7 @@ mod tests {
         std::fs::create_dir_all(&work_dir).expect("mkdir fdt");
         std::fs::create_dir_all(&dosdevices).expect("mkdir dosdevices");
         std::fs::write(win_dir.join("win.ini"), b"[fonts]\n").expect("write win.ini");
+        std::fs::write(work_dir.join("one.txt"), b"one\n").expect("write one.txt");
         std::os::unix::fs::symlink("../drive_c", dosdevices.join("c:")).expect("symlink c:");
 
         let policy = ChooserPolicy {
@@ -1419,10 +1554,36 @@ mod tests {
             ..ChooserPolicy::default()
         };
 
-        assert_eq!(resolve_entry_path(&work_dir, r"..\up", &policy), drive_c.join("fdq").join("up"));
-        assert_eq!(resolve_entry_path(&work_dir, r"C:\Windows\win.ini", &policy), win_dir.join("win.ini"));
-        assert_eq!(resolve_entry_path(&work_dir, "NEW.TXT", &policy), work_dir.join("NEW.TXT"));
-        assert_eq!(resolve_entry_path(&work_dir, "new.", &policy), work_dir.join("new."));
+        assert_eq!(resolve_entry_path(&work_dir, r"..\up", &policy), Some(drive_c.join("fdq").join("up")));
+        assert_eq!(resolve_entry_path(&work_dir, r"C:\Windows\win.ini", &policy), Some(win_dir.join("win.ini")));
+        assert_eq!(resolve_entry_path(&work_dir, "NEW.TXT", &policy), Some(work_dir.join("NEW.TXT")));
+        assert_eq!(resolve_entry_path(&work_dir, "new.", &policy), Some(work_dir.join("new.")));
+        assert_eq!(resolve_entry_path(&work_dir, r"Q:\x.txt", &policy), None);
+        assert_eq!(resolve_entry_path(&work_dir, "bad:name.txt", &policy), None);
+        assert_eq!(resolve_entry_path(&work_dir, r"C:\bad:name.txt", &policy), None);
+
+        // Even if the prefix root itself is passed instead of prefix/dosdevices, infer_dosdevices finds dosdevices.
+        let prefix_policy = ChooserPolicy {
+            path_syntax: PathSyntax::Windows,
+            wine_dosdevices: Some(dir.path().to_path_buf()),
+            ..ChooserPolicy::default()
+        };
+        assert_eq!(resolve_entry_path(&work_dir, r"C:\windows\win.ini", &prefix_policy), Some(win_dir.join("win.ini")));
+
+        // Open extension fallback finds existing one.txt when user types "one" with *.txt filter or default_ext.
+        let txt_filter = FileFilter {
+            name: "Text files (*.txt)".to_owned(),
+            rules: vec![portal::FilterRule::Glob("*.txt".to_owned())],
+        };
+        assert_eq!(
+            resolve_open_with_extensions(&work_dir.join("one"), Some(&txt_filter), None, &policy),
+            Some(work_dir.join("one.txt"))
+        );
+        assert_eq!(
+            resolve_open_with_extensions(&work_dir.join("ONE"), None, Some("txt"), &policy),
+            Some(work_dir.join("one.txt"))
+        );
+        assert_eq!(resolve_open_with_extensions(&work_dir.join("missing"), Some(&txt_filter), None, &policy), None);
     }
 
     #[test]

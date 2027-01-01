@@ -189,21 +189,30 @@ impl FileFilter {
     /// Returns `None` for catch-all filters (`*`, `*.*`) or wildcards in the extension.
     #[must_use]
     pub fn default_extension(&self) -> Option<&str> {
-        self.rules.iter().find_map(|rule| {
-            let FilterRule::Glob(pat) = rule else { return None };
-            let ext = pat.strip_prefix("*.")?;
-            if ext.is_empty()
-                || ext.contains('*')
-                || ext.contains('?')
-                || ext.contains('[')
-                || ext.contains('/')
-                || ext.contains('\\')
-                || ext.contains('.')
-            {
-                return None;
-            }
-            Some(ext)
-        })
+        self.concrete_extensions().into_iter().next()
+    }
+
+    /// All literal file extensions (without leading `.`) from glob rules such as `*.txt;*.md`.
+    #[must_use]
+    pub fn concrete_extensions(&self) -> Vec<&str> {
+        self.rules
+            .iter()
+            .filter_map(|rule| {
+                let FilterRule::Glob(pat) = rule else { return None };
+                let ext = pat.strip_prefix("*.")?;
+                if ext.is_empty()
+                    || ext.contains('*')
+                    || ext.contains('?')
+                    || ext.contains('[')
+                    || ext.contains('/')
+                    || ext.contains('\\')
+                    || ext.contains('.')
+                {
+                    return None;
+                }
+                Some(ext)
+            })
+            .collect()
     }
 }
 
@@ -244,6 +253,8 @@ pub struct ChooserPolicy {
     pub path_syntax: PathSyntax,
     /// Optional Wine `dosdevices` directory used to resolve typed Windows drive letters (e.g. `C:\Windows\win.ini`).
     pub wine_dosdevices: Option<PathBuf>,
+    /// Optional caller default extension (without leading `.`) tried for Open when an unquoted name is not found as typed.
+    pub default_ext: Option<String>,
 }
 
 /// Parsed, validated portal `FileChooser` request ready to present.
@@ -469,6 +480,9 @@ pub fn parse_neodesk_request(
             .and_then(variant_bytes)
             .and_then(|b| decode_byte_path(&b))
             .filter(|p| p.is_dir()),
+        default_ext: option_string(options, "default_ext")
+            .map(|ext| ext.trim().trim_start_matches('.').to_owned())
+            .filter(|ext| !ext.is_empty()),
     };
     req
 }
