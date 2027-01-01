@@ -7,12 +7,13 @@
 //! (`OpenFile`, `SaveFile`, `SaveFiles`, property `version`) plus a per-call `org.freedesktop.impl.portal.Request`
 //! object on the caller's handle path so `xdg-desktop-portal` can cancel any open chooser via `Request.Close()`.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use gtk::prelude::*;
 use gtk::{gio, glib};
@@ -30,6 +31,15 @@ pub const FILE_CHOOSER_INTERFACE: &str = "org.freedesktop.impl.portal.FileChoose
 pub const REQUEST_INTERFACE: &str = "org.freedesktop.impl.portal.Request";
 /// Implemented `org.freedesktop.impl.portal.FileChooser` version.
 pub const PORTAL_VERSION: u32 = 4;
+/// Extended NeoDesk chooser interface exported alongside the standard XDG backend so
+/// trusted host components (such as Wine's `comdlg32`) can pass Windows dialog options
+/// that `xdg-desktop-portal` strips (non-existent Open paths, caller-side extension and
+/// overwrite handling, initial Open filename, and Windows path resolution).
+pub const NEODESK_CHOOSER_INTERFACE: &str = "org.neodesk.FileChooser";
+/// Per-request interface exported for each `org.neodesk.FileChooser.Choose` call.
+pub const NEODESK_REQUEST_INTERFACE: &str = "org.neodesk.FileChooser.Request";
+/// Implemented `org.neodesk.FileChooser` version.
+pub const NEODESK_CHOOSER_VERSION: u32 = 1;
 
 /// Portal response code: user accepted the chooser.
 pub const RESPONSE_OK: u32 = 0;
@@ -79,6 +89,30 @@ const REQUEST_XML: &str = r#"<node>
     <method name="Close"/>
   </interface>
 </node>"#;
+
+const NEODESK_CHOOSER_XML: &str = r#"<node>
+  <interface name="org.neodesk.FileChooser">
+    <method name="Choose">
+      <arg type="s" name="parent_window" direction="in"/>
+      <arg type="s" name="title" direction="in"/>
+      <arg type="a{sv}" name="options" direction="in"/>
+      <arg type="o" name="handle" direction="out"/>
+    </method>
+    <property name="version" type="u" access="read"/>
+  </interface>
+</node>"#;
+
+const NEODESK_REQUEST_XML: &str = r#"<node>
+  <interface name="org.neodesk.FileChooser.Request">
+    <method name="Close"/>
+    <signal name="Response">
+      <arg type="u" name="response"/>
+      <arg type="a{sv}" name="results"/>
+    </signal>
+  </interface>
+</node>"#;
+
+static NEXT_NEODESK_REQ_SEQ: AtomicU64 = AtomicU64::new(1);
 
 /// Which `FileChooser` method was requested.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -150,6 +184,36 @@ impl FileFilter {
             FilterRule::Mime(pattern) => mime_matches(pattern, content_type),
         })
     }
+
+    /// First literal file extension (without leading `.`) from glob rules such as `*.txt`.
+    /// Returns `None` for catch-all filters (`*`, `*.*`) or wildcards in the extension.
+    #[must_use]
+    pub fn default_extension(&self) -> Option<&str> {
+        self.concrete_extensions().into_iter().next()
+    }
+
+    /// All literal file extensions (without leading `.`) from glob rules such as `*.txt;*.md`.
+    #[must_use]
+    pub fn concrete_extensions(&self) -> Vec<&str> {
+        self.rules
+            .iter()
+            .filter_map(|rule| {
+                let FilterRule::Glob(pat) = rule else { return None };
+                let ext = pat.strip_prefix("*.")?;
+                if ext.is_empty()
+                    || ext.contains('*')
+                    || ext.contains('?')
+                    || ext.contains('[')
+                    || ext.contains('/')
+                    || ext.contains('\\')
+                    || ext.contains('.')
+                {
+                    return None;
+                }
+                Some(ext)
+            })
+            .collect()
+    }
 }
 
 /// An extra choice widget requested by the calling app (`a(ssa(ss)s)`).
@@ -165,11 +229,41 @@ pub struct ChoiceOption {
     pub initial: String,
 }
 
+/// Path syntax interpreted in the chooser's `"File name:"` / `"Folder:"` input box.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum PathSyntax {
+    /// Standard Unix paths (`/dir/file`, `../file`).
+    #[default]
+    Posix,
+    /// Also interpret Windows drive letters (`C:\Windows\win.ini`) and backslashes (`..\up`),
+    /// resolving existing segments case-insensitively.
+    Windows,
+}
+
+/// Optional host-dialog policy flags supplied via `org.neodesk.FileChooser.Choose`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ChooserPolicy {
+    /// Whether `OpenFile` may accept a typed path that does not yet exist on disk.
+    pub allow_nonexistent: bool,
+    /// Whether the caller performs parent validation and overwrite confirmation itself.
+    pub caller_handles_overwrite: bool,
+    /// Whether the caller applies its own save-extension rules instead of the chooser appending filter globs.
+    pub caller_handles_extension: bool,
+    /// How typed path separators and drive roots are interpreted.
+    pub path_syntax: PathSyntax,
+    /// Optional Wine `dosdevices` directory used to resolve typed Windows drive letters (e.g. `C:\Windows\win.ini`).
+    pub wine_dosdevices: Option<PathBuf>,
+    /// Optional caller default extension (without leading `.`) tried for Open when an unquoted name is not found as typed.
+    pub default_ext: Option<String>,
+}
+
 /// Parsed, validated portal `FileChooser` request ready to present.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChooserRequest {
     /// Open, save, or save-multiple.
     pub kind: ChooserKind,
+    /// Optional portal parent window identifier (e.g. `"wayland:<handle>"`).
+    pub parent_window: Option<String>,
     /// Dialog window title.
     pub title: String,
     /// Optional custom accept button label (mnemonics stripped).
@@ -194,9 +288,19 @@ pub struct ChooserRequest {
     pub current_file: Option<PathBuf>,
     /// File names to save for `SaveFiles`.
     pub save_files: Vec<String>,
+    /// Host-dialog policy (all defaults for standard XDG portal requests).
+    pub policy: ChooserPolicy,
 }
 
 impl ChooserRequest {
+    /// Validated `xdg-foreign` Wayland parent handle when `parent_window` is `"wayland:<handle>"`.
+    #[must_use]
+    pub fn wayland_parent_handle(&self) -> Option<&str> {
+        let raw = self.parent_window.as_deref()?;
+        let handle = raw.strip_prefix("wayland:")?.trim();
+        if handle.is_empty() || handle.contains('\0') { None } else { Some(handle) }
+    }
+
     /// Label for the primary accept button.
     #[must_use]
     pub fn primary_label(&self) -> &str {
@@ -254,6 +358,8 @@ pub enum ChooserOutcome {
         choices: Vec<(String, String)>,
         /// Whether write access is granted (used by `OpenFile`).
         writable: bool,
+        /// Whether the user wrapped the typed filename in double quotes to force a literal name.
+        quoted: bool,
     },
     /// User cancelled or closed the dialog.
     Cancelled,
@@ -303,7 +409,14 @@ pub fn decode_byte_name(bytes: &[u8]) -> Option<String> {
 
 /// Parse a `FileChooser` method call's arguments into a [`ChooserRequest`].
 #[must_use]
-pub fn parse_request(kind: ChooserKind, title: &str, options: &HashMap<String, glib::Variant>) -> ChooserRequest {
+pub fn parse_request(
+    kind: ChooserKind,
+    parent_window: &str,
+    title: &str,
+    options: &HashMap<String, glib::Variant>,
+) -> ChooserRequest {
+    let parent_trimmed = parent_window.trim();
+    let parent_window = (!parent_trimmed.is_empty()).then(|| parent_trimmed.to_owned());
     let directory = kind == ChooserKind::OpenFile && option_bool(options, "directory").unwrap_or(false);
     let default_title = match kind {
         ChooserKind::OpenFile if directory => "Select Folder",
@@ -326,6 +439,7 @@ pub fn parse_request(kind: ChooserKind, title: &str, options: &HashMap<String, g
 
     ChooserRequest {
         kind,
+        parent_window,
         title: resolved_title,
         accept_label,
         modal,
@@ -338,7 +452,39 @@ pub fn parse_request(kind: ChooserKind, title: &str, options: &HashMap<String, g
         current_name,
         current_file,
         save_files,
+        policy: ChooserPolicy::default(),
     }
+}
+
+/// Parse an `org.neodesk.FileChooser.Choose` call's arguments into a [`ChooserRequest`].
+#[must_use]
+pub fn parse_neodesk_request(
+    parent_window: &str,
+    title: &str,
+    options: &HashMap<String, glib::Variant>,
+) -> ChooserRequest {
+    let kind =
+        if option_bool(options, "is_save").unwrap_or(false) { ChooserKind::SaveFile } else { ChooserKind::OpenFile };
+    let mut req = parse_request(kind, parent_window, title, options);
+    req.policy = ChooserPolicy {
+        allow_nonexistent: option_bool(options, "allow_nonexistent").unwrap_or(false),
+        caller_handles_overwrite: option_bool(options, "caller_handles_overwrite").unwrap_or(false),
+        caller_handles_extension: option_bool(options, "caller_handles_extension").unwrap_or(false),
+        path_syntax: if option_bool(options, "windows_paths").unwrap_or(false) {
+            PathSyntax::Windows
+        } else {
+            PathSyntax::Posix
+        },
+        wine_dosdevices: options
+            .get("wine_dosdevices")
+            .and_then(variant_bytes)
+            .and_then(|b| decode_byte_path(&b))
+            .filter(|p| p.is_dir()),
+        default_ext: option_string(options, "default_ext")
+            .map(|ext| ext.trim().trim_start_matches('.').to_owned())
+            .filter(|ext| !ext.is_empty()),
+    };
+    req
 }
 
 fn option_bool(options: &HashMap<String, glib::Variant>, key: &str) -> Option<bool> {
@@ -431,9 +577,19 @@ fn split_stem_ext(name: &str) -> (&str, &str) {
 /// Encode a [`ChooserOutcome`] into the exact `(ua{sv})` D-Bus return tuple.
 #[must_use]
 pub fn encode_response(outcome: &ChooserOutcome) -> glib::Variant {
+    encode_response_inner(outcome, false)
+}
+
+/// Encode a [`ChooserOutcome`] for `org.neodesk.FileChooser.Request.Response`, including extended metadata.
+#[must_use]
+pub fn encode_neodesk_response(outcome: &ChooserOutcome) -> glib::Variant {
+    encode_response_inner(outcome, true)
+}
+
+fn encode_response_inner(outcome: &ChooserOutcome, include_neodesk_fields: bool) -> glib::Variant {
     let dict = glib::VariantDict::new(None);
     let code = match outcome {
-        ChooserOutcome::Accepted { uris, current_filter, choices, writable } => {
+        ChooserOutcome::Accepted { uris, current_filter, choices, writable, quoted } => {
             dict.insert("uris", uris.as_slice());
             if let Some(filter) = current_filter {
                 dict.insert_value("current_filter", &filter.to_variant());
@@ -444,6 +600,9 @@ pub fn encode_response(outcome: &ChooserOutcome) -> glib::Variant {
             if *writable {
                 dict.insert("writable", true);
             }
+            if include_neodesk_fields && *quoted {
+                dict.insert("quoted", true);
+            }
             RESPONSE_OK
         }
         ChooserOutcome::Cancelled => RESPONSE_CANCELLED,
@@ -451,6 +610,18 @@ pub fn encode_response(outcome: &ChooserOutcome) -> glib::Variant {
     };
     // Embed `dict.end()` directly as `a{sv}` so GLib never wraps it as a variant `v`.
     glib::Variant::tuple_from_iter([code.to_variant(), dict.end()])
+}
+
+fn sanitize_dbus_segment(raw: &str, fallback: &str) -> String {
+    let clean: String =
+        raw.chars().take(64).map(|ch| if ch.is_ascii_alphanumeric() || ch == '_' { ch } else { '_' }).collect();
+    if clean.is_empty() { fallback.to_owned() } else { clean }
+}
+
+fn build_neodesk_request_path(sender: &str, token: Option<&str>, seq: u64) -> String {
+    let sender_seg = sanitize_dbus_segment(sender.trim_start_matches(':'), "caller");
+    let token_seg = token.map_or_else(|| "req".to_owned(), |t| sanitize_dbus_segment(t, "req"));
+    format!("/org/neodesk/FileChooser/request/{sender_seg}/{token_seg}_{seq}")
 }
 
 /// Case-insensitive shell glob matcher supporting `*`, `?`, and `[...]` character classes.
@@ -583,70 +754,239 @@ impl ActiveRequest {
     }
 }
 
+/// State of one live `org.neodesk.FileChooser` request, emitting a unicast `Response` signal to the
+/// original caller and automatically closing if the caller invokes `Close()` or disconnects from the bus.
+struct ActiveNeodeskRequest {
+    connection: gio::DBusConnection,
+    request_path: String,
+    caller_sender: String,
+    request_reg: RefCell<Option<gio::RegistrationId>>,
+    watcher_id: RefCell<Option<gio::WatcherId>>,
+    window: RefCell<Option<Rc<ChooserWindow>>>,
+    finished: Cell<bool>,
+}
+
+impl ActiveNeodeskRequest {
+    fn finish(&self, outcome: &ChooserOutcome) {
+        if self.finished.replace(true) {
+            return;
+        }
+        if let Some(watcher) = self.watcher_id.borrow_mut().take() {
+            gio::bus_unwatch_name(watcher);
+        }
+        if let Some(reg) = self.request_reg.borrow_mut().take() {
+            let _ = self.connection.unregister_object(reg);
+        }
+        self.window.borrow_mut().take();
+        let _ = self.connection.emit_signal(
+            Some(&self.caller_sender),
+            &self.request_path,
+            NEODESK_REQUEST_INTERFACE,
+            "Response",
+            Some(&encode_neodesk_response(outcome)),
+        );
+    }
+
+    fn close_from_caller(&self) {
+        if let Some(window) = self.window.borrow_mut().take() {
+            window.close_from_portal();
+        }
+        self.finish(&ChooserOutcome::Closed);
+    }
+}
+
+/// Flags used to own `PORTAL_BUS_NAME`: refuse replacement so another session-bus peer cannot
+/// hijack `org.freedesktop.impl.portal.desktop.neodesk` while File Explorer is serving it.
+const PORTAL_BUS_OWNER_FLAGS: gio::BusNameOwnerFlags = gio::BusNameOwnerFlags::DO_NOT_QUEUE;
+
 /// Own `org.freedesktop.impl.portal.desktop.neodesk` on the session bus and handle `FileChooser` requests.
 pub fn serve(explorer: &Rc<Explorer>) -> Option<gio::OwnerId> {
     let chooser_node = gio::DBusNodeInfo::for_xml(FILE_CHOOSER_XML).ok()?;
     let chooser_iface = chooser_node.lookup_interface(FILE_CHOOSER_INTERFACE)?;
     let request_node = gio::DBusNodeInfo::for_xml(REQUEST_XML).ok()?;
     let request_iface = request_node.lookup_interface(REQUEST_INTERFACE)?;
+    let neodesk_chooser_node = gio::DBusNodeInfo::for_xml(NEODESK_CHOOSER_XML).ok()?;
+    let neodesk_chooser_iface = neodesk_chooser_node.lookup_interface(NEODESK_CHOOSER_INTERFACE)?;
+    let neodesk_request_node = gio::DBusNodeInfo::for_xml(NEODESK_REQUEST_XML).ok()?;
+    let neodesk_request_iface = neodesk_request_node.lookup_interface(NEODESK_REQUEST_INTERFACE)?;
 
     let weak = Rc::downgrade(explorer);
     let registered: Rc<RefCell<Option<gio::RegistrationId>>> = Rc::default();
+    let neodesk_registered: Rc<RefCell<Option<gio::RegistrationId>>> = Rc::default();
     let extra_regs: Rc<RefCell<Option<crate::portal_extras::ExtraPortalRegistrations>>> = Rc::default();
     let keep = Rc::clone(&registered);
+    let keep_neodesk = Rc::clone(&neodesk_registered);
     let keep_extras = Rc::clone(&extra_regs);
 
     let id = gio::bus_own_name(
         gio::BusType::Session,
         PORTAL_BUS_NAME,
-        gio::BusNameOwnerFlags::ALLOW_REPLACEMENT | gio::BusNameOwnerFlags::REPLACE,
+        PORTAL_BUS_OWNER_FLAGS,
         move |connection, _| {
-            let weak = weak.clone();
-            let request_iface = request_iface.clone();
-            let request_iface_extras = request_iface.clone();
-            let result = connection
-                .register_object(PORTAL_OBJECT_PATH, &chooser_iface)
-                .method_call(move |conn, _, _, _, method, parameters, invocation| {
-                    let Some(explorer) = weak.upgrade() else {
-                        invocation.return_error(gio::IOErrorEnum::Cancelled, "File Explorer is closing");
-                        return;
-                    };
-                    let kind = match method {
-                        "OpenFile" => ChooserKind::OpenFile,
-                        "SaveFile" => ChooserKind::SaveFile,
-                        "SaveFiles" => ChooserKind::SaveFiles,
-                        _ => {
-                            invocation.return_error(gio::IOErrorEnum::NotSupported, "unknown FileChooser method");
-                            return;
-                        }
-                    };
-                    let Some((handle, _app_id, _parent, title, options)) =
-                        parameters
-                            .get::<(glib::variant::ObjectPath, String, String, String, HashMap<String, glib::Variant>)>(
-                            )
-                    else {
-                        invocation.return_error(gio::IOErrorEnum::InvalidArgument, "expected (osssa{sv})");
-                        return;
-                    };
-                    let request = parse_request(kind, &title, &options);
-                    dispatch_request(&explorer, &conn, &request_iface, handle.as_str(), request, invocation);
-                })
-                .property(move |_, _, _, _, prop| match prop {
-                    "version" => PORTAL_VERSION.to_variant(),
-                    _ => 0u32.to_variant(),
-                })
-                .build();
-            if let Ok(reg) = result {
+            if let Ok(reg) = register_standard_chooser(&connection, &chooser_iface, &request_iface, weak.clone()) {
                 keep.replace(Some(reg));
             }
-            keep_extras.replace(Some(crate::portal_extras::register(&connection, &request_iface_extras)));
+            if let Ok(reg) =
+                register_neodesk_chooser(&connection, &neodesk_chooser_iface, &neodesk_request_iface, weak.clone())
+            {
+                keep_neodesk.replace(Some(reg));
+            }
+            keep_extras.replace(Some(crate::portal_extras::register(&connection, &request_iface)));
         },
         |_, _| {},
         |_, _| {},
     );
     drop(registered);
+    drop(neodesk_registered);
     drop(extra_regs);
     Some(id)
+}
+
+fn register_standard_chooser(
+    connection: &gio::DBusConnection,
+    chooser_iface: &gio::DBusInterfaceInfo,
+    request_iface: &gio::DBusInterfaceInfo,
+    weak: std::rc::Weak<Explorer>,
+) -> Result<gio::RegistrationId, glib::Error> {
+    let request_iface = request_iface.clone();
+    connection
+        .register_object(PORTAL_OBJECT_PATH, chooser_iface)
+        .method_call(move |conn, _, _, _, method, parameters, invocation| {
+            let Some(explorer) = weak.upgrade() else {
+                invocation.return_error(gio::IOErrorEnum::Cancelled, "File Explorer is closing");
+                return;
+            };
+            let kind = match method {
+                "OpenFile" => ChooserKind::OpenFile,
+                "SaveFile" => ChooserKind::SaveFile,
+                "SaveFiles" => ChooserKind::SaveFiles,
+                _ => {
+                    invocation.return_error(gio::IOErrorEnum::NotSupported, "unknown FileChooser method");
+                    return;
+                }
+            };
+            let Some((handle, _app_id, parent, title, options)) =
+                parameters.get::<(glib::variant::ObjectPath, String, String, String, HashMap<String, glib::Variant>)>()
+            else {
+                invocation.return_error(gio::IOErrorEnum::InvalidArgument, "expected (osssa{sv})");
+                return;
+            };
+            let request = parse_request(kind, &parent, &title, &options);
+            dispatch_request(&explorer, &conn, &request_iface, handle.as_str(), request, invocation);
+        })
+        .property(move |_, _, _, _, prop| match prop {
+            "version" => PORTAL_VERSION.to_variant(),
+            _ => 0u32.to_variant(),
+        })
+        .build()
+}
+
+fn register_neodesk_chooser(
+    connection: &gio::DBusConnection,
+    chooser_iface: &gio::DBusInterfaceInfo,
+    request_iface: &gio::DBusInterfaceInfo,
+    weak: std::rc::Weak<Explorer>,
+) -> Result<gio::RegistrationId, glib::Error> {
+    let request_iface = request_iface.clone();
+    connection
+        .register_object(PORTAL_OBJECT_PATH, chooser_iface)
+        .method_call(move |conn, sender, _, _, method, parameters, invocation| {
+            let Some(explorer) = weak.upgrade() else {
+                invocation.return_error(gio::IOErrorEnum::Cancelled, "File Explorer is closing");
+                return;
+            };
+            if method != "Choose" {
+                invocation.return_error(gio::IOErrorEnum::NotSupported, "unknown FileChooser method");
+                return;
+            }
+            let Some(caller) = sender.map(str::to_owned).filter(|s| !s.is_empty()) else {
+                invocation.return_error(gio::IOErrorEnum::PermissionDenied, "missing D-Bus sender");
+                return;
+            };
+            let Some((parent, title, options)) = parameters.get::<(String, String, HashMap<String, glib::Variant>)>()
+            else {
+                invocation.return_error(gio::IOErrorEnum::InvalidArgument, "expected (ssa{sv})");
+                return;
+            };
+            let token = option_string(&options, "handle_token");
+            let request = parse_neodesk_request(&parent, &title, &options);
+            dispatch_neodesk_request(&explorer, &conn, &request_iface, &caller, token.as_deref(), request, invocation);
+        })
+        .property(move |_, _, _, _, prop| match prop {
+            "version" => NEODESK_CHOOSER_VERSION.to_variant(),
+            _ => 0u32.to_variant(),
+        })
+        .build()
+}
+
+fn dispatch_neodesk_request(
+    explorer: &Rc<Explorer>,
+    connection: &gio::DBusConnection,
+    request_iface: &gio::DBusInterfaceInfo,
+    caller_sender: &str,
+    token: Option<&str>,
+    request: ChooserRequest,
+    invocation: gio::DBusMethodInvocation,
+) {
+    let seq = NEXT_NEODESK_REQ_SEQ.fetch_add(1, Ordering::Relaxed);
+    let request_path = build_neodesk_request_path(caller_sender, token, seq);
+    let Ok(obj_path) = glib::variant::ObjectPath::try_from(request_path.as_str()) else {
+        invocation.return_error(gio::IOErrorEnum::Failed, "invalid request handle path");
+        return;
+    };
+
+    let active = Rc::new(ActiveNeodeskRequest {
+        connection: connection.clone(),
+        request_path: request_path.clone(),
+        caller_sender: caller_sender.to_owned(),
+        request_reg: RefCell::new(None),
+        watcher_id: RefCell::new(None),
+        window: RefCell::new(None),
+        finished: Cell::new(false),
+    });
+
+    let closer = Rc::clone(&active);
+    let expected_sender = caller_sender.to_owned();
+    let Ok(reg) = connection
+        .register_object(&request_path, request_iface)
+        .method_call(move |_, sender, _, _, method, _, req_inv| {
+            if sender != Some(expected_sender.as_str()) {
+                req_inv.return_error(gio::IOErrorEnum::PermissionDenied, "only the caller may close this request");
+                return;
+            }
+            if method == "Close" {
+                closer.close_from_caller();
+                req_inv.return_value(None);
+            } else {
+                req_inv.return_error(gio::IOErrorEnum::NotSupported, "unknown Request method");
+            }
+        })
+        .build()
+    else {
+        invocation.return_error(gio::IOErrorEnum::Failed, "failed to register chooser request");
+        return;
+    };
+    active.request_reg.replace(Some(reg));
+
+    let vanished = Rc::clone(&active);
+    let watcher = gio::bus_watch_name_on_connection(
+        connection,
+        caller_sender,
+        gio::BusNameWatcherFlags::NONE,
+        |_, _, _| {},
+        move |_, _| vanished.close_from_caller(),
+    );
+    active.watcher_id.replace(Some(watcher));
+
+    // Reply with the request object path before presenting the chooser so the caller can never
+    // receive `Response` before seeing `Choose`'s reply.
+    invocation.return_value(Some(&(obj_path,).to_variant()));
+
+    let finisher = Rc::clone(&active);
+    let chooser = ChooserWindow::open(explorer.application(), explorer.services(), request, move |outcome| {
+        finisher.finish(&outcome);
+    });
+    active.window.replace(Some(chooser));
 }
 
 fn dispatch_request(
@@ -747,7 +1087,9 @@ mod tests {
             .to_variant(),
         );
 
-        let req = parse_request(ChooserKind::OpenFile, "Pick docs", &options);
+        let req = parse_request(ChooserKind::OpenFile, "wayland:handle-42", "Pick docs", &options);
+        assert_eq!(req.parent_window.as_deref(), Some("wayland:handle-42"));
+        assert_eq!(req.wayland_parent_handle(), Some("handle-42"));
         assert_eq!(req.title, "Pick docs");
         assert_eq!(req.primary_label(), "Choose");
         assert!(req.multiple);
@@ -758,6 +1100,16 @@ mod tests {
         assert_eq!(req.current_filter, Some(1));
         assert_eq!(req.choices.len(), 1);
         assert_eq!(req.choices[0].id, "encoding");
+
+        let empty_parent = parse_request(ChooserKind::OpenFile, "", "Open", &HashMap::new());
+        assert_eq!(empty_parent.parent_window, None);
+        assert_eq!(empty_parent.wayland_parent_handle(), None);
+
+        let x11_parent = parse_request(ChooserKind::OpenFile, "x11:0x1234", "Open", &HashMap::new());
+        assert_eq!(x11_parent.wayland_parent_handle(), None);
+
+        let nul_parent = parse_request(ChooserKind::OpenFile, "wayland:bad\0handle", "Open", &HashMap::new());
+        assert_eq!(nul_parent.wayland_parent_handle(), None);
     }
 
     #[test]
@@ -768,6 +1120,7 @@ mod tests {
             current_filter: Some(filter.clone()),
             choices: vec![("fmt".to_owned(), "png".to_owned())],
             writable: true,
+            quoted: true,
         };
         let encoded = encode_response(&outcome);
         assert_eq!(encoded.type_().as_str(), "(ua{sv})");
@@ -778,17 +1131,44 @@ mod tests {
             Some(vec!["file:///tmp/a.png".to_owned()])
         );
         assert_eq!(dict.get("writable").and_then(glib::Variant::get::<bool>), Some(true));
+        assert!(!dict.contains_key("quoted"));
         assert_eq!(
             dict.get("choices").and_then(glib::Variant::get::<Vec<(String, String)>>),
             Some(vec![("fmt".to_owned(), "png".to_owned())])
         );
         assert_eq!(dict.get("current_filter").and_then(FileFilter::from_variant), Some(filter));
 
+        let nd_encoded = encode_neodesk_response(&outcome);
+        let (nd_code, nd_dict) = nd_encoded.get::<(u32, HashMap<String, glib::Variant>)>().expect("valid (ua{sv})");
+        assert_eq!(nd_code, RESPONSE_OK);
+        assert_eq!(nd_dict.get("quoted").and_then(glib::Variant::get::<bool>), Some(true));
+
         let cancelled = encode_response(&ChooserOutcome::Cancelled);
         assert_eq!(cancelled.type_().as_str(), "(ua{sv})");
         let (code, dict) = cancelled.get::<(u32, HashMap<String, glib::Variant>)>().expect("valid (ua{sv})");
         assert_eq!(code, RESPONSE_CANCELLED);
         assert!(dict.is_empty());
+    }
+
+    #[test]
+    fn default_extension_extracts_literal_glob_and_skips_wildcards() {
+        let text = FileFilter {
+            name: "Text".to_owned(),
+            rules: vec![FilterRule::Glob("*.txt".to_owned()), FilterRule::Glob("*.log".to_owned())],
+        };
+        assert_eq!(text.default_extension(), Some("txt"));
+
+        let all = FileFilter { name: "All".to_owned(), rules: vec![FilterRule::Glob("*".to_owned())] };
+        assert_eq!(all.default_extension(), None);
+
+        let all_dot = FileFilter { name: "All".to_owned(), rules: vec![FilterRule::Glob("*.*".to_owned())] };
+        assert_eq!(all_dot.default_extension(), None);
+
+        let mime_then_glob = FileFilter {
+            name: "Markdown".to_owned(),
+            rules: vec![FilterRule::Mime("text/markdown".to_owned()), FilterRule::Glob("*.md".to_owned())],
+        };
+        assert_eq!(mime_then_glob.default_extension(), Some("md"));
     }
 
     #[test]
@@ -803,5 +1183,38 @@ mod tests {
             resolved,
             vec![dir.path().join("report (1).pdf"), dir.path().join("report (2).pdf"), dir.path().join("fresh.txt"),]
         );
+    }
+
+    #[test]
+    fn portal_bus_name_flags_disallow_replacement() {
+        assert!(!PORTAL_BUS_OWNER_FLAGS.contains(gio::BusNameOwnerFlags::ALLOW_REPLACEMENT));
+        assert!(!PORTAL_BUS_OWNER_FLAGS.contains(gio::BusNameOwnerFlags::REPLACE));
+        assert!(PORTAL_BUS_OWNER_FLAGS.contains(gio::BusNameOwnerFlags::DO_NOT_QUEUE));
+    }
+
+    #[test]
+    fn parse_neodesk_request_reads_extended_options_and_sanitizes_request_paths() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut options: HashMap<String, glib::Variant> = HashMap::new();
+        options.insert("is_save".to_owned(), false.to_variant());
+        options.insert("allow_nonexistent".to_owned(), true.to_variant());
+        options.insert("caller_handles_overwrite".to_owned(), true.to_variant());
+        options.insert("caller_handles_extension".to_owned(), true.to_variant());
+        options.insert("windows_paths".to_owned(), true.to_variant());
+        let mut dos_bytes = dir.path().as_os_str().as_bytes().to_vec();
+        dos_bytes.push(0);
+        options.insert("wine_dosdevices".to_owned(), dos_bytes.to_variant());
+
+        let req = parse_neodesk_request("wayland:abc", "Open File", &options);
+        assert_eq!(req.kind, ChooserKind::OpenFile);
+        assert!(req.policy.allow_nonexistent);
+        assert!(req.policy.caller_handles_overwrite);
+        assert!(req.policy.caller_handles_extension);
+        assert_eq!(req.policy.path_syntax, PathSyntax::Windows);
+        assert_eq!(req.policy.wine_dosdevices.as_deref(), Some(dir.path()));
+
+        let path = build_neodesk_request_path(":1.42", Some("tok-1/bad"), 7);
+        assert_eq!(path, "/org/neodesk/FileChooser/request/1_42/tok_1_bad_7");
+        assert!(glib::variant::ObjectPath::try_from(path.as_str()).is_ok());
     }
 }
