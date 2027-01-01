@@ -211,6 +211,18 @@ pub struct WireWorkspace {
     pub urgent: bool,
 }
 
+/// Wire representation of one active compositor-side idle inhibitor (`zwp_idle_inhibit_manager_v1` surface or Game Mode).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireIdleInhibitor {
+    /// Desktop app ID / window class (e.g. `"mpv"`, `"org.neodesk.MediaPlayer"`), or empty when not tied to an app ID.
+    pub app_id: String,
+    /// Window title (or human-readable label such as `"Game Mode"`).
+    pub title: String,
+    /// Optional plain-English reason shown in Settings (empty to use the default `"Keeping screen on"`).
+    #[serde(default)]
+    pub reason: String,
+}
+
 impl From<WireWindow> for Window {
     fn from(w: WireWindow) -> Self {
         Self {
@@ -347,6 +359,8 @@ pub enum Request {
     },
     /// Query current native Game Mode and hardware VRR state.
     GameModeState,
+    /// List visible surfaces currently holding a Wayland `zwp_idle_inhibitor_v1` (plus Game Mode when enabled).
+    IdleInhibitors,
     /// Reload `$XDG_CONFIG_HOME/neodesk/shortcuts.toml`.
     ReloadShortcuts,
     /// Live-reload `$XDG_CONFIG_HOME/neodesk/config.toml` (`[compositor]` gaps, cursor theme/size, Game Mode, visual effects) and shortcuts without restarting the compositor.
@@ -483,6 +497,11 @@ pub enum Reply {
         /// Whether at least one DRM output currently has hardware VRR enabled.
         vrr_active: bool,
     },
+    /// Active compositor-side idle inhibitors (visible `zwp_idle_inhibitor_v1` surfaces and Game Mode).
+    IdleInhibitors {
+        /// Currently active inhibitors keeping screens awake.
+        inhibitors: Vec<WireIdleInhibitor>,
+    },
     /// Offscreen PNG capture completed.
     Captured {
         /// Destination PNG path written atomically.
@@ -575,6 +594,8 @@ pub enum Event {
         /// True when Game Mode is active.
         enabled: bool,
     },
+    /// The set of visible compositor-side idle inhibitors (`zwp_idle_inhibit_manager_v1`) changed.
+    IdleInhibitorsChanged,
     /// Physical Escape key was pressed (used by clipboard typing to abort immediately without stealing focus).
     EscapePressed,
     /// Physical Shift modifier transitioned (used by the Top Bar slide-out menu hover+Shift alternate mode).
@@ -768,6 +789,18 @@ impl NeoDeskComp {
     /// Returns [`CompositorError`] if the session is locked or `codepoint` is not a valid scalar value.
     pub fn inject_unicode(&self, codepoint: u32) -> Result<(), CompositorError> {
         self.expect_ok(&Request::InjectUnicode { codepoint })
+    }
+
+    /// Query all active compositor-side idle inhibitors (visible `zwp_idle_inhibitor_v1` surfaces and Game Mode).
+    ///
+    /// # Errors
+    /// Returns [`CompositorError`] if `neodesk-comp` fails to respond.
+    pub fn idle_inhibitors(&self) -> Result<Vec<WireIdleInhibitor>, CompositorError> {
+        match self.send(&Request::IdleInhibitors)? {
+            Reply::IdleInhibitors { inhibitors } => Ok(inhibitors),
+            Reply::Error { message } => Err(CompositorError(message)),
+            other => Err(CompositorError(format!("unexpected idle_inhibitors reply: {other:?}"))),
+        }
     }
 
     /// Send one typed [`Request`] and decode the [`Reply`].

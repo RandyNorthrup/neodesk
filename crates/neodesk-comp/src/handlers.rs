@@ -250,6 +250,7 @@ impl CompositorHandler for NeoDeskComp {
 
         // Arrange layer surfaces, send initial wlr-layer-shell configure, and recompute usable work area.
         let mut layers_changed = false;
+        let mut layer_mapping_changed = false;
         let mut touched_layer = false;
         let mut release_layer_focus = false;
         let mut newly_mapped_on_demand: Option<WlSurface> = None;
@@ -310,6 +311,9 @@ impl CompositorHandler for NeoDeskComp {
                         flag.0.store(has_buffer, std::sync::atomic::Ordering::Relaxed);
                     }
                 });
+                if was_mapped != has_buffer {
+                    layer_mapping_changed = true;
+                }
                 if !was_mapped
                     && has_buffer
                     && layer.layer() == Layer::Overlay
@@ -354,11 +358,16 @@ impl CompositorHandler for NeoDeskComp {
             }
         }
 
+        if layer_mapping_changed || self.idle_inhibitors.iter().any(|(s, _)| s.id() == surface.id()) {
+            self.sync_idle_inhibitors();
+        }
+
         self.needs_redraw = true;
     }
 
     fn destroyed(&mut self, _surface: &WlSurface) {
         self.popups.cleanup();
+        self.sync_idle_inhibitors();
         self.needs_redraw = true;
     }
 }
@@ -450,6 +459,7 @@ impl XdgShellHandler for NeoDeskComp {
             state.states.set(xdg_toplevel::State::Fullscreen);
         });
         self.relayout_workspace();
+        self.sync_idle_inhibitors();
     }
 
     fn unfullscreen_request(&mut self, surface: ToplevelSurface) {
@@ -460,6 +470,7 @@ impl XdgShellHandler for NeoDeskComp {
             state.states.unset(xdg_toplevel::State::Fullscreen);
         });
         self.relayout_workspace();
+        self.sync_idle_inhibitors();
     }
 
     fn minimize_request(&mut self, surface: ToplevelSurface) {
@@ -641,6 +652,7 @@ impl WlrLayerShellHandler for NeoDeskComp {
             }
         }
         self.relayout_workspace();
+        self.sync_idle_inhibitors();
         self.needs_redraw = true;
     }
 }
@@ -660,6 +672,7 @@ impl SessionLockHandler for NeoDeskComp {
         self.a11y_keys.reset();
         self.clear_client_focus();
         confirmation.lock();
+        self.sync_idle_inhibitors();
         self.emit_event(&Event::LockChanged { locked: true });
         self.needs_redraw = true;
     }
@@ -668,6 +681,7 @@ impl SessionLockHandler for NeoDeskComp {
         self.lock_status = SessionLockState::Unlocked;
         self.lock_surfaces.clear();
         self.focus_top_on_active_workspace();
+        self.sync_idle_inhibitors();
         self.emit_event(&Event::LockChanged { locked: false });
         self.needs_redraw = true;
     }
@@ -988,14 +1002,22 @@ impl IdleNotifierHandler for NeoDeskComp {
 
 impl IdleInhibitHandler for NeoDeskComp {
     fn inhibit(&mut self, surface: WlSurface) {
-        if !self.idle_inhibitors.iter().any(|s| s.id() == surface.id()) {
-            self.idle_inhibitors.push(surface);
+        if let Some((_, count)) = self.idle_inhibitors.iter_mut().find(|(s, _)| s.id() == surface.id()) {
+            *count = count.saturating_add(1);
+        } else {
+            self.idle_inhibitors.push((surface, 1));
         }
         self.sync_idle_inhibitors();
     }
 
     fn uninhibit(&mut self, surface: WlSurface) {
-        self.idle_inhibitors.retain(|s| s.id() != surface.id());
+        if let Some(pos) = self.idle_inhibitors.iter().position(|(s, _)| s.id() == surface.id()) {
+            let count = &mut self.idle_inhibitors[pos].1;
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                self.idle_inhibitors.remove(pos);
+            }
+        }
         self.sync_idle_inhibitors();
     }
 }

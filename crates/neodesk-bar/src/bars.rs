@@ -359,6 +359,7 @@ impl Bars {
                     CompEvent::WindowSwitching { address: Some(_) } => frame::close_all(),
                     CompEvent::LockChanged { .. }
                     | CompEvent::GameModeChanged { .. }
+                    | CompEvent::IdleInhibitorsChanged
                     | CompEvent::EscapePressed
                     | CompEvent::WindowNotResponding { .. }
                     | CompEvent::WindowResponding { .. }
