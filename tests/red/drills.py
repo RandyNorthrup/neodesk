@@ -2738,6 +2738,15 @@ DRILLS = [
         r"a_window_under_a_still_pointer_is_told_of_it",
     ),
     Drill(
+        "services-the-press-that-wakes-the-pc",
+        "the press of the power button that wakes the PC does not put it back to sleep",
+        "crates/neodesk-services/src/idle.rs",
+        "now.saturating_duration_since(at) < WAKING_PRESS)",
+        "now.saturating_duration_since(at) > WAKING_PRESS)",
+        (CARGO, "test", "-p", "neodesk-services", "--locked", "--lib", "idle::tests"),
+        r"the_press_that_wakes_the_pc_does_nothing_else",
+    ),
+    Drill(
         "comp-lists-of-protocols-are-given-back",
         "a program's lists of protocols leave no memory behind in the compositor",
         "crates/neodesk-comp/src/state.rs",

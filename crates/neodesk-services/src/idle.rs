@@ -18,7 +18,7 @@ use std::fs;
 use std::os::fd::{AsFd, AsRawFd};
 use std::path::Path;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use wayland_client::backend::WaylandError;
@@ -345,6 +345,33 @@ pub enum IdleAction {
     DpmsOn,
     /// Ask logind to suspend the machine.
     Suspend,
+}
+
+/// How long after the PC woke up a press of the power button still counts as the one that woke it.
+const WAKING_PRESS: Duration = Duration::from_secs(1);
+
+/// Tells the press of the power button that only woke the PC from one that is meant for it: tablets and some laptops
+/// report both, and the first one would put the PC back to sleep.
+#[derive(Debug, Default)]
+pub struct WakingPress {
+    sleeping: bool,
+    woke_at: Option<Instant>,
+}
+
+impl WakingPress {
+    /// Follow logind's word on sleep.
+    pub fn note(&mut self, event: IdleEvent, now: Instant) {
+        if let IdleEvent::PrepareForSleep(starts) = event {
+            self.sleeping = starts;
+            self.woke_at = (!starts).then_some(now);
+        }
+    }
+
+    /// Whether a press at `now` only woke the PC, or came while it was going to sleep.
+    #[must_use]
+    pub fn is_one(&self, now: Instant) -> bool {
+        self.sleeping || self.woke_at.is_some_and(|at| now.saturating_duration_since(at) < WAKING_PRESS)
+    }
 }
 
 /// State of the `"sleep"` `"delay"` inhibitor held with `systemd-logind`.
@@ -1060,6 +1087,19 @@ mod tests {
         let mut policy = IdlePolicy::new(IdleSettings::OFF, false);
         assert_eq!(policy.handle(IdleEvent::ScreenLocked), [IdleAction::SetLockedHint(true)]);
         assert_eq!(policy.handle(IdleEvent::ScreenUnlocked), [IdleAction::SetLockedHint(false)]);
+    }
+
+    #[test]
+    fn the_press_that_wakes_the_pc_does_nothing_else() {
+        let (start, mut press) = (Instant::now(), WakingPress::default());
+        let after = |ms| start + Duration::from_millis(ms);
+        assert!(!press.is_one(start), "never slept");
+        press.note(IdleEvent::PrepareForSleep(true), after(0));
+        assert!(press.is_one(after(50)), "while it goes to sleep");
+        press.note(IdleEvent::PrepareForSleep(false), after(60_000));
+        press.note(IdleEvent::ScreenUnlocked, after(60_100));
+        assert!(press.is_one(after(60_900)), "the press that woke it");
+        assert!(!press.is_one(after(61_000)), "the next one counts");
     }
 
     #[test]

@@ -968,6 +968,9 @@ impl Surfaces {
         let surfaces = Rc::clone(self);
         let handler: Handler = Box::new(move |args| {
             let locked = surfaces.sight.locked() || args.get("locked").and_then(Value::as_bool).unwrap_or(false);
+            if surfaces.idle.press_only_woke_the_pc() {
+                return Ok(json!({"action": PowerButtonAction::Nothing.as_str(), "locked": locked}));
+            }
             let configured = surfaces.idle.power_button();
             let effective = power_actions::effective_power_button_action(configured, locked);
             if locked {

@@ -22,7 +22,7 @@ use neodesk_core::paths::XdgDirs;
 use neodesk_services::compositor::sight::Sight;
 use neodesk_services::idle::{
     CONFIG_FILE, IdleAction, IdleEvent, IdlePolicy, IdleSettings, LogindIdle, PowerButtonAction, SLEEP_LOCK_TIMEOUT_S,
-    WaylandIdle,
+    WakingPress, WaylandIdle,
 };
 use neodesk_services::power_actions;
 
@@ -43,6 +43,7 @@ struct Inner {
     logind: RefCell<Option<Rc<LogindIdle>>>,
     sight: Sight,
     was_locked: Cell<bool>,
+    waking: RefCell<WakingPress>,
     sleep_timeout: RefCell<Option<glib::SourceId>>,
     locker: RefCell<Option<Child>>,
     last_lock_spawn: Cell<Option<Instant>>,
@@ -70,6 +71,7 @@ impl IdleManager {
             logind: RefCell::new(None),
             sight: sight.clone(),
             was_locked: Cell::new(locked),
+            waking: RefCell::default(),
             sleep_timeout: RefCell::new(None),
             locker: RefCell::new(None),
             last_lock_spawn: Cell::new(None),
@@ -121,6 +123,12 @@ impl IdleManager {
     #[must_use]
     pub fn power_button(&self) -> PowerButtonAction {
         IdleSettings::read_file(&self.0.path).map_or_else(|_| self.settings().power_button, |s| s.power_button)
+    }
+
+    /// Whether a press of the power button that comes now only woke the PC.
+    #[must_use]
+    pub fn press_only_woke_the_pc(&self) -> bool {
+        self.0.waking.borrow().is_one(Instant::now())
     }
 
     fn watch_file(&self) {
@@ -175,6 +183,7 @@ impl IdleManager {
     }
 
     fn dispatch(&self, event: IdleEvent) {
+        self.0.waking.borrow_mut().note(event, Instant::now());
         let actions = self.0.policy.borrow_mut().handle(event);
         for action in actions {
             self.execute(action);
