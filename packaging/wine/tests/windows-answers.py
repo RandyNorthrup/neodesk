@@ -744,7 +744,7 @@ an owner: 100 of 100 answers, the owner is enabled before the dialog goes: yes
 EMPTIED_BY_WINDOWS = re.compile("^(script|DelNode):$", re.MULTILINE)
 PREFIX_SOURCE = PROBES.parents[2] / "crates/neodesk-compat-core/src/prefix.rs"
 ARCHITECTURES = ("x86_64", "i686")
-SECONDS = 20
+SECONDS = 60
 
 
 def build(folder: Path) -> None:

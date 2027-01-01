@@ -3,6 +3,9 @@
  *
  * Tells which font GDI takes for a name together with a character set, and what the bytes of the text mean then. Used by
  * windows-answers.py. The fonts are copies of Tahoma with other names, in a folder for temporary files.
+ *
+ * Another program adds a font for everybody before the fonts are asked for. The own fonts must all be there after that, also
+ * those that become the default ones because there was no such font before.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -38,6 +41,7 @@ static const struct font FONTS[] = {
     {"Symbol", FS_SYMBOL, 0, 1},
     {"Wingdings", FS_SYMBOL, 0, 1},
 };
+static const struct font FOR_ALL = {"Zz For All", FS_LATIN1, 0, 0};
 
 static const int KINDS[] = {FF_DONTCARE, FF_ROMAN | VARIABLE_PITCH, FF_MODERN | FIXED_PITCH, FIXED_PITCH};
 
@@ -129,6 +133,33 @@ static void name_file(WCHAR path[MAX_PATH + 32], size_t number)
     swprintf(path, MAX_PATH + 32, L"%lsfont-choice-%lu-%u.ttf", folder, GetCurrentProcessId(), (unsigned)number);
 }
 
+static void write_font(const WCHAR *path, const void *font, DWORD size)
+{
+    HANDLE file = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    DWORD written;
+
+    WriteFile(file, font, size, &written, NULL);
+    CloseHandle(file);
+}
+
+/* Let another program add a font for everybody, or remove it. */
+static int let_do(const WCHAR *action, const WCHAR *path)
+{
+    STARTUPINFOW start = {.cb = sizeof(start)};
+    WCHAR command[2 * MAX_PATH + 64], self[MAX_PATH];
+    PROCESS_INFORMATION process;
+    DWORD result = 0;
+
+    GetModuleFileNameW(NULL, self, MAX_PATH);
+    swprintf(command, ARRAYSIZE(command), L"\"%ls\" %ls \"%ls\"", self, action, path);
+    if (!CreateProcessW(self, command, NULL, NULL, FALSE, 0, NULL, NULL, &start, &process)) return 0;
+    WaitForSingleObject(process.hProcess, INFINITE);
+    GetExitCodeProcess(process.hProcess, &result);
+    CloseHandle(process.hProcess);
+    CloseHandle(process.hThread);
+    return (int)result;
+}
+
 static int CALLBACK found(const LOGFONTA *font, const TEXTMETRICA *metrics, DWORD type, LPARAM result)
 {
     (void)font, (void)metrics, (void)type;
@@ -177,7 +208,7 @@ static void print_byte(HDC dc, const char *name, int set)
     DeleteObject(SelectObject(dc, old));
 }
 
-int main(void)
+int main(int count, char **words)
 {
     static const char *const ASKED[] = {"Zz Western",    "Zz Japanese", "Zz Dos",       "Zz Dos Page",
                                         "Zz Other Page", "Zz Sign",     "No Such Font", "@No Such Font"};
@@ -186,25 +217,25 @@ int main(void)
     size_t i, set, kind;
     WCHAR path[MAX_PATH + 32];
     DWORD size;
-    HGDIOBJ old = SelectObject(dc, CreateFontA(-20, 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET, 0, 0, 0, 0, "Tahoma"));
+    HGDIOBJ old;
 
+    if (count == 3) return strcmp(words[1], "adds") ? RemoveFontResourceA(words[2]) : AddFontResourceA(words[2]);
+
+    old = SelectObject(dc, CreateFontA(-20, 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET, 0, 0, 0, 0, "Tahoma"));
     size = GetFontData(dc, 0, 0, NULL, 0);
     if (size == GDI_ERROR || !(original = malloc(size)) || !(made = malloc(size + 4096))) return 1;
     GetFontData(dc, 0, 0, original, size);
     DeleteObject(SelectObject(dc, old));
 
     for (i = 0; i < ARRAYSIZE(FONTS); i++) {
-        DWORD length, written;
-        HANDLE file;
-
         if (FONTS[i].is_default && exists(dc, FONTS[i].name)) continue;
         name_file(path, i);
-        length = make_font(made, original, size, &FONTS[i]);
-        file = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
-        WriteFile(file, made, length, &written, NULL);
-        CloseHandle(file);
+        write_font(path, made, make_font(made, original, size, &FONTS[i]));
         if (!AddFontResourceExW(path, FR_PRIVATE, NULL)) printf("not a font: %s\n", FONTS[i].name);
     }
+    name_file(path, ARRAYSIZE(FONTS));
+    write_font(path, made, make_font(made, original, size, &FOR_ALL));
+    if (!let_do(L"adds", path)) printf("not added for everybody\n");
 
     for (i = 0; i < ARRAYSIZE(ASKED); i++) {
         printf("%s\n", ASKED[i]);
@@ -227,6 +258,9 @@ int main(void)
     print_byte(dc, "Zz Dos Page", OEM_CHARSET);
     printf("\n");
 
+    name_file(path, ARRAYSIZE(FONTS));
+    if (!let_do(L"removes", path)) printf("not removed\n");
+    DeleteFileW(path);
     for (i = 0; i < ARRAYSIZE(FONTS); i++) {
         name_file(path, i);
         RemoveFontResourceExW(path, FR_PRIVATE, NULL);
