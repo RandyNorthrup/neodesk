@@ -13,6 +13,8 @@
 //! - Pops an interactive frosted-glass Windows `AutoPlay`-style toast whenever removable media is plugged in, offering
 //!   1-click actions (`Open folder`, `Import Photos & Videos`, `Play Media`, `Open in Terminal`, `Safely Eject`).
 
+mod import;
+
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
@@ -824,7 +826,7 @@ fn post_autoplay_toast(
                 spawn_detached("neodesk", &["play", &mp.to_string_lossy()]);
             }
             "import" => {
-                import_media_async(mp.clone(), home.clone(), label.clone(), notif_for_cb.clone());
+                import::start(mp.clone(), &home, label.clone(), notif_for_cb.clone());
             }
             "eject" => {
                 eject_drive(gio_mount.clone(), mp.clone(), label.clone(), letter, notif_for_cb.clone(), weak.clone());
@@ -849,87 +851,6 @@ fn drive_to_json(d: &MountedDrive) -> Value {
 
 fn spawn_detached(program: &str, args: &[&str]) {
     let _ = Command::new(program).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
-}
-
-fn import_media_async(mount_point: PathBuf, home: PathBuf, label: String, notifications: NotificationDaemon) {
-    let safe_label: String = label
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == ' ' { c } else { '_' })
-        .collect::<String>()
-        .trim()
-        .to_owned();
-    let folder_name = if safe_label.is_empty() { "Removable Drive".to_owned() } else { safe_label };
-    let task = gio::spawn_blocking(move || {
-        let mut photos = 0_usize;
-        let mut videos = 0_usize;
-        let mut stack = vec![mount_point];
-        let pics_dest = home.join("Pictures").join("Imports").join(&folder_name);
-        let vids_dest = home.join("Videos").join("Imports").join(&folder_name);
-        let mut visited = 0_usize;
-        while let Some(dir) = stack.pop() {
-            let Ok(entries) = std::fs::read_dir(&dir) else { continue };
-            for entry in entries.flatten() {
-                visited += 1;
-                if visited > 5000 {
-                    break;
-                }
-                let path = entry.path();
-                if path.is_dir() {
-                    if let Some(name) = path.file_name().and_then(|n| n.to_str())
-                        && !name.starts_with('.')
-                    {
-                        stack.push(path);
-                    }
-                    continue;
-                }
-                let ext = path.extension().and_then(|e| e.to_str()).map_or_default(str::to_ascii_lowercase);
-                let target_dir = match ext.as_str() {
-                    "jpg" | "jpeg" | "png" | "heic" | "heif" | "webp" | "raw" | "cr2" | "cr3" | "nef" | "arw"
-                    | "dng" => {
-                        photos += 1;
-                        &pics_dest
-                    }
-                    "mp4" | "mov" | "mkv" | "webm" | "avi" | "mts" => {
-                        videos += 1;
-                        &vids_dest
-                    }
-                    _ => continue,
-                };
-                let _ = std::fs::create_dir_all(target_dir);
-                if let Some(fname) = path.file_name() {
-                    let dst = target_dir.join(fname);
-                    if !dst.exists() {
-                        let _ = std::fs::copy(&path, &dst);
-                    }
-                }
-            }
-        }
-        (photos, videos, pics_dest)
-    });
-    glib::spawn_future_local(async move {
-        if let Ok((photos, videos, dest)) = task.await {
-            let summary = format!("Imported {photos} photos & {videos} videos");
-            let body = format!("Saved from {label} into Pictures & Videos → Imports.");
-            let dest_str = dest.to_string_lossy().into_owned();
-            notifications.post_local(
-                IncomingNotification {
-                    app_name: "Removable Media".to_owned(),
-                    app_icon: "folder-pictures".to_owned(),
-                    summary,
-                    body,
-                    actions: vec![Action { key: "open".to_owned(), label: "Open Imports".to_owned() }],
-                    urgency: Urgency::Normal,
-                    expire_timeout: 8_000,
-                    ..IncomingNotification::default()
-                },
-                Some(Rc::new(move |k| {
-                    if k == "open" {
-                        spawn_detached("neodesk", &["explorer", &dest_str]);
-                    }
-                })),
-            );
-        }
-    });
 }
 
 fn eject_drive(

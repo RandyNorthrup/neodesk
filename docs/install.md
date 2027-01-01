@@ -51,7 +51,7 @@ cd neodesk
 
 - **OS & Compositor:** Arch Linux (or NeoDesk OS ISO) running NeoDesk's native **`neodesk-comp`** Wayland compositor (Hyprland remains supported as an optional backend via `[compositor] backend = "auto"`)
 - **Runtime Libraries (installed automatically by `PKGBUILD`):**
-  `glib2`, `gtk4>=4.24`, `gtk4-layer-shell`, `cairo`, `libglvnd`, `libnm`, `libsecret`, `libwireplumber`, `graphene`, `gdk-pixbuf2`, `pango`, `fontconfig`, `freetype2`, `harfbuzz`, `pixman`, `sqlite`, `libsoup3`, `libseccomp`, `pam`, `noto-fonts-emoji`
+  `glib2`, `gtk4>=4.24`, `gtk4-layer-shell`, `cairo`, `libglvnd`, `libnm`, `libsecret`, `libwireplumber`, `graphene`, `gdk-pixbuf2`, `pango`, `fontconfig`, `freetype2`, `harfbuzz`, `pixman`, `sqlite`, `libsoup3`, `libseccomp`, `pam`, `noto-fonts-emoji`, `app-fonts-neodesk` (from NeoDesk's own repository, or built from `packaging/app-fonts`)
 - **Build Dependency:** `rust` (edition 2024, MSRV 1.99)
 - **Recommended Optional Packages:**
   - `apfs-fuse` / `libfvde` (if restoring data from macOS APFS or FileVault 2 encrypted drives during onboarding or `neodesk setup --restore`; Windows BitLocker & Linux LUKS2 work out of the box via `cryptsetup`)
@@ -69,6 +69,8 @@ git clone https://github.com/RandyNorthrup/neodesk.git
 cd neodesk
 version=$(sed -n 's/^pkgver=//p' packaging/arch/PKGBUILD)
 work=$(mktemp -d)
+cp -R packaging/app-fonts "$work/"
+(cd "$work/app-fonts" && makepkg --syncdeps --install --needed)
 cp packaging/arch/PKGBUILD "$work/"
 git archive --format=tar.gz --prefix="neodesk-$version/" -o "$work/neodesk-$version.tar.gz" HEAD
 (cd "$work" && CARGO_BUILD_JOBS=1 makepkg --syncdeps --install)
@@ -132,8 +134,8 @@ scripts/dev-live-reload.sh all
 
 `neodesk-comp` ships with a full default shortcut map editable live in **Settings → Keyboard & touchpad** (`~/.config/neodesk/shortcuts.toml`, viewable anytime via **`Super+H`** or **`Super+F1`**):
 
-- **Core Shell:** `Super` tap (Arc Burst Dock), `Super+Space` (Spotlight Launcher), `Alt+Tab` / `Super+Tab` / `XF86LaunchA` (Window Switcher), `Super+H` / `Super+F1` (Shortcuts Overlay), `Super+G` (Game Mode), `Super+L` (Lock), `Super+C` (Close Window), `Super+Shift+E` (Log Out), `XF86PowerOff` (Power Menu)
-- **Apps & Overlays:** `Super+Return` / `Super+Q` (Terminal), `Super+E` / `Super+F` (File Explorer), `Ctrl+Alt+Delete` (Task Manager), `Super+Alt+M` (Slide-Out Menu Bar / Smart Widget Strip), `Super+Shift+V` (Clipboard History), `Super+Ctrl+V` (Send Clipboard as Typed Text), `Super+Alt+S` (Snap Zones), `Super+Ctrl+K` (On-Screen Keyboard), `Alt+Shift+Super+3/4/5` & `Print` (Screenshots & Recording)
+- **Core Shell:** `Super` tap / `Ctrl+Esc` (Arc Burst Dock), `Super+Space` / `Super+S` (Spotlight Launcher), `Alt+Tab` (switch windows), `Super+Tab` / `XF86LaunchA` (Window Switcher), `Super+H` / `Super+F1` (Shortcuts Overlay), `Super+G` (Game Mode), `Super+L` (Lock), `Super+C` (Close Window), `Super+Shift+E` (Log Out), `XF86PowerOff` (Power Menu)
+- **Apps & Overlays:** `Super+Return` / `Super+Q` (Terminal), `Super+E` / `Super+F` (File Explorer), `Ctrl+Alt+Delete` / `Ctrl+Shift+Esc` (Task Manager), `Super+I` (Settings), `Super+U` (Accessibility Settings), `Super+Alt+M` (Slide-Out Menu Bar / Smart Widget Strip), `Super+V` / `Super+Shift+V` (Clipboard History), `Super+Ctrl+V` (Send Clipboard as Typed Text), `Super+Alt+S` (Snap Zones), `Super+.` / `Super+;` (Emoji & Symbol Picker), `Super+Shift+C` (Color Picker), `Super+Ctrl+K` (On-Screen Keyboard), `Alt+Shift+Super+3/4/5`, `Super+Shift+S`, `Super+Print`, `Alt+Print` & `Print` (Screenshots & Recording)
 - **Window & Workspace Navigation:** `Super+Arrows` (Focus), `Super+Shift+Arrows` (Swap), `Super+Ctrl+Arrows` (Resize), `Super+1..9` (Switch Workspace), `Super+Shift+1..9` (Move Window)
 - **Hardware Keys:** Media, Volume, Brightness, and Keyboard Backlight keys route automatically through `neodesk osd` (including on the lock screen).
 
@@ -164,7 +166,7 @@ Customize the greeter's theme, wallpaper, default session, or clock format in `/
 
 ## XDG FileChooser Portal
 
-The package installs `/usr/share/xdg-desktop-portal/portals/neodesk.portal`, `/usr/share/xdg-desktop-portal/neodesk-portals.conf`, and its D-Bus activation file so GTK, Qt, Firefox, and Electron apps open NeoDesk's File Explorer for Open/Save dialogs automatically under `neodesk-comp` with zero manual configuration.
+The package installs `/usr/share/xdg-desktop-portal/portals/neodesk.portal`, `/usr/share/xdg-desktop-portal/neodesk-portals.conf`, and its D-Bus activation file so GTK, Qt, Firefox, and Electron apps open NeoDesk's File Explorer for Open/Save dialogs automatically under `neodesk-comp` with zero manual configuration. The same portal tells them NeoDesk's look: dark or light, the accent color, and less motion when NeoDesk's animations are reduced or off.
 
 ---
 

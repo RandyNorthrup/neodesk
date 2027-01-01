@@ -78,9 +78,9 @@ SIDEBAR_SCROLLBAR = (357, 145, 9, 588)
 MASKS: dict[str, list[tuple[int, int, int, int]]] = {
     "about": [(VALUES[0], 250, VALUES[1] - VALUES[0], 125), (VALUES[0], 400, VALUES[1] - VALUES[0], 295)],
     # Installed release version string (`NeoDesk vX.Y.Z`) and host root filesystem/Secure Boot/Lockdown
-    # status vary across releases and runner kernels.
-    "updates": [(600, 185, 540, 28), (600, 315, 540, 56)],
-    "updates-1": [(600, 222, 540, 56)],
+    # status vary across releases and runner kernels. The longest status, for Btrfs, starts left of the others.
+    "updates": [(600, 185, 540, 28), (600, 315, 540, 56), (570, 340, 30, 26)],
+    "updates-1": [(600, 222, 540, 56), (570, 225, 30, 26)],
     "privacy": [(600, 182, 540, 34), (600, 428, 540, 92)],
     "privacy-1": [(600, 352, 540, 80)],
     "privacy-advanced": [(600, 182, 540, 34), (600, 428, 540, 92)],
@@ -204,13 +204,23 @@ def _seed_notifications(shell: Shell) -> None:
     shell.request("notifications", action="dnd-off")
 
 
-def capture(tmp_path: Path, command: list[str] | None) -> dict[str, Screen]:
-    """Every scene's picture (masked), from ``command`` (the reference) or the native desktop process.
+def _ellipsized_dropdowns(shell: Shell) -> list[tuple[str, str]]:
+    """Every mapped GtkDropDown label on the open Settings page that Pango ellipsized."""
+    reply = shell.request("settings", action="ellipsized-dropdowns")
+    if not isinstance(reply, dict):
+        return []
+    entries = reply.get("ellipsized")
+    if not isinstance(entries, list):
+        return []
+    return [(str(item.get("control", "")), str(item.get("text", ""))) for item in entries if isinstance(item, dict)]
 
-    Either sees the scenery's copies of the machine's settings and lights (``system_files``), not the machine's own:
-    the goldens were taken on the owner's machine, and a CI runner has other settings and no lights.
-    """
+
+def capture_with_checks(
+    tmp_path: Path, command: list[str] | None
+) -> tuple[dict[str, Screen], dict[str, list[tuple[str, str]]]]:
+    """Every scene's picture (masked) and any ellipsized GtkDropDown labels on that scene."""
     pictures: dict[str, Screen] = {}
+    ellipsized: dict[str, list[tuple[str, str]]] = {}
     home = tmp_path / "home"
     prepare_home(home)
     # Disable GTK smooth-scroll and overshoot animations so every wheel notch lands on the exact same
@@ -241,6 +251,9 @@ def capture(tmp_path: Path, command: list[str] | None) -> dict[str, Screen]:
             scrolled_steps = 0
             shot = still(shell)
             pictures[scene.name] = masked(shot, scene.name, machine_values(shell, scene.name))
+            clipped = _ellipsized_dropdowns(shell)
+            if clipped:
+                ellipsized[scene.name] = clipped
             for step in range(1, MOST_STEPS + 1):
                 _scroll(shell, STEP)
                 following = still(shell)
@@ -251,6 +264,19 @@ def capture(tmp_path: Path, command: list[str] | None) -> dict[str, Screen]:
                 shot = following
                 name = f"{scene.name}-{step}"
                 pictures[name] = masked(shot, name, found)
+                clipped = _ellipsized_dropdowns(shell)
+                if clipped:
+                    ellipsized[name] = clipped
+    return pictures, ellipsized
+
+
+def capture(tmp_path: Path, command: list[str] | None) -> dict[str, Screen]:
+    """Every scene's picture (masked), from ``command`` (the reference) or the native desktop process.
+
+    Either sees the scenery's copies of the machine's settings and lights (``system_files``), not the machine's own:
+    the goldens were taken on the owner's machine, and a CI runner has other settings and no lights.
+    """
+    pictures, _ = capture_with_checks(tmp_path, command)
     return pictures
 
 

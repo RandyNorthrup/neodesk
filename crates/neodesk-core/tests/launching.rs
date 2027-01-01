@@ -38,22 +38,93 @@ fn strings(items: &[&str]) -> Vec<String> {
 }
 
 #[test]
-fn apps_and_targets_use_gio() {
+fn apps_use_gio() {
     let mut recorder = Recorder::default();
     let mut run = recorder.run();
     launching::launch_app("/usr/share/applications/org.gnome.Calculator.desktop", &mut run, &[]).unwrap();
     launching::launch_app("/usr/share/applications/gimp.desktop", &mut run, &strings(&["/home/u/a b.png"])).unwrap();
-    launching::open_target("/home/u/notes.md", &mut run).unwrap();
-    launching::open_target("https://example.org", &mut run).unwrap();
     drop(run);
     assert_eq!(
         recorder.0,
         [
             strings(&["gio", "launch", "/usr/share/applications/org.gnome.Calculator.desktop"]),
             strings(&["gio", "launch", "/usr/share/applications/gimp.desktop", "/home/u/a b.png"]),
-            strings(&["gio", "open", "/home/u/notes.md"]),
-            strings(&["gio", "open", "https://example.org"]),
         ]
+    );
+}
+
+/// Run by the test below in a fresh process that knows one app, for text files and web pages.
+#[test]
+#[ignore = "runs only as the child process of targets_open_only_when_an_app_is_there"]
+fn open_targets_for_the_parent() {
+    let folder = PathBuf::from(std::env::var("NEODESK_TEST_OUT").unwrap());
+    let file = |name: &str, content: &[u8]| {
+        fs::write(folder.join(name), content).unwrap();
+        folder.join(name).to_string_lossy().into_owned()
+    };
+    let notes = file("notes.txt", b"text\n");
+    let link = file("page.url", b"[InternetShortcut]\r\nURL=https://example.org/page\r\n");
+    let mail = file("mail.url", b"[InternetShortcut]\r\nURL=mailto:a@example.org\r\n");
+    let here = file("here.url", b"[InternetShortcut]\r\nURL=file:///usr/bin/true\r\n");
+    let model = file("model.blend", b"BLENDER\0\x01\x02\xFF");
+
+    let mut recorder = Recorder::default();
+    let mut run = recorder.run();
+    launching::open_target(&notes, &mut run).unwrap();
+    launching::open_target(&gio::File::for_path(&notes).uri(), &mut run).unwrap();
+    launching::open_target("https://example.org", &mut run).unwrap();
+    launching::open_target(&link, &mut run).unwrap();
+    launching::open_shortcut(&link, &mut run).unwrap();
+    let refused = |target: &str, run: &mut dyn FnMut(&[String]) -> io::Result<()>| {
+        let err = launching::open_target(target, run).unwrap_err();
+        (err.kind(), err.to_string())
+    };
+    let no_app = io::ErrorKind::Unsupported;
+    assert_eq!(refused(&model, &mut run), (no_app, "No installed app can open “model.blend”.".to_owned()));
+    assert_eq!(refused(&mail, &mut run), (no_app, "No installed app can open “mailto:a@example.org”.".to_owned()));
+    assert_eq!(refused(&here, &mut run).0, io::ErrorKind::InvalidData, "a shortcut starts nothing on this computer");
+    assert_eq!(refused(&folder.join("gone.txt").to_string_lossy(), &mut run).0, io::ErrorKind::NotFound);
+    drop(run);
+    assert_eq!(
+        recorder.0,
+        [
+            strings(&["gio", "open", &notes]),
+            strings(&["gio", "open", &gio::File::for_path(&notes).uri()]),
+            strings(&["gio", "open", "https://example.org"]),
+            strings(&["gio", "open", "https://example.org/page"]),
+            strings(&["gio", "open", "https://example.org/page"]),
+        ]
+    );
+    println!("opened");
+}
+
+#[test]
+fn targets_open_only_when_an_app_is_there() {
+    let scratch = tempfile::tempdir().unwrap();
+    let apps = scratch.path().join("share/applications");
+    fs::create_dir_all(&apps).unwrap();
+    fs::write(apps.join("reader.desktop"), "[Desktop Entry]\nType=Application\nName=Reader\nExec=true %U\n").unwrap();
+    fs::write(
+        apps.join("mimeapps.list"),
+        "[Default Applications]\ntext/plain=reader.desktop\nx-scheme-handler/https=reader.desktop\n",
+    )
+    .unwrap();
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args(["open_targets_for_the_parent", "--exact", "--ignored", "--nocapture", "--test-threads=1"])
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", scratch.path())
+        .env("XDG_DATA_HOME", scratch.path().join("share"))
+        .env("XDG_DATA_DIRS", "/nonexistent")
+        .env("XDG_CONFIG_DIRS", "/nonexistent")
+        .env("NEODESK_TEST_OUT", scratch.path())
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("opened"),
+        "{stdout}{}",
+        String::from_utf8_lossy(&output.stderr)
     );
 }
 
@@ -124,6 +195,34 @@ fn spawn_wraps_in_a_user_scope_passes_the_environment_and_leaves_no_zombie() {
         args[SYSTEMD_RUN.len() - 1..SYSTEMD_RUN.len() + 2],
         ["sh", "-c", typed.as_str()],
         "typed text stays one argument"
+    );
+    assert!(!args.iter().any(|a| a.starts_with("--unit=")), "raw commands keep a random systemd scope: {args:?}");
+}
+
+#[test]
+fn desktop_app_launches_name_their_systemd_scope() {
+    let scratch = tempfile::tempdir().unwrap();
+    let record = fake_systemd_run(scratch.path());
+    let out = scratch.path().join("ran");
+    let fake_gio = scratch.path().join("fake-bin").join("gio");
+    neodesk_test_program::write_program(&fake_gio, &format!("#!/bin/sh\necho ok > '{}'\n", out.display())).unwrap();
+    let env: HashMap<String, String> =
+        [("PATH".to_owned(), format!("{}:/usr/bin:/bin", scratch.path().join("fake-bin").display()))].into();
+
+    let mut run = |argv: &[String]| launching::spawn(argv, Some(&env));
+    launching::launch_app("/home/u/.local/share/applications/neodesk-win-calc.desktop", &mut run, &[]).unwrap();
+    assert!(spin(|| fs::read_to_string(&out).is_ok_and(|t| t == "ok\n") && zombies().is_empty()));
+
+    let args = recorded(&record);
+    assert_eq!(&args[..5], &SYSTEMD_RUN[1..6]);
+    assert!(
+        args[5].starts_with(r"--unit=app-neodesk-neodesk\x2dwin\x2dcalc-") && args[5].strip_suffix(".scope").is_some(),
+        "expected escaped desktop scope unit before `--`, got: {args:?}"
+    );
+    assert_eq!(
+        &args[6..9],
+        ["--", "gio", "launch"],
+        "desktop launch should pass --unit before -- gio launch: {args:?}"
     );
 }
 

@@ -61,3 +61,52 @@ def test_task_manager_opens_switches_all_six_tabs_and_closes_on_escape(tmp_path:
         assert wait_for(lambda: bool(shell.showing("Task Manager", "label")))
         assert shell.request("task-manager", tab="") == {"open": False}
         assert wait_for(lambda: not shell.showing("Task Manager", "label"))
+
+
+def test_task_manager_keyboard_tab_reaches_page_and_arrows_switch_tabs(tmp_path: Path) -> None:
+    """Tab enters the active page, Shift+Tab returns to the selected sidebar row, and Up/Down/Home/End switch tabs."""
+    with running(tmp_path, CONFIG, command=[str(BINARY)]) as shell:
+        assert wait_for(lambda: bool(shell.showing("NeoDesk dock", "button")))
+
+        assert shell.request("task-manager", tab="processes") == {"open": True}
+        assert wait_for(lambda: bool(shell.showing("Filter Processes")))
+
+        # Tab from the Processes sidebar row enters the Processes page without switching to Performance.
+        shell.key("Tab")
+        assert wait_for(lambda: bool(shell.showing("Filter Processes")))
+        assert not shell.showing("Performance resources")
+
+        # Typing goes directly into the focused Filter Processes search entry on the Processes page.
+        shell.type("zzz-no-such-proc")
+        assert wait_for(lambda: bool(shell.showing("No results for \u201czzz-no-such-proc\u201d")))
+
+        # Shift+Tab returns focus to the selected sidebar row (Processes), not Health & Security.
+        shell.key("Tab", modifier="shift")
+        assert wait_for(lambda: bool(shell.showing("Filter Processes")))
+        assert not shell.showing("Health, Disks & Security", "label")
+
+        # Down/Up/End/Home on the sidebar switch pages cleanly.
+        shell.key("Down")
+        assert wait_for(lambda: bool(shell.showing("Performance resources")))
+
+        # Tab enters the Performance resource list (so Down switches CPU -> Memory); Shift+Tab returns to the sidebar.
+        shell.key("Tab")
+        shell.key("Down")
+        assert wait_for(lambda: bool(shell.showing("Available", "label")))
+        shell.key("Tab", modifier="shift")
+
+        shell.key("Up")
+        assert wait_for(lambda: bool(shell.showing("Filter Processes")))
+
+        shell.key("End")
+        assert wait_for(lambda: bool(shell.showing("Health, Disks & Security", "label")))
+
+        shell.key("Home")
+        assert wait_for(lambda: bool(shell.showing("Filter Processes")))
+
+        # Users has no interactive controls, so Tab from its sidebar row goes straight to the close button.
+        assert shell.request("task-manager", tab="users") == {"open": True}
+        assert wait_for(lambda: bool(shell.showing("Users & Resource Totals", "label")))
+        shell.key("Tab")
+        shell.key("Return")
+        assert wait_for(lambda: not shell.showing("Task Manager", "label"))

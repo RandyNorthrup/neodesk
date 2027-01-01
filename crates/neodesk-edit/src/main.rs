@@ -3,6 +3,8 @@
 
 //! `neodesk-edit`: native frosted-glass tabbed Text & Codepad Editor (`neodesk edit [FILE…]`).
 
+mod document;
+mod drafts;
 mod menubar;
 mod syntax;
 mod window;
@@ -17,6 +19,7 @@ use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 
 const APP_ID: &str = "org.neodesk.TextEditor";
+const SIGTERM: i32 = 15;
 const USAGE: &str = "neodesk edit [FILE\u{2026}]   open files in NeoDesk Text Editor\n";
 
 fn main() -> ExitCode {
@@ -53,6 +56,7 @@ fn main() -> ExitCode {
             for p in &paths {
                 existing.open_file(p);
             }
+            existing.present();
         } else {
             let w = window::EditorWindow::open(app, &paths);
             slot_open.replace(Some(w));
@@ -60,10 +64,20 @@ fn main() -> ExitCode {
     });
     let slot_act = Rc::clone(&win_slot);
     app.connect_activate(move |app| {
-        if app.windows().is_empty() {
-            let w = window::EditorWindow::open(app, &[]);
-            slot_act.replace(Some(w));
+        if let Some(existing) = slot_act.borrow().as_ref().filter(|_| !app.windows().is_empty()) {
+            existing.present();
+            return;
         }
+        let w = window::EditorWindow::open(app, &[]);
+        slot_act.replace(Some(w));
+    });
+    // The session ends: close as the user would, which keeps the unsaved text
+    let slot_end = Rc::clone(&win_slot);
+    glib_unix::unix_signal_add_local(SIGTERM, move || {
+        if let Some(open) = slot_end.borrow().as_ref() {
+            open.close();
+        }
+        glib::ControlFlow::Continue
     });
 
     let refs: Vec<&str> = gapp_args.iter().map(String::as_str).collect();

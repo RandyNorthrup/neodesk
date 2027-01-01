@@ -400,6 +400,7 @@ impl Screenshots {
             for screen in screens {
                 let Some(idx) = shots.iter().position(|s| s.output == screen.name) else { continue };
                 let shot = shots.swap_remove(idx);
+                let screen = screen.with_picture(shot.picture.size());
                 let (mut pixels, red_first) = match shot.picture {
                     Picture::Memory { pixels, red_first } => (pixels, red_first),
                     Picture::Gpu { buffer, layout } => match wayland::read_back(&buffer, layout) {
@@ -538,7 +539,9 @@ impl Screenshots {
         let mut on_gpu = true;
         for screen in screens {
             let Some(shot) = shots.iter().position(|s| s.output == screen.name) else { continue };
-            let still = match shots.swap_remove(shot).picture {
+            let picture = shots.swap_remove(shot).picture;
+            let screen = screen.with_picture(picture.size());
+            let still = match picture {
                 Picture::Gpu { buffer, layout } => match gpu_texture(&buffer) {
                     Ok(texture) => {
                         pictures.push((screen.clone(), texture));

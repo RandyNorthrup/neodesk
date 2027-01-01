@@ -141,6 +141,10 @@ path = "src/Files.App/Data/Models/SelectedItemsPropertiesViewModel.cs"
 licence = "MIT"
 
 [[file]]
+path = "crates/neodesk-explorer/src/handover.rs"
+licence = "MIT"
+
+[[file]]
 path = "crates/neodesk-explorer/src/home.rs"
 licence = "MIT"
 
@@ -224,6 +228,10 @@ licence = "MIT"
 
 [[file]]
 path = "crates/neodesk-explorer/src/portal_extras.rs"
+licence = "MIT"
+
+[[file]]
+path = "crates/neodesk-explorer/src/portal_inhibit.rs"
 licence = "MIT"
 
 [[file]]
@@ -777,6 +785,10 @@ upstream = "files-community/Files"
 revision = "802ee68"
 path = "src/Files.App/Data/Enums/SortDirection.cs"
 licence = "MPL-2.0"
+
+[[file]]
+path = "crates/neodesk-explorer-core/src/photo_import.rs"
+licence = "MIT"
 
 [[file]]
 path = "crates/neodesk-explorer-core/src/pins.rs"

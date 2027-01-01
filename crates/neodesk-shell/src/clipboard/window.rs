@@ -12,6 +12,7 @@ use gtk4_layer_shell::{KeyboardMode, Layer};
 use neodesk_core::paths::XdgDirs;
 use neodesk_services::clipboard::{ClipEntry, ClipKind, ClipboardService, default_db_path, now_millis};
 
+use crate::ui::overlay::close_on_switching;
 use crate::ui::{layer, style};
 
 const NAMESPACE: &str = "neodesk-clipboard";
@@ -537,6 +538,7 @@ impl ClipboardOverlay {
             Self::with(&weak, Self::hide);
             glib::Propagation::Stop
         });
+        close_on_switching(&self.inner.window);
     }
 
     fn selected_entry_id(&self) -> Option<i64> {

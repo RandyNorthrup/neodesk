@@ -1042,10 +1042,23 @@ impl Settings {
 
     /// Show `text` on the page on show (an operation that finished later).
     fn show_message(&self, text: &str) {
-        if let Some(page) = self.inner.pages.borrow().get(&self.current()) {
+        if self.is_open()
+            && let Some(page) = self.inner.pages.borrow().get(&self.current())
+        {
             let msg = super::view::StatusMessage::info(text.to_owned());
             page.show_message(Some(&msg));
         }
+    }
+
+    /// Return `(control_label, displayed_text)` for every mapped `GtkDropDown` on the currently displayed page
+    /// whose button label is ellipsized by Pango.
+    #[must_use]
+    pub fn ellipsized_dropdowns(&self) -> Vec<(String, String)> {
+        if !self.is_open() {
+            return Vec::new();
+        }
+        let current = self.current();
+        self.inner.pages.borrow().get(&current).map_or_else(Vec::new, Page::ellipsized_dropdowns)
     }
 
     /// Re-read the page on show (the system changed under it).
@@ -1183,6 +1196,8 @@ impl Settings {
                 .map(|f| prompt::Field { key: f.key, label: f.label, secret: f.secret, value: f.value })
                 .collect(),
             confirm_label: view.confirm_label,
+            cancel_label: "Cancel".to_owned(),
+            danger: false,
             remember_label: view.remember_label,
             on_answer: Box::new(move |answer| {
                 if let Some(inner) = weak.upgrade() {

@@ -17,6 +17,7 @@ other app's own report). With ``NEODESK_SHOTS`` set, the screens seen during the
 import os
 import subprocess
 import sys
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -121,6 +122,40 @@ def test_a_drop_on_a_folder_moves_copies_or_links_as_the_keys_say(tmp_path: Path
         link = projects / "notes.md - shortcut"
         assert explorer.wait(link.is_symlink), sorted(p.name for p in projects.iterdir())
         assert link.resolve() == documents / "notes.md"
+
+
+def is_gone(explorer: Explorer, name: str) -> bool:
+    """Whether the list has no row of this name any more."""
+    return row(explorer, name) is None
+
+
+def test_the_picture_of_a_dragged_row_covers_no_folder_it_is_held_over(tmp_path: Path) -> None:
+    """The folder's name looks the same whatever is dragged there, and wherever its row was taken hold of."""
+
+    def prepare(home: Path) -> None:
+        (home / "Documents" / "a much longer name than the others.txt").write_text("x", encoding="utf-8")
+
+    with running(tmp_path, prepare=prepare) as explorer:
+        in_documents(explorer)
+        folder = name_box(explorer, "Projects")
+        left, top = (round(n) for n in point(explorer, folder, across=0.0, down=0.0))
+        seen: list[list[tuple[int, int, int]]] = []
+
+        def held() -> None:
+            taken(explorer, "Move to Projects", f"dnd-row-{len(seen)}")
+            screen = explorer.shell.screen()
+            seen.append([screen.at(left + x, top + y) for y in range(round(folder.h)) for x in range(NAME_SEEN)])
+
+        dragged = (("report.txt", 0.3), ("notes.md", 0.9), ("a much longer name than the others.txt", 0.3))
+        for name, across in dragged:
+            start = point(explorer, name_box(explorer, name), across=across)
+            explorer.shell.drag(start, centre(explorer, folder), steps=12, before_release=held)
+            assert explorer.wait(partial(is_gone, explorer, name))
+        assert seen[0] == seen[1], "the picture of notes.md covers the folder's name"
+        assert seen[0] == seen[2], "the picture of the long name covers the folder's name"
+
+
+NAME_SEEN = 200  # how much of the folder's name is looked at, in pixels
 
 
 @pytest.mark.parametrize(("first", "then"), [("1", "4"), ("4", "1")], ids=["Details", "Grid"])

@@ -1,0 +1,58 @@
+gtkscrolledwindow: Use the last position of the kinetic scrolling
+
+The last tick of a kinetic scrolling sets the final position and returns
+FALSE, and the position was only used when it returned TRUE. With one frame
+after the other, what is missing is less than a pixel. But when the app was
+busy, or drew slowly, until the time of the animation was over, the glow at
+the end of the page stayed as high as it was before, until the next scroll.
+
+The position is now used in both cases.
+
+Measured with an app that pauses for a second while the glow fades: 35 rows
+of it were left, now none.
+
+--- a/gtk/gtkscrolledwindow.c
++++ b/gtk/gtkscrolledwindow.c
+@@ -3366,20 +3366,32 @@
+ 
+   gtk_scrolled_window_invalidate_overshoot (scrolled_window);
+ 
+-  if (priv->hscrolling &&
+-      gtk_kinetic_scrolling_tick (priv->hscrolling, current_time, &position, NULL))
+-    {
++  if (priv->hscrolling)
++    {
++      gboolean running;
++
++      running = gtk_kinetic_scrolling_tick (priv->hscrolling, current_time, &position, NULL);
+       priv->unclamped_hadj_value = position;
+       gtk_adjustment_set_value (hadjustment, position);
+-      retval = G_SOURCE_CONTINUE;
+-    }
+-
+-  if (priv->vscrolling &&
+-      gtk_kinetic_scrolling_tick (priv->vscrolling, current_time, &position, NULL))
+-    {
++
++      if (running)
++        retval = G_SOURCE_CONTINUE;
++      else
++        g_clear_pointer (&priv->hscrolling, gtk_kinetic_scrolling_free);
++    }
++
++  if (priv->vscrolling)
++    {
++      gboolean running;
++
++      running = gtk_kinetic_scrolling_tick (priv->vscrolling, current_time, &position, NULL);
+       priv->unclamped_vadj_value = position;
+       gtk_adjustment_set_value (vadjustment, position);
+-      retval = G_SOURCE_CONTINUE;
++
++      if (running)
++        retval = G_SOURCE_CONTINUE;
++      else
++        g_clear_pointer (&priv->vscrolling, gtk_kinetic_scrolling_free);
+     }
+ 
+   if (retval == G_SOURCE_REMOVE)

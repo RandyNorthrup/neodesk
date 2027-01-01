@@ -13,6 +13,8 @@ pub const BASE_CSS: &str = "
 window.neodesk-surface { background: transparent; }
 .neodesk-scrim { background: rgba(0, 0, 0, 0.56); }
 .neodesk-sheet { padding: 24px 28px; box-shadow: 0 24px 64px rgba(0, 0, 0, 0.62); }
+/* Its window has no room for a shadow around it. */
+.neodesk-sheet.neodesk-panel { box-shadow: none; }
 .neodesk-glass .neodesk-tile {
   border-radius: 16px; padding: 8px; min-width: 96px; background: transparent; border: none;
 }
@@ -20,6 +22,10 @@ window.neodesk-surface { background: transparent; }
   background: rgba(255, 255, 255, 0.08);
 }
 .neodesk-tile label { font-size: 12px; }
+.neodesk-glass button.destructive-action {
+  background: rgba(232, 115, 124, 0.22); border-color: rgba(232, 115, 124, 0.45);
+}
+.neodesk-glass button.destructive-action:hover { background: rgba(232, 115, 124, 0.36); }
 .neodesk-glass .neodesk-chip { border-radius: 999px; padding: 4px 12px; font-size: 12px; background: transparent; }
 .neodesk-glass .neodesk-chip:checked { font-weight: bold; }
 .neodesk-menu { border-radius: 14px; padding: 6px; }
@@ -33,7 +39,12 @@ window.neodesk-surface { background: transparent; }
 pub fn css(theme: &Theme, look: &AppearanceConfig) -> String {
     let blur = u32::try_from(look.glass_blur).unwrap_or(0);
     let radius = u32::try_from(look.corner_radius).unwrap_or(0);
-    format!("{BASE_CSS}{}", neodesk_css::render(theme, look.glass_opacity, blur, radius))
+    format!(
+        "{BASE_CSS}{}\n.neodesk-glass label.error {{ color: {}; }}\n{}",
+        neodesk_css::render(theme, look.glass_opacity, blur, radius),
+        neodesk_css::error_text(theme).hex(),
+        neodesk_css::render_tooltip_css(theme)
+    )
 }
 
 /// Add `css` to the display at `priority` (above the theme stylesheet for a surface's own rules).

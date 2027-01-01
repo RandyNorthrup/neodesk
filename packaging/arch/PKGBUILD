@@ -13,7 +13,7 @@ depends=('glib2' 'gtk4>=4.24' 'gtk4-layer-shell' 'cairo' 'libglvnd' 'libnm'
          'libsecret' 'libwireplumber' 'graphene' 'gdk-pixbuf2' 'pango' 'fontconfig' 'freetype2' 'harfbuzz'
          'pixman' 'sqlite' 'libsoup3' 'libseccomp' 'pam' 'polkit' 'noto-fonts' 'noto-fonts-cjk' 'noto-fonts-emoji' 'ttf-dejavu' 'ttf-cascadia-code'
          'libdrm' 'libinput' 'mesa' 'ocl-icd' 'opencl-mesa' 'unixodbc' 'xcb-util-cursor' 'seatd' 'libxkbcommon' 'systemd-libs'
-         'ttf-carlito' 'ttf-caladea' 'ttf-liberation' 'cups' 'udisks2'
+         'ttf-carlito' 'ttf-caladea' 'ttf-liberation' 'app-fonts-neodesk' 'cups' 'udisks2'
          'xorg-xwayland' 'cabextract' '7zip' 'unzip' 'innoextract' 'xdg-utils' 'xdg-user-dirs' 'xdg-desktop-portal'
          'scx-scheds' 'gamemode' 'gamescope' 'mangohud' 'greetd' 'cage' 'plymouth' 'qt5-wayland' 'qt6-wayland'
          'wl-clipboard' 'networkmanager' 'networkmanager-openvpn' 'networkmanager-openconnect' 'networkmanager-strongswan' 'networkmanager-l2tp' 'strongswan' 'networkmanager-vpnc' 'networkmanager-pptp' 'dnsmasq' 'samba' 'llama-cpp' 'ggml-vulkan' 'vulkan-tools' 'distcc' 'sccache' 'nvme-cli' 'moonlight-qt' 'firewalld' 'bluez' 'bluez-utils' 'gnome-keyring' 'pipewire-pulse' 'pipewire-alsa' 'pipewire-jack' 'alsa-utils' 'rtkit' 'sof-firmware' 'alsa-firmware' 'alsa-ucm-conf'
@@ -98,6 +98,7 @@ package() {
 	install -Dm644 data/pam/neodesk-lock "$pkgdir/etc/pam.d/neodesk-lock"
 	install -Dm644 data/pam/neodesk-passwd-check "$pkgdir/etc/pam.d/neodesk-passwd-check"
 	install -Dm644 data/pam/greetd "$pkgdir/usr/share/neodesk/pam-greetd"
+	install -Dm644 data/pam/polkit-1 "$pkgdir/usr/share/neodesk/pam-polkit-1"
 	# Native Wayland greetd login greeter (replaces SDDM) + silent zero-VT-flash boot handoff drop-in.
 	install -Dm755 target/release/neodesk-greeter "$pkgdir/usr/bin/neodesk-greeter"
 	install -Dm644 data/greetd/config.toml "$pkgdir/usr/share/neodesk/greetd.toml"
@@ -173,6 +174,8 @@ package() {
 		"$pkgdir/usr/share/xdg-desktop-portal/neodesk-portals.conf"
 	install -Dm644 data/dbus/org.freedesktop.impl.portal.desktop.neodesk.service \
 		"$pkgdir/usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.neodesk.service"
+	install -Dm644 data/dbus/org.freedesktop.ScreenSaver.service \
+		"$pkgdir/usr/share/dbus-1/services/org.freedesktop.ScreenSaver.service"
 	# Its own icons (ThemedIcons, Fluent glyphs), found beside the program (crates/neodesk-explorer/src/icons.rs).
 	find crates/neodesk-explorer/icons/hicolor -name '*.svg' -exec \
 		install -Dm644 -t "$pkgdir/usr/share/neodesk/explorer/icons/hicolor/scalable/actions" {} +
@@ -254,6 +257,8 @@ package() {
 		"$pkgdir/usr/share/applications/org.neodesk.Compat.desktop"
 	install -Dm644 data/applications/org.neodesk.Games.desktop \
 		"$pkgdir/usr/share/applications/org.neodesk.Games.desktop"
+	install -Dm644 data/applications/org.neodesk.WebLink.desktop \
+		"$pkgdir/usr/share/applications/org.neodesk.WebLink.desktop"
 	install -Dm644 data/applications/neodesk-mimeapps.list \
 		"$pkgdir/usr/share/applications/neodesk-mimeapps.list"
 	install -Dm644 data/compat/modules-load-neodesk-compat.conf \
@@ -274,6 +279,10 @@ package() {
 		"$pkgdir/usr/share/mime/packages/neodesk-windows-docs.xml"
 	install -Dm644 data/mime/neodesk-powershell.xml \
 		"$pkgdir/usr/share/mime/packages/neodesk-powershell.xml"
+	install -Dm644 data/mime/neodesk-typescript.xml \
+		"$pkgdir/usr/share/mime/packages/neodesk-typescript.xml"
+	install -Dm644 data/mime/neodesk-web-links.xml \
+		"$pkgdir/usr/share/mime/packages/neodesk-web-links.xml"
 	install -Dm644 -t "$pkgdir/usr/share/icons/hicolor/scalable/mimetypes" \
 		data/icons/hicolor/scalable/mimetypes/neodesk-rom-*.svg
 	# NeoDesk OS bare-metal installer (`neodesk-installer`), performance/gaming/CNSA 2.0 PQC tuning, Sand Plymouth & Limine configs.
@@ -320,9 +329,6 @@ package() {
 		"$pkgdir/usr/lib/modprobe.d/90-neodesk-usb-storage-quirks.conf"
 	install -Dm644 data/os/fontconfig/60-neodesk-windows-fonts.conf "$pkgdir/etc/fonts/conf.d/60-neodesk-windows-fonts.conf"
 	install -Dm644 -t "$pkgdir/usr/share/fonts/neodesk-selawik" data/os/fonts/selawik/*.ttf data/os/fonts/selawik/OFL.txt
-	install -Dm644 -t "$pkgdir/usr/share/fonts/neodesk-win" data/os/fonts/neodesk-win/*.ttf data/os/fonts/neodesk-win/README.md
-	install -Dm644 -t "$pkgdir/usr/share/fonts/neodesk-win/licenses" data/os/fonts/neodesk-win/licenses/*.txt
-	install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname/fonts" data/os/fonts/neodesk-win/licenses/*.txt
 	install -Dm644 data/os/profile.d/neodesk-drives.sh "$pkgdir/etc/profile.d/neodesk-drives.sh"
 	install -Dm644 data/os/profile/neodesk-restrictions.sh "$pkgdir/etc/profile.d/neodesk-restrictions.sh"
 	install -Dm644 data/os/fish/neodesk-drives.fish "$pkgdir/etc/fish/conf.d/neodesk-drives.fish"

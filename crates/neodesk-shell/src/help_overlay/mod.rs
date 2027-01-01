@@ -9,6 +9,7 @@
 //! Settings → Keyboard & touchpad for customization.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use gtk::prelude::*;
@@ -177,8 +178,15 @@ pub struct HelpEntry {
     pub category: Category,
     /// Human-readable description of what the shortcut does.
     pub label: String,
-    /// Individual keycap badges (e.g. `["Super", "Shift", "←"]`).
-    pub keycaps: Vec<String>,
+    /// The combinations that do it, each as its keycap badges (e.g. `["Super", "Shift", "←"]`).
+    pub combinations: Vec<Vec<String>>,
+}
+
+impl HelpEntry {
+    fn new(category: Category, label: &str, keycaps: &[&str]) -> Self {
+        let keycaps = keycaps.iter().map(|&cap| cap.to_owned()).collect();
+        Self { category, label: label.to_owned(), combinations: vec![keycaps] }
+    }
 }
 
 /// Format an XKB keysym name into a crisp, human-friendly keycap glyph/label.
@@ -197,6 +205,8 @@ pub fn format_keycap(raw: &str) -> String {
         "up" => "↑".to_owned(),
         "down" => "↓".to_owned(),
         "print" => "PrtSc".to_owned(),
+        "period" => ".".to_owned(),
+        "semicolon" => ";".to_owned(),
         "xf86audioraisevolume" => "Vol +".to_owned(),
         "xf86audiolowervolume" => "Vol −".to_owned(),
         "xf86audiomute" => "Mute".to_owned(),
@@ -221,8 +231,10 @@ pub fn format_keycap(raw: &str) -> String {
 pub fn categorize_shortcut(shortcut: &Shortcut) -> Category {
     match &shortcut.action {
         Action::CloseFocused
+        | Action::CloseWindow
         | Action::MinimiseFocused
         | Action::ToggleFullscreen
+        | Action::SwitchWindows { .. }
         | Action::FocusDirection(_)
         | Action::SwapDirection(_)
         | Action::ResizeDirection(_) => Category::Windows,
@@ -238,12 +250,13 @@ pub fn categorize_shortcut(shortcut: &Shortcut) -> Category {
                 || lower.contains("clipboard")
                 || lower.contains("keyboard")
                 || lower.contains("emoji")
+                || lower.contains("color-picker")
                 || lower.contains("colour-picker")
             {
                 Category::CaptureAndInput
             } else if lower.contains("osd ") {
                 Category::MediaAndHardware
-            } else if lower.contains("power-menu") || lower.contains("game-mode") {
+            } else if lower.contains("power-menu") || lower.contains("power-button") || lower.contains("game-mode") {
                 Category::SystemAndGestures
             } else {
                 Category::Apps
@@ -252,10 +265,12 @@ pub fn categorize_shortcut(shortcut: &Shortcut) -> Category {
     }
 }
 
-/// Build the complete, deduplicated list of shortcuts & built-in gestures shown in the Help Overlay.
+/// Build the complete list of shortcuts & built-in gestures shown in the Help Overlay. Combinations that do the same
+/// share one entry.
 #[must_use]
 pub fn build_entries(set: &ShortcutSet) -> Vec<HelpEntry> {
-    let mut entries = Vec::new();
+    let mut entries: Vec<HelpEntry> = Vec::new();
+    let mut entry_of: HashMap<&Action, usize> = HashMap::new();
     let mut collapsed_ws_switch = false;
     let mut collapsed_ws_move = false;
 
@@ -269,11 +284,8 @@ pub fn build_entries(set: &ShortcutSet) -> Vec<HelpEntry> {
         {
             if !collapsed_ws_switch {
                 collapsed_ws_switch = true;
-                entries.push(HelpEntry {
-                    category: Category::Workspaces,
-                    label: "Switch to Workspace 1–9 (Swap on Multi-Monitor)".to_owned(),
-                    keycaps: vec!["Super".to_owned(), "1–9".to_owned()],
-                });
+                let label = "Switch to Workspace 1–9 (Swap on Multi-Monitor)";
+                entries.push(HelpEntry::new(Category::Workspaces, label, &["Super", "1–9"]));
             }
             continue;
         }
@@ -284,11 +296,8 @@ pub fn build_entries(set: &ShortcutSet) -> Vec<HelpEntry> {
         {
             if !collapsed_ws_move {
                 collapsed_ws_move = true;
-                entries.push(HelpEntry {
-                    category: Category::Workspaces,
-                    label: "Move Active Window to Workspace 1–9".to_owned(),
-                    keycaps: vec!["Super".to_owned(), "Shift".to_owned(), "1–9".to_owned()],
-                });
+                let label = "Move Active Window to Workspace 1–9";
+                entries.push(HelpEntry::new(Category::Workspaces, label, &["Super", "Shift", "1–9"]));
             }
             continue;
         }
@@ -300,7 +309,13 @@ pub fn build_entries(set: &ShortcutSet) -> Vec<HelpEntry> {
         } else {
             keycaps.push(cap);
         }
-        entries.push(HelpEntry { category: categorize_shortcut(s), label: s.label.clone(), keycaps });
+        if let Some(&entry) = entry_of.get(&s.action) {
+            entries[entry].combinations.push(keycaps);
+        } else {
+            entry_of.insert(&s.action, entries.len());
+            let category = categorize_shortcut(s);
+            entries.push(HelpEntry { category, label: s.label.clone(), combinations: vec![keycaps] });
+        }
     }
 
     // Core built-in compositor interactions, top-bar smart strip controls, and gestures.
@@ -321,11 +336,7 @@ pub fn build_entries(set: &ShortcutSet) -> Vec<HelpEntry> {
         (Category::SystemAndGestures, "Close Active Overlay or Dialog", &["Esc"]),
     ];
     for &(cat, label, caps) in builtins {
-        entries.push(HelpEntry {
-            category: cat,
-            label: label.to_owned(),
-            keycaps: caps.iter().map(|c| (*c).to_owned()).collect(),
-        });
+        entries.push(HelpEntry::new(cat, label, caps));
     }
 
     entries
@@ -343,7 +354,7 @@ pub fn filter_entries(entries: &[HelpEntry], query: &str) -> Vec<HelpEntry> {
         .filter(|e| {
             e.label.to_ascii_lowercase().contains(&q)
                 || e.category.title().to_ascii_lowercase().contains(&q)
-                || e.keycaps.iter().any(|k| k.to_ascii_lowercase().contains(&q))
+                || e.combinations.iter().flatten().any(|k| k.to_ascii_lowercase().contains(&q))
         })
         .cloned()
         .collect()
@@ -575,6 +586,22 @@ impl HelpOverlay {
     }
 }
 
+/// One combination: its keycaps with a plus between them.
+fn keycap_row(keycaps: &[String]) -> gtk::Box {
+    let row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(2).halign(gtk::Align::End).build();
+    for (idx, cap) in keycaps.iter().enumerate() {
+        if idx > 0 {
+            let plus = gtk::Label::new(Some("+"));
+            plus.add_css_class("help-key-plus");
+            row.append(&plus);
+        }
+        let badge = gtk::Label::new(Some(cap));
+        badge.add_css_class("help-keycap");
+        row.append(&badge);
+    }
+    row
+}
+
 fn build_category_section(title: &str, entries: &[&HelpEntry]) -> gtk::Box {
     let holder = gtk::Box::new(gtk::Orientation::Vertical, 0);
     let heading = gtk::Label::builder().label(title.to_uppercase()).xalign(0.0).build();
@@ -604,19 +631,12 @@ fn build_category_section(title: &str, entries: &[&HelpEntry]) -> gtk::Box {
         label.add_css_class("help-action-label");
         row.append(&label);
 
-        let keys_box =
-            gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(2).valign(gtk::Align::Center).build();
-        for (k_idx, cap) in entry.keycaps.iter().enumerate() {
-            if k_idx > 0 {
-                let plus = gtk::Label::new(Some("+"));
-                plus.add_css_class("help-key-plus");
-                keys_box.append(&plus);
-            }
-            let badge = gtk::Label::new(Some(cap));
-            badge.add_css_class("help-keycap");
-            keys_box.append(&badge);
+        let combinations =
+            gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).valign(gtk::Align::Center).build();
+        for keycaps in &entry.combinations {
+            combinations.append(&keycap_row(keycaps));
         }
-        row.append(&keys_box);
+        row.append(&combinations);
         card.append(&row);
     }
 
@@ -635,15 +655,17 @@ mod tests {
         assert!(entries.iter().any(|e| e.category == Category::Apps && e.label.contains("Keyboard Shortcuts Help")));
         let ws_switch_count = entries.iter().filter(|e| e.label.starts_with("Switch to Workspace")).count();
         assert_eq!(ws_switch_count, 1, "workspaces 1..=9 collapse into one clean summary row");
-        assert!(entries.iter().any(|e| e.keycaps == vec!["Super", "H"]));
-        assert!(entries.iter().any(|e| e.keycaps == vec!["Super", "F1"]));
+        assert!(entries.iter().any(|e| e.combinations == [vec!["Super", "H"], vec!["Super", "F1"]]));
+        let clipboard: Vec<_> = entries.iter().filter(|e| e.label == "Open Clipboard History").collect();
+        assert_eq!(clipboard.len(), 1, "what does the same is one row");
+        assert_eq!(clipboard[0].combinations, [vec!["Super", "Shift", "V"], vec!["Super", "V"]]);
         assert!(entries.iter().any(|e| e.category == Category::SystemAndGestures
             && e.label.contains("Game Mode")
-            && e.keycaps == vec!["Super", "G"]));
+            && e.combinations == [vec!["Super", "G"]]));
         assert!(
             entries
                 .iter()
-                .any(|e| e.label.contains("Flip App Menu Bar") && e.keycaps.contains(&"Hold Shift".to_owned()))
+                .any(|e| e.label.contains("Flip App Menu Bar") && e.combinations[0].contains(&"Hold Shift".to_owned()))
         );
         assert!(entries.iter().any(|e| e.label.contains("Customize Slide-Out Widgets")));
         assert!(entries.iter().any(|e| e.label.contains("Device Manager")));
@@ -660,7 +682,7 @@ mod tests {
         let key_hits = filter_entries(&entries, "F1");
         assert!(key_hits.iter().any(|e| e.label.contains("Keyboard Shortcuts")));
         assert!(filter_entries(&entries, "shift").iter().any(|e| e.label.contains("Smart Widgets")));
-        assert!(filter_entries(&entries, "game mode").iter().any(|e| e.keycaps == vec!["Super", "G"]));
+        assert!(filter_entries(&entries, "game mode").iter().any(|e| e.combinations == [vec!["Super", "G"]]));
         assert_eq!(filter_entries(&entries, "zzz_no_such_shortcut").len(), 0);
     }
 }

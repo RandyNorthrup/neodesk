@@ -199,10 +199,13 @@ impl Privacy {
     /// Plain-English firewall status summary.
     #[must_use]
     pub fn firewall_status_text(&self) -> String {
-        let zone = self.security.default_firewall_zone();
+        let zone = match self.security.default_firewall_zone().as_str() {
+            "home" => "Private",
+            _ => "Public",
+        };
         match self.security.posture().firewall {
-            FirewallState::Active { backend } => format!("Active ({backend} · default zone: {zone})"),
-            FirewallState::Inactive { backend } => format!("Inactive ({backend})"),
+            FirewallState::Active { .. } => format!("Active ({zone})"),
+            FirewallState::Inactive { .. } => "Inactive".to_owned(),
             FirewallState::Unknown => "Not active".to_owned(),
         }
     }
@@ -411,7 +414,7 @@ impl Privacy {
                         "Firewall",
                         get(move || Ok(matches!(s_fw_get.posture().firewall, FirewallState::Active { .. }))),
                         set(move |on: bool| s_fw_set.set_firewall_enabled(on)),
-                        "Blocks unsolicited incoming network traffic (firewalld)",
+                        "Blocks unsolicited incoming network traffic",
                     ),
                     choice(
                         "Default firewall zone",
@@ -670,7 +673,7 @@ mod tests {
         let (desktop, _home) = structure::desktop();
         let page = Privacy::with_security(&desktop, Rc::new(FakeSecurity::default()));
         assert!(page.security_score_text().starts_with("100 / 100"));
-        assert!(page.firewall_status_text().contains("Active (firewalld"));
+        assert!(page.firewall_status_text().contains("Active (Public)"));
         let rows = page.flatpak_rows();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].title, "Firefox");

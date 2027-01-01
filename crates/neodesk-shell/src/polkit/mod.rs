@@ -16,6 +16,7 @@ use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
+use neodesk_pam::refusal::{Conversation, Proof, Refused};
 use neodesk_services::polkit::{
     self, AGENT_INTERFACE, AGENT_PATH, AGENT_XML, AUTHORITY_INTERFACE, AUTHORITY_PATH, AuthRequest, ERROR_CANCELLED,
     HelperEvent, HelperSession, POLKIT_BUS,
@@ -87,6 +88,8 @@ struct ActiveAuth {
     helper: Option<HelperSession>,
     attempt: u64,
     last_secret: Option<String>,
+    /// What the modules said in this attempt.
+    talk: Conversation,
 }
 
 struct Inner {
@@ -295,6 +298,7 @@ impl PolkitAgent {
             helper: None,
             attempt,
             last_secret: None,
+            talk: Conversation::default(),
         }));
         self.spawn_helper_for_active();
     }
@@ -318,11 +322,12 @@ impl PolkitAgent {
                     && active.attempt == attempt
                 {
                     active.helper = Some(session);
+                    active.talk = Conversation::default();
                     let weak = Rc::downgrade(&self.inner);
                     glib::spawn_future_local(async move {
                         while let Some(event) = rx.next().await {
                             let Some(inner) = weak.upgrade() else { break };
-                            Self { inner }.handle_helper_event(attempt, event);
+                            Self { inner }.handle_helper_event(attempt, &event);
                         }
                     });
                 } else {
@@ -330,12 +335,13 @@ impl PolkitAgent {
                 }
             }
             Err(err) => {
-                self.inner.modal.show_error(&err);
+                glib::g_warning!("neodesk-shell", "the password check did not start: {err}");
+                self.inner.modal.refuse(&Conversation::default().refusal(Refused::Nothing, Proof::Password));
             }
         }
     }
 
-    fn handle_helper_event(&self, attempt: u64, event: HelperEvent) {
+    fn handle_helper_event(&self, attempt: u64, event: &HelperEvent) {
         let matches_active = self.inner.active.borrow().as_ref().is_some_and(|a| a.attempt == attempt);
         if !matches_active {
             return;
@@ -346,7 +352,7 @@ impl PolkitAgent {
                 self.inner.modal.hide();
                 if let Some(mut active) = completed {
                     if let Some(secret) = active.last_secret.take()
-                        && self.inner.helper_path == polkit::default_helper_path()
+                        && self.inner.helper_path == Path::new(polkit::HELPER_PATH)
                     {
                         spawn_keyring_helper_async("keyring-seal", Some(secret));
                     }
@@ -358,24 +364,48 @@ impl PolkitAgent {
                 self.start_next();
             }
             HelperEvent::Failure => {
-                self.inner.modal.apply_event(&HelperEvent::Failure);
                 let next_attempt = self.bump_attempt();
-                if let Some(active) = self.inner.active.borrow_mut().as_mut() {
+                let Some(talk) = self.inner.active.borrow_mut().as_mut().map(|active| {
                     active.last_secret = None;
                     if let Some(old) = active.helper.take() {
                         old.cancel();
                     }
                     active.attempt = next_attempt;
+                    std::mem::take(&mut active.talk)
+                }) else {
+                    return;
+                };
+                self.inner.modal.refuse(&talk.refusal(Refused::Proof, Proof::Password));
+                // A check that fails before it asks would fail again at once: the next one waits for the person.
+                if talk.was_asked() {
+                    self.spawn_helper_for_active();
                 }
-                self.spawn_helper_for_active();
             }
-            other => {
-                self.inner.modal.apply_event(&other);
+            HelperEvent::PromptEchoOff(_) | HelperEvent::PromptEchoOn(_) => {
+                if let Some(active) = self.inner.active.borrow_mut().as_mut() {
+                    active.talk.asked();
+                }
+                self.inner.modal.apply_event(event);
+            }
+            HelperEvent::TextInfo(text) | HelperEvent::ErrorMsg(text) => {
+                let locked = self.inner.active.borrow_mut().as_mut().and_then(|active| {
+                    active.talk.said(text);
+                    active.talk.locked_out()
+                });
+                match locked {
+                    Some(locked) => self.inner.modal.show_error(&locked),
+                    None => self.inner.modal.apply_event(event),
+                }
             }
         }
     }
 
     fn submit_response(&self, response: &str) {
+        if self.inner.active.borrow().as_ref().is_some_and(|active| active.helper.is_none()) {
+            self.inner.modal.clear_error();
+            self.spawn_helper_for_active();
+            return;
+        }
         let result = self.inner.active.borrow_mut().as_mut().and_then(|a| {
             let is_self = a
                 .pending

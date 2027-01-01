@@ -42,6 +42,7 @@ NeoDesk packages `/usr/share/xdg-desktop-portal/neodesk-portals.conf` automatica
 [preferred]
 default=neodesk;gtk
 org.freedesktop.impl.portal.FileChooser=neodesk
+org.freedesktop.impl.portal.Settings=neodesk;gtk
 ```
 
 Then restart `xdg-desktop-portal` and confirm `neodesk-explorer.service` is active:

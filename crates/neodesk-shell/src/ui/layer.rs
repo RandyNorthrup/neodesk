@@ -25,12 +25,24 @@ pub fn is_supported() -> bool {
     gtk4_layer_shell::is_supported()
 }
 
-/// Turn `window` (not yet realized) into a layer surface.
+/// Turn `window` (not yet realized) into a layer surface. An overlay that takes the keyboard gets a close request when
+/// the compositor closes it (`Alt+F4`): it must hide then and keep its window.
 pub fn init(window: &gtk::Window, namespace: &str, layer: Layer, keyboard: KeyboardMode) {
     window.init_layer_shell();
     window.set_namespace(Some(namespace));
     window.set_layer(layer);
     window.set_keyboard_mode(keyboard);
+    window.set_respect_close(layer == Layer::Overlay && keyboard != KeyboardMode::None);
+}
+
+/// For a `window` that takes the keyboard only at times: `hide` runs when the compositor closes it meanwhile, and the
+/// window itself stays.
+pub fn on_close(window: &gtk::Window, hide: impl Fn() + 'static) {
+    window.set_respect_close(true);
+    window.connect_close_request(move |_| {
+        hide();
+        glib::Propagation::Stop
+    });
 }
 
 /// Anchor `window` to `edges` (all others unanchored) with `margins` in logical pixels.

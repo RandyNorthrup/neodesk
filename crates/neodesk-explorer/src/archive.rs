@@ -13,10 +13,10 @@ use std::ffi::OsStr;
 use std::fs;
 use std::io::Write as _;
 use std::os::unix::ffi::OsStrExt as _;
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
+use neodesk_core::paths;
 use neodesk_explorer_core::zip;
 
 use crate::strings;
@@ -357,7 +357,7 @@ pub fn extract_archive(archive: &Path, dest_dir: &Path, password: Option<&str>) 
     fs::create_dir_all(&target).map_err(|err| ArchiveError::Failed(explain_io(&err, archive)))?;
     let extracted = extract_into(&target, archive, password, &found);
     if extracted.is_err() {
-        remove_tree(&target);
+        let _ = paths::remove_tree(&target);
     }
     extracted.map(|()| target)
 }
@@ -487,17 +487,6 @@ fn walk(folder: &Path) -> Vec<(PathBuf, bool)> {
     found
 }
 
-/// Delete what a failed extraction left in `folder`, folders the archive made read-only included.
-fn remove_tree(folder: &Path) {
-    let mut waiting = vec![folder.to_path_buf()];
-    while let Some(folder) = waiting.pop() {
-        let _ = fs::set_permissions(&folder, fs::Permissions::from_mode(0o700));
-        let inside = fs::read_dir(&folder).into_iter().flatten().flatten();
-        waiting.extend(inside.filter(|e| e.file_type().is_ok_and(|kind| kind.is_dir())).map(|e| e.path()));
-    }
-    let _ = fs::remove_dir_all(folder);
-}
-
 /// Compress `sources` (sharing `output_dir` as parent) into a conflict-free archive of `format`.
 ///
 /// # Errors
@@ -539,6 +528,8 @@ pub fn compress_paths(sources: &[PathBuf], output_dir: &Path, format: ArchiveFor
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::fs::PermissionsExt as _;
+
     use super::*;
 
     #[test]
@@ -757,7 +748,7 @@ lrwxrwxrwx  0 alex   alex        0 Dec  6 10:01 project/latest -> my report.pdf
         assert!(!make_folders(&target, Path::new("link/deeper/file")));
         assert!(make_folders(&target, Path::new("new/deeper/file")));
         assert_eq!(fs::read_dir(&outside).expect("read").count(), 0);
-        remove_tree(&target);
+        paths::remove_tree(&target).expect("delete");
         assert!(!target.exists() && outside.exists());
     }
 

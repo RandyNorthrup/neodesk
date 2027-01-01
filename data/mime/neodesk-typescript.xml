@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <!-- TypeScript: the shared database ranks it (weight 40) after Qt's translation files, whose ending is the same, so a
+       program was a "Message catalog". What the contents say still wins: translations and videos stay what they are. -->
+  <mime-type type="application/typescript">
+    <glob pattern="*.ts" weight="60"/>
+    <glob pattern="*.tsx" weight="60"/>
+  </mime-type>
+</mime-info>

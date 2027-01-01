@@ -22,7 +22,7 @@ use std::process::{Command, Stdio};
 use std::thread;
 use std::time::Duration;
 
-use neodesk_core::paths::XdgDirs;
+use neodesk_core::paths::{self, XdgDirs};
 
 use crate::provision::{curl_download, extract_tar};
 
@@ -934,7 +934,7 @@ pub fn install_riftlift(dirs: &XdgDirs, progress: &mut dyn FnMut(&str)) -> Resul
     let (tar_name, tar_url) = tar_asset.ok_or_else(|| "RiftLift Linux x86_64 tarball not found".to_owned())?;
 
     let dest = vr_root(dirs).join("riftlift");
-    let _ = fs::remove_dir_all(&dest);
+    let _ = paths::remove_tree(&dest);
     fs::create_dir_all(&dest).map_err(|err| format!("create RiftLift dir: {err}"))?;
     let archive = dest.join(&tar_name);
     progress(&format!("Downloading RiftLift {tag} (Oculus / Meta Rift PCVR Library)…"));

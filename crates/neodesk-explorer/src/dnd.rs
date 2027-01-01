@@ -2,9 +2,9 @@
 // Copyright (c) 2026 Randy Northrup
 
 //! Drag and drop (OPS-16) with GTK: what is dragged (a file list, `text/uri-list` for other apps), the picture that
-//! follows the pointer (the item as it looks, 0.8 opaque: `ListViewItemDragThemeOpacity`; a count when there are
-//! several; the caption "Move to Documents" once over a place that takes them), and what a drop target needs to choose
-//! with Files' rules (`neodesk_explorer_core::drop`): the items, whether they come from File Explorer itself, the keys
+//! follows the pointer (a tile as it looks, 0.8 opaque: `ListViewItemDragThemeOpacity`; a row of Details as its icon and
+//! name, below the row the pointer is on; a count when there are several; the caption "Move to Documents" once over a
+//! place that takes them), and what a drop target needs to choose with Files' rules (`neodesk_explorer_core::drop`): the items, whether they come from File Explorer itself, the keys
 //! held, and the actions the source allows.
 //!
 //! Items dropped from another app are only ever copied, moved or linked: nothing they name is run, and a name clash is
@@ -23,6 +23,10 @@ use crate::icons;
 const CAPTION_WIDTH: i32 = 240;
 /// `ListViewItemDragThemeOpacity`.
 const DRAG_OPACITY: f64 = 0.8;
+/// How far to the right of the pointer a row's picture starts.
+const ROW_PICTURE_RIGHT: i32 = 12;
+/// The longest name a row's picture shows, in characters.
+const ROW_PICTURE_CHARS: i32 = 40;
 /// How long dragged items are held over a folder before it opens (`Constants.DragAndDrop.HoverToOpenTimespan`).
 pub const HOVER_TO_OPEN_MS: u64 = 1300;
 
@@ -97,19 +101,59 @@ pub fn drag_source(
     widget.add_controller(source);
 }
 
+/// `widget` as it looks now.
+fn picture_of(widget: &gtk::Widget) -> gtk::Picture {
+    let picture = gtk::Picture::for_paintable(&gtk::WidgetPaintable::new(Some(widget)).current_image());
+    picture.set_can_shrink(false);
+    picture
+}
+
+/// The picture of `item` when it is a row of Details: its icon and its name. All of the row, as wide as the window,
+/// would cover the name of the folder it is held over.
+fn row_picture(item: &gtk::Widget) -> Option<gtk::Box> {
+    let name = std::iter::successors(item.first_child(), WidgetExt::next_sibling)
+        .filter_map(|cell| cell.first_child())
+        .find(|shown| shown.has_css_class("explorer-name-cell"))?;
+    let icon = name.first_child()?;
+    let label = icon.next_sibling().and_downcast::<gtk::Label>()?;
+    let icon = picture_of(&icon);
+    icon.set_opacity(name.opacity()); // a hidden item's is dimmed
+    let text = gtk::Label::new(Some(&label.text()));
+    text.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    text.set_max_width_chars(ROW_PICTURE_CHARS);
+    let picture = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    picture.add_css_class("explorer-drag-item");
+    picture.set_halign(gtk::Align::Start);
+    picture.append(&icon);
+    picture.append(&text);
+    Some(picture)
+}
+
 #[allow(clippy::cast_possible_truncation)] // a point inside a row
 fn begin(drag: &gdk::Drag, item: &gtk::Widget, count: usize, x: f64, y: f64) {
-    let picture = gtk::Picture::for_paintable(&gtk::WidgetPaintable::new(Some(item)).current_image());
-    picture.set_opacity(DRAG_OPACITY);
-    picture.set_can_shrink(false);
-    let overlay = gtk::Overlay::builder().child(&picture).build();
-    if count > 1 {
+    let badge = (count > 1).then(|| {
         let badge = gtk::Label::new(Some(&count.to_string()));
         badge.add_css_class("explorer-drag-badge");
-        badge.set_halign(gtk::Align::End);
-        badge.set_valign(gtk::Align::Start);
-        overlay.add_overlay(&badge);
-    }
+        badge
+    });
+    let (picture, hotspot): (gtk::Widget, _) = if let Some(row) = row_picture(item) {
+        if let Some(badge) = badge {
+            badge.set_valign(gtk::Align::Center);
+            row.append(&badge);
+        }
+        // a row lower than the pointer: it covers nothing of the row the pointer is on
+        (row.upcast(), (-ROW_PICTURE_RIGHT, -item.height()))
+    } else {
+        let picture = picture_of(item);
+        picture.set_opacity(DRAG_OPACITY);
+        let overlay = gtk::Overlay::builder().child(&picture).build();
+        if let Some(badge) = badge {
+            badge.set_halign(gtk::Align::End);
+            badge.set_valign(gtk::Align::Start);
+            overlay.add_overlay(&badge);
+        }
+        (overlay.upcast(), (x as i32, y as i32))
+    };
     let glyph = gtk::Image::new();
     glyph.add_css_class("explorer-drag-glyph");
     let text = gtk::Label::new(None);
@@ -124,7 +168,7 @@ fn begin(drag: &gdk::Drag, item: &gtk::Widget, count: usize, x: f64, y: f64) {
     let visual = gtk::Box::new(gtk::Orientation::Vertical, 0);
     visual.set_size_request(CAPTION_WIDTH, -1);
     visual.add_css_class("explorer-drag-visual");
-    visual.append(&overlay);
+    visual.append(&picture);
     visual.append(&caption);
     let icon = gtk::DragIcon::for_drag(drag);
     // the picture is a window of its own: the window's palette (`fluent.css`)
@@ -134,7 +178,7 @@ fn begin(drag: &gdk::Drag, item: &gtk::Widget, count: usize, x: f64, y: f64) {
         }
     }
     icon.set_child(Some(&visual));
-    drag.set_hotspot(x as i32, y as i32);
+    drag.set_hotspot(hotspot.0, hotspot.1);
     SHOWN.with(|shown| shown.replace(Some(Shown { drag: drag.clone(), caption, glyph, text })));
 }
 

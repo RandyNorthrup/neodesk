@@ -5,19 +5,22 @@
 
 use std::borrow::Cow;
 use std::os::fd::OwnedFd;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use neodesk_core::compositor::neodesk::Event;
 use smithay::backend::allocator::dmabuf::Dmabuf;
 use smithay::backend::drm::DrmNode;
-use smithay::backend::input::KeyState;
+use smithay::backend::input::{InputTime, KeyState, TouchSlot};
 use smithay::backend::renderer::utils::on_commit_buffer_handler;
 use smithay::desktop::{
     LayerSurface as DesktopLayerSurface, PopupKind, Window, WindowSurfaceType, layer_map_for_output,
 };
+use smithay::input::dnd::{DnDGrab, DndGrabHandler, DndTarget, GrabType, Source};
 use smithay::input::keyboard::{KeyboardTarget, KeysymHandle, ModifiersState};
-use smithay::input::pointer::PointerHandle;
+use smithay::input::pointer::{Focus, PointerHandle};
+use smithay::input::tablet::TabletSeatHandler;
 use smithay::input::{Seat, SeatHandler, SeatState};
+use smithay::reexports::wayland_protocols::ext::session_lock::v1::server::ext_session_lock_v1::ExtSessionLockV1;
 use smithay::reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1;
 use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
 use smithay::reexports::wayland_server::protocol::wl_buffer::WlBuffer;
@@ -49,7 +52,7 @@ use smithay::wayland::pointer_constraints::{PointerConstraintsHandler, with_poin
 use smithay::wayland::seat::WaylandFocus;
 use smithay::wayland::security_context::{SecurityContext, SecurityContextHandler, SecurityContextListenerSource};
 use smithay::wayland::selection::data_device::{
-    ClientDndGrabHandler, DataDeviceHandler, DataDeviceState, ServerDndGrabHandler, set_data_device_focus,
+    DataDeviceHandler, DataDeviceState, WaylandDndGrabHandler, set_data_device_focus,
 };
 use smithay::wayland::selection::ext_data_control::{
     DataControlHandler as ExtDataControlHandler, DataControlState as ExtDataControlState,
@@ -66,34 +69,21 @@ use smithay::wayland::shell::wlr_layer::{
     KeyboardInteractivity, Layer, LayerSurface, LayerSurfaceData, WlrLayerShellHandler, WlrLayerShellState,
 };
 use smithay::wayland::shell::xdg::decoration::XdgDecorationHandler;
-use smithay::wayland::shell::xdg::dialog::XdgDialogHandler;
+use smithay::wayland::shell::xdg::dialog::{ToplevelDialogHint, XdgDialogHandler};
 use smithay::wayland::shell::xdg::{
-    PopupSurface, PositionerState, ToplevelSurface, XdgShellHandler, XdgShellState, XdgToplevelSurfaceData,
+    PopupSurface, PositionerState, ShellClient, ToplevelSurface, XdgShellHandler, XdgShellState, XdgToplevelSurfaceData,
 };
 use smithay::wayland::shm::{ShmHandler, ShmState};
-use smithay::wayland::tablet_manager::TabletSeatHandler;
-use smithay::wayland::text_input::TextInputSeat;
+use smithay::wayland::text_input::{TextInputActivation, TextInputSeat};
 use smithay::wayland::xdg_activation::{
     XdgActivationHandler, XdgActivationState, XdgActivationToken, XdgActivationTokenData,
 };
 use smithay::wayland::xdg_foreign::{XdgForeignHandler, XdgForeignState};
 use smithay::wayland::xdg_system_bell::XdgSystemBellHandler;
 use smithay::wayland::xdg_toplevel_tag::XdgToplevelTagHandler;
-use smithay::wayland::xwayland_keyboard_grab::XWaylandKeyboardGrabHandler;
-use smithay::{
-    delegate_alpha_modifier, delegate_commit_timing, delegate_compositor, delegate_content_type, delegate_cursor_shape,
-    delegate_data_control, delegate_data_device, delegate_dmabuf, delegate_drm_lease, delegate_drm_syncobj,
-    delegate_ext_data_control, delegate_fifo, delegate_foreign_toplevel_list, delegate_fractional_scale,
-    delegate_idle_inhibit, delegate_idle_notify, delegate_input_method_manager, delegate_keyboard_shortcuts_inhibit,
-    delegate_layer_shell, delegate_output, delegate_pointer_constraints, delegate_pointer_gestures,
-    delegate_presentation, delegate_primary_selection, delegate_relative_pointer, delegate_seat,
-    delegate_security_context, delegate_session_lock, delegate_shm, delegate_single_pixel_buffer,
-    delegate_tablet_manager, delegate_text_input_manager, delegate_viewporter, delegate_virtual_keyboard_manager,
-    delegate_xdg_activation, delegate_xdg_decoration, delegate_xdg_dialog, delegate_xdg_foreign, delegate_xdg_shell,
-    delegate_xdg_system_bell, delegate_xdg_toplevel_tag, delegate_xwayland_keyboard_grab, delegate_xwayland_shell,
-};
+use smithay::wayland::xwayland_keyboard_grab::{XWaylandKeyboardGrab, XWaylandKeyboardGrabHandler};
 
-use crate::state::{ClientState, GrabMode, NeoDeskComp, SessionLockState};
+use crate::state::{ClientState, DragPicture, GrabMode, NeoDeskComp, SessionLockState};
 
 impl BufferHandler for NeoDeskComp {
     fn buffer_destroyed(&mut self, _buffer: &WlBuffer) {}
@@ -203,6 +193,15 @@ impl CompositorHandler for NeoDeskComp {
         while let Some(parent) = get_parent(&root) {
             root = parent;
         }
+        if let Some(picture) = self.drag_picture.as_mut().filter(|picture| picture.surface == root) {
+            if picture.surface == *surface {
+                picture.offset += with_states(surface, |states| {
+                    states.cached_state.get::<SurfaceAttributes>().current().buffer_delta.take().unwrap_or_default()
+                });
+            }
+            self.needs_redraw = true;
+            return;
+        }
 
         // Send initial configure on first commit for XDG toplevels.
         if let Some(window) = self
@@ -251,6 +250,7 @@ impl CompositorHandler for NeoDeskComp {
 
         // Arrange layer surfaces, send initial wlr-layer-shell configure, and recompute usable work area.
         let mut layers_changed = false;
+        let mut layer_mapping_changed = false;
         let mut touched_layer = false;
         let mut release_layer_focus = false;
         let mut newly_mapped_on_demand: Option<WlSurface> = None;
@@ -311,6 +311,9 @@ impl CompositorHandler for NeoDeskComp {
                         flag.0.store(has_buffer, std::sync::atomic::Ordering::Relaxed);
                     }
                 });
+                if was_mapped != has_buffer {
+                    layer_mapping_changed = true;
+                }
                 if !was_mapped
                     && has_buffer
                     && layer.layer() == Layer::Overlay
@@ -355,11 +358,17 @@ impl CompositorHandler for NeoDeskComp {
             }
         }
 
+        // A part that is shown with its parent (`wl_subsurface.set_sync`) gets its picture with the commit of the parent.
+        if layer_mapping_changed || self.has_idle_inhibitor_in_subtree(surface) {
+            self.sync_idle_inhibitors();
+        }
+
         self.needs_redraw = true;
     }
 
     fn destroyed(&mut self, _surface: &WlSurface) {
         self.popups.cleanup();
+        self.sync_idle_inhibitors();
         self.needs_redraw = true;
     }
 }
@@ -384,11 +393,17 @@ impl XdgShellHandler for NeoDeskComp {
         }
     }
 
-    fn grab(&mut self, _surface: PopupSurface, _seat: WlSeat, _serial: Serial) {}
+    fn grab(&mut self, surface: PopupSurface, _seat: WlSeat, _serial: Serial) {
+        self.menu_opened(PopupKind::Xdg(surface));
+    }
 
     fn reposition_request(&mut self, surface: PopupSurface, positioner: PositionerState, token: u32) {
         self.constrain_popup(&surface, positioner);
         surface.send_repositioned(token);
+    }
+
+    fn client_pong(&mut self, client: ShellClient) {
+        self.shell_client_answered(&client);
     }
 
     fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {
@@ -445,6 +460,7 @@ impl XdgShellHandler for NeoDeskComp {
             state.states.set(xdg_toplevel::State::Fullscreen);
         });
         self.relayout_workspace();
+        self.sync_idle_inhibitors();
     }
 
     fn unfullscreen_request(&mut self, surface: ToplevelSurface) {
@@ -455,13 +471,11 @@ impl XdgShellHandler for NeoDeskComp {
             state.states.unset(xdg_toplevel::State::Fullscreen);
         });
         self.relayout_workspace();
+        self.sync_idle_inhibitors();
     }
 
-    fn minimize_request(&mut self, _surface: ToplevelSurface) {
-        // NeoDesk uses workspace parking rather than client-initiated minimization. Ignoring
-        // xdg_toplevel.set_minimized (standard on tiling Wayland compositors per xdg-shell)
-        // prevents accidental disappearance and stops Win32/.NET apps that create their main
-        // window minimized behind a splash screen from getting trapped in `special:minimized`.
+    fn minimize_request(&mut self, surface: ToplevelSurface) {
+        self.minimise_for_app(|window| window.toplevel() == Some(&surface));
     }
 
     fn move_request(&mut self, surface: ToplevelSurface, _seat: WlSeat, serial: Serial) {
@@ -568,6 +582,10 @@ impl XdgDecorationHandler for NeoDeskComp {
         });
         toplevel.send_pending_configure();
     }
+
+    fn decoration_destroyed(&mut self, _toplevel: ToplevelSurface) {
+        // the app draws its own titlebar, as always
+    }
 }
 
 impl WlrLayerShellHandler for NeoDeskComp {
@@ -635,20 +653,27 @@ impl WlrLayerShellHandler for NeoDeskComp {
             }
         }
         self.relayout_workspace();
+        self.sync_idle_inhibitors();
         self.needs_redraw = true;
     }
 }
 
 impl SessionLockHandler for NeoDeskComp {
+    fn lock_destroyed(&mut self, _lock: &ExtSessionLockV1) {
+        // `lock()` confirms at once, so there is never a lock that waits
+    }
+
     fn lock_state(&mut self) -> &mut SessionLockManagerState {
         &mut self.session_lock_state
     }
 
     fn lock(&mut self, confirmation: SessionLocker) {
         self.lock_status = SessionLockState::Locked;
+        self.cancel_window_switching();
         self.a11y_keys.reset();
         self.clear_client_focus();
         confirmation.lock();
+        self.sync_idle_inhibitors();
         self.emit_event(&Event::LockChanged { locked: true });
         self.needs_redraw = true;
     }
@@ -657,6 +682,7 @@ impl SessionLockHandler for NeoDeskComp {
         self.lock_status = SessionLockState::Unlocked;
         self.lock_surfaces.clear();
         self.focus_top_on_active_workspace();
+        self.sync_idle_inhibitors();
         self.emit_event(&Event::LockChanged { locked: false });
         self.needs_redraw = true;
     }
@@ -706,7 +732,7 @@ pub enum KeyboardFocusTarget {
     /// Native Wayland toplevel, `wlr-layer-shell` overlay, or session-lock surface.
     Wayland(WlSurface),
     /// Rootless `XWayland` X11 window.
-    X11(smithay::xwayland::X11Surface),
+    X11(Box<smithay::xwayland::X11Surface>),
 }
 
 impl From<WlSurface> for KeyboardFocusTarget {
@@ -717,7 +743,7 @@ impl From<WlSurface> for KeyboardFocusTarget {
 
 impl From<smithay::xwayland::X11Surface> for KeyboardFocusTarget {
     fn from(surface: smithay::xwayland::X11Surface) -> Self {
-        Self::X11(surface)
+        Self::X11(Box::new(surface))
     }
 }
 
@@ -743,14 +769,14 @@ impl KeyboardTarget<NeoDeskComp> for KeyboardFocusTarget {
     fn enter(&self, seat: &Seat<NeoDeskComp>, data: &mut NeoDeskComp, keys: Vec<KeysymHandle<'_>>, serial: Serial) {
         match self {
             Self::Wayland(surface) => KeyboardTarget::enter(surface, seat, data, keys, serial),
-            Self::X11(surface) => KeyboardTarget::enter(surface, seat, data, keys, serial),
+            Self::X11(surface) => KeyboardTarget::enter(surface.as_ref(), seat, data, keys, serial),
         }
     }
 
     fn leave(&self, seat: &Seat<NeoDeskComp>, data: &mut NeoDeskComp, serial: Serial) {
         match self {
             Self::Wayland(surface) => KeyboardTarget::leave(surface, seat, data, serial),
-            Self::X11(surface) => KeyboardTarget::leave(surface, seat, data, serial),
+            Self::X11(surface) => KeyboardTarget::leave(surface.as_ref(), seat, data, serial),
         }
     }
 
@@ -761,11 +787,25 @@ impl KeyboardTarget<NeoDeskComp> for KeyboardFocusTarget {
         key: KeysymHandle<'_>,
         state: KeyState,
         serial: Serial,
-        time: u32,
+        time: InputTime,
     ) {
         match self {
             Self::Wayland(surface) => KeyboardTarget::key(surface, seat, data, key, state, serial, time),
-            Self::X11(surface) => KeyboardTarget::key(surface, seat, data, key, state, serial, time),
+            Self::X11(surface) => KeyboardTarget::key(surface.as_ref(), seat, data, key, state, serial, time),
+        }
+    }
+
+    fn key_repeat(
+        &self,
+        seat: &Seat<NeoDeskComp>,
+        data: &mut NeoDeskComp,
+        key: KeysymHandle<'_>,
+        serial: Serial,
+        time: InputTime,
+    ) {
+        match self {
+            Self::Wayland(surface) => KeyboardTarget::key_repeat(surface, seat, data, key, serial, time),
+            Self::X11(surface) => KeyboardTarget::key_repeat(surface.as_ref(), seat, data, key, serial, time),
         }
     }
 
@@ -773,7 +813,7 @@ impl KeyboardTarget<NeoDeskComp> for KeyboardFocusTarget {
         data.set_shift_held(modifiers.shift);
         match self {
             Self::Wayland(surface) => KeyboardTarget::modifiers(surface, seat, data, modifiers, serial),
-            Self::X11(surface) => KeyboardTarget::modifiers(surface, seat, data, modifiers, serial),
+            Self::X11(surface) => KeyboardTarget::modifiers(surface.as_ref(), seat, data, modifiers, serial),
         }
     }
 }
@@ -806,7 +846,13 @@ impl SeatHandler for NeoDeskComp {
         if focused_wl.is_some() {
             ti.enter();
         }
+        self.close_menus_for_focus(focused_wl.as_ref());
         self.sync_touch_osk();
+        if self.x11_active.is_some() {
+            // Not before everything that belongs to this change is done: from one X11 window to the next, the keyboard
+            // can be with nobody in between.
+            self.loop_handle.insert_idle(|comp| comp.tell_x11_apps_who_is_active());
+        }
     }
 
     fn cursor_image(&mut self, _seat: &Seat<Self>, image: smithay::input::pointer::CursorImageStatus) {
@@ -835,35 +881,117 @@ impl SelectionHandler for NeoDeskComp {
         _user_data: &(),
     ) {
         if let Some(xwm) = self.xwm.as_mut() {
-            let _ = xwm.send_selection(ty, mime_type, fd, self.loop_handle.clone());
+            let _ = xwm.send_selection(ty, mime_type, fd);
         }
     }
 }
 
-impl ClientDndGrabHandler for NeoDeskComp {}
-impl ServerDndGrabHandler for NeoDeskComp {}
+impl WaylandDndGrabHandler for NeoDeskComp {
+    fn dnd_requested<S: Source>(
+        &mut self,
+        source: S,
+        icon: Option<WlSurface>,
+        seat: Seat<Self>,
+        serial: Serial,
+        grab_type: GrabType,
+    ) {
+        match grab_type {
+            GrabType::Pointer => {
+                let held = seat.get_pointer().and_then(|pointer| Some((pointer.grab_start_data()?, pointer)));
+                let Some((start, pointer)) = held else {
+                    source.cancel();
+                    return;
+                };
+                let grab = DnDGrab::new_pointer(&self.display_handle, start, source, seat);
+                pointer.set_grab(self, grab, serial, Focus::Keep);
+                self.dragging = Some(grab_type);
+                self.show_drag_picture(icon, None);
+            }
+            GrabType::Touch => {
+                let held = seat.get_touch().and_then(|touch| Some((touch.grab_start_data()?, touch)));
+                let Some((start, touch)) = held else {
+                    source.cancel();
+                    return;
+                };
+                let finger = (start.slot, start.location);
+                let grab = DnDGrab::new_touch(&self.display_handle, start, source, seat);
+                touch.set_grab(self, grab, serial);
+                self.dragging = Some(grab_type);
+                self.show_drag_picture(icon, Some(finger));
+            }
+        }
+    }
+}
+
+impl NeoDeskComp {
+    pub(crate) fn tell_x11_apps_who_is_active(&self) {
+        let focus = self.seat.get_keyboard().and_then(|k| k.current_focus());
+        if let Some(active) = &self.x11_active {
+            active.set(match &focus {
+                Some(KeyboardFocusTarget::X11(surface)) => Some(surface),
+                _ => None,
+            });
+        }
+    }
+
+    /// Show `surface` under the pointer, or under `finger` for a drag by touch, until the drag ends.
+    fn show_drag_picture(&mut self, surface: Option<WlSurface>, finger: Option<(TouchSlot, Point<f64, Logical>)>) {
+        self.drag_picture = surface.map(|surface| DragPicture { surface, offset: Point::from((0, 0)), finger });
+        self.sync_cursor_surface_output();
+        self.needs_redraw = true;
+    }
+
+    /// End the drag under way without a drop; the app it comes from is told so.
+    pub(crate) fn cancel_drag(&mut self, serial: Serial, time: InputTime) {
+        match self.dragging.take() {
+            Some(GrabType::Pointer) => {
+                if let Some(pointer) = self.seat.get_pointer() {
+                    pointer.unset_grab(self, serial, time);
+                }
+            }
+            Some(GrabType::Touch) => {
+                if let Some(touch) = self.seat.get_touch() {
+                    touch.unset_grab(self);
+                }
+            }
+            None => {}
+        }
+    }
+}
+
+impl DndGrabHandler for NeoDeskComp {
+    fn dropped(&mut self, _: Option<DndTarget<'_, Self>>, _: bool, _: Seat<Self>, _: Point<f64, Logical>) {
+        self.dragging = None;
+        self.show_drag_picture(None, None);
+    }
+
+    fn cancelled(&mut self, _: Seat<Self>, _: Point<f64, Logical>) {
+        self.dragging = None;
+        self.show_drag_picture(None, None);
+    }
+}
 
 impl DataDeviceHandler for NeoDeskComp {
-    fn data_device_state(&self) -> &DataDeviceState {
-        &self.data_device_state
+    fn data_device_state(&mut self) -> &mut DataDeviceState {
+        &mut self.data_device_state
     }
 }
 
 impl PrimarySelectionHandler for NeoDeskComp {
-    fn primary_selection_state(&self) -> &PrimarySelectionState {
-        &self.primary_selection_state
+    fn primary_selection_state(&mut self) -> &mut PrimarySelectionState {
+        &mut self.primary_selection_state
     }
 }
 
 impl ExtDataControlHandler for NeoDeskComp {
-    fn data_control_state(&self) -> &ExtDataControlState {
-        &self.ext_data_control_state
+    fn data_control_state(&mut self) -> &mut ExtDataControlState {
+        &mut self.ext_data_control_state
     }
 }
 
 impl WlrDataControlHandler for NeoDeskComp {
-    fn data_control_state(&self) -> &WlrDataControlState {
-        &self.wlr_data_control_state
+    fn data_control_state(&mut self) -> &mut WlrDataControlState {
+        &mut self.wlr_data_control_state
     }
 }
 
@@ -875,14 +1003,22 @@ impl IdleNotifierHandler for NeoDeskComp {
 
 impl IdleInhibitHandler for NeoDeskComp {
     fn inhibit(&mut self, surface: WlSurface) {
-        if !self.idle_inhibitors.iter().any(|s| s.id() == surface.id()) {
-            self.idle_inhibitors.push(surface);
+        if let Some((_, count)) = self.idle_inhibitors.iter_mut().find(|(s, _)| s.id() == surface.id()) {
+            *count = count.saturating_add(1);
+        } else {
+            self.idle_inhibitors.push((surface, 1));
         }
         self.sync_idle_inhibitors();
     }
 
     fn uninhibit(&mut self, surface: WlSurface) {
-        self.idle_inhibitors.retain(|s| s.id() != surface.id());
+        if let Some(pos) = self.idle_inhibitors.iter().position(|(s, _)| s.id() == surface.id()) {
+            let count = &mut self.idle_inhibitors[pos].1;
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                self.idle_inhibitors.remove(pos);
+            }
+        }
         self.sync_idle_inhibitors();
     }
 }
@@ -925,7 +1061,8 @@ impl PointerConstraintsHandler for NeoDeskComp {
 }
 
 impl XdgDialogHandler for NeoDeskComp {
-    fn modal_changed(&mut self, toplevel: ToplevelSurface, is_modal: bool) {
+    fn dialog_hint_changed(&mut self, toplevel: ToplevelSurface, hint: ToplevelDialogHint) {
+        let is_modal = hint == ToplevelDialogHint::Modal;
         if let Some(managed) = self
             .windows
             .iter_mut()
@@ -980,7 +1117,7 @@ impl XdgActivationHandler for NeoDeskComp {
         {
             return;
         }
-        self.focus_window_by_address(&address);
+        self.focus_window_for_app(&address);
     }
 }
 
@@ -1021,6 +1158,7 @@ impl FractionalScaleHandler for NeoDeskComp {
 
 /// Focus what a click or a first finger at `pos` lands on: the monitor there takes focus, then the surface under it.
 pub fn focus_at(state: &mut NeoDeskComp, pos: Point<f64, Logical>) {
+    state.asked_at = Some(Instant::now());
     if state.is_locked() {
         if let Some(output) = state.output_at(pos)
             && let Some(surface) = state.lock_surfaces.get(&output.name()).map(|ls| ls.wl_surface().clone())
@@ -1028,6 +1166,13 @@ pub fn focus_at(state: &mut NeoDeskComp, pos: Point<f64, Logical>) {
             state.focus_lock_surface(&surface);
         }
         return;
+    }
+    state.close_menus_for_press(pos);
+    let on_layer = crate::backend::layer_focus_under(state, pos, Layer::Overlay);
+    if on_layer.is_some_and(|(surface, _)| state.is_window_switcher(&surface)) {
+        state.hand_over_window_switching();
+    } else {
+        state.cancel_window_switching(); // a click chooses instead
     }
     if let Some(output) = state.output_at(pos) {
         state.focus_output(&output.name());
@@ -1060,8 +1205,8 @@ pub fn focus_at(state: &mut NeoDeskComp, pos: Point<f64, Logical>) {
         }
         // Unmanaged override-redirect X11 popups/dropdowns live in `space` but not `windows`:
         // preserve the parent X11 window's focus so the click activates the menu item.
-    } else if let Some(keyboard) = state.seat.get_keyboard() {
-        keyboard.set_focus(state, None, SERIAL_COUNTER.next_serial());
+    } else {
+        state.clear_keyboard_focus();
     }
 }
 
@@ -1075,7 +1220,11 @@ impl KeyboardShortcutsInhibitHandler for NeoDeskComp {
     }
 }
 
+impl TextInputActivation for NeoDeskComp {}
+
 impl TabletSeatHandler for NeoDeskComp {
+    type ToolFocus = WlSurface;
+
     fn tablet_tool_image(
         &mut self,
         _tool: &smithay::backend::input::TabletToolDescriptor,
@@ -1087,6 +1236,16 @@ impl TabletSeatHandler for NeoDeskComp {
 }
 
 impl XWaylandKeyboardGrabHandler for NeoDeskComp {
+    /// An X11 app grabs the keyboard, as every app with a menu does while it is open.
+    ///
+    /// X11 itself sends that app all keys, as long as any X11 window has the keyboard here. So the focus stays where it
+    /// is: with smithay's grab the window with the menu would lose it, and no key would reach the menu. That grab would
+    /// also keep the keyboard from the lock screen, the launcher, and other windows until the app gives it back.
+    fn grab(&mut self, surface: WlSurface, _seat: Seat<Self>, _grab: XWaylandKeyboardGrab<Self>) {
+        self.x11_app_grabs_keyboard(&surface);
+    }
+
+    /// smithay only calls `grab` when there is a focus.
     fn keyboard_focus_for_xsurface(&self, surface: &WlSurface) -> Option<Self::KeyboardFocus> {
         Some(KeyboardFocusTarget::Wayland(surface.clone()))
     }
@@ -1168,9 +1327,8 @@ impl InputMethodHandler for NeoDeskComp {
 }
 
 impl DrmLeaseHandler for NeoDeskComp {
-    #[allow(clippy::expect_used)] // Smithay's DrmLeaseHandler returns `&mut DrmLeaseState` for registered DRM nodes only
-    fn drm_lease_state(&mut self, node: DrmNode) -> &mut DrmLeaseState {
-        self.drm_lease_states.get_mut(&node).expect("DrmLeaseState must exist for registered DRM node")
+    fn drm_lease_state(&mut self, node: DrmNode) -> Option<&mut DrmLeaseState> {
+        self.drm_lease_states.get_mut(&node)
     }
 
     fn lease_request(&mut self, node: DrmNode, request: DrmLeaseRequest) -> Result<DrmLeaseBuilder, LeaseRejected> {
@@ -1193,46 +1351,4 @@ impl DrmLeaseHandler for NeoDeskComp {
     }
 }
 
-delegate_compositor!(NeoDeskComp);
-delegate_shm!(NeoDeskComp);
-delegate_dmabuf!(NeoDeskComp);
-delegate_drm_lease!(NeoDeskComp);
-delegate_drm_syncobj!(NeoDeskComp);
-delegate_fifo!(NeoDeskComp);
-delegate_commit_timing!(NeoDeskComp);
-delegate_tablet_manager!(NeoDeskComp);
-delegate_xwayland_keyboard_grab!(NeoDeskComp);
-delegate_xdg_foreign!(NeoDeskComp);
-delegate_xdg_toplevel_tag!(NeoDeskComp);
-delegate_xdg_system_bell!(NeoDeskComp);
-delegate_security_context!(NeoDeskComp);
-delegate_input_method_manager!(NeoDeskComp);
-delegate_xdg_shell!(NeoDeskComp);
-delegate_xdg_decoration!(NeoDeskComp);
-delegate_layer_shell!(NeoDeskComp);
-delegate_session_lock!(NeoDeskComp);
-delegate_seat!(NeoDeskComp);
-delegate_data_device!(NeoDeskComp);
-delegate_primary_selection!(NeoDeskComp);
-delegate_ext_data_control!(NeoDeskComp);
-delegate_data_control!(NeoDeskComp);
-delegate_idle_notify!(NeoDeskComp);
-delegate_idle_inhibit!(NeoDeskComp);
-delegate_text_input_manager!(NeoDeskComp);
-delegate_virtual_keyboard_manager!(NeoDeskComp);
-delegate_pointer_constraints!(NeoDeskComp);
-delegate_relative_pointer!(NeoDeskComp);
-delegate_pointer_gestures!(NeoDeskComp);
-delegate_keyboard_shortcuts_inhibit!(NeoDeskComp);
-delegate_content_type!(NeoDeskComp);
-delegate_alpha_modifier!(NeoDeskComp);
-delegate_cursor_shape!(NeoDeskComp);
-delegate_xdg_activation!(NeoDeskComp);
-delegate_xdg_dialog!(NeoDeskComp);
-delegate_foreign_toplevel_list!(NeoDeskComp);
-delegate_presentation!(NeoDeskComp);
-delegate_output!(NeoDeskComp);
-delegate_fractional_scale!(NeoDeskComp);
-delegate_viewporter!(NeoDeskComp);
-delegate_single_pixel_buffer!(NeoDeskComp);
-delegate_xwayland_shell!(NeoDeskComp);
+smithay::delegate_dispatch2!(NeoDeskComp);

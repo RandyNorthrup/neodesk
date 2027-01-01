@@ -79,8 +79,8 @@ pub enum Event {
     Home,
     /// The selection changed (the status bar and the toolbar follow).
     Selection,
-    /// An item was opened (Enter, double click).
-    Activated(Rc<Item>),
+    /// Items were opened: with a double click one, with Enter all that are selected.
+    Activated(Vec<Rc<Item>>),
     /// Open this place in a new tab (middle click).
     NewTab(Place),
     /// The context menu for the current selection (None: empty space), at a point of `widget`.
@@ -230,14 +230,14 @@ impl RowHost for Tab {
         }
         if self.opens_with_one_click(&item, tap.touch) {
             self.reset_rename_click();
-            self.emit(Event::Activated(item));
+            self.emit(Event::Activated(vec![item]));
             return;
         }
         let renaming = self.renaming.borrow().as_deref() == Some(item.uri.as_str());
         if renaming && self.renamed_by_click.get().is_some_and(|at| at.elapsed() <= RENAME_GUARD) {
             self.rename_done(&item, None, true);
             self.reset_rename_click();
-            self.emit(Event::Activated(item));
+            self.emit(Event::Activated(vec![item]));
         } else if tap.on_name {
             self.check_rename_click(&item);
         }
@@ -279,7 +279,7 @@ impl RowHost for Tab {
         self.hover.over(opens.then(|| item.uri.clone()), move || {
             if let Some(tab) = weak.upgrade() {
                 tab.select_uris(std::slice::from_ref(&opened.uri));
-                tab.emit(Event::Activated(opened));
+                tab.emit(Event::Activated(vec![opened]));
             }
         });
         crate::dnd::answer(target, decision.as_ref())
@@ -968,9 +968,16 @@ impl Tab {
         }
     }
 
+    /// Enter on the item that has the keyboard, or a double click on it: opens every selected item if it is one of
+    /// them, as Windows does. The first click of a double click leaves only its own item selected.
     fn activate(&self, position: u32) {
-        if let Some(item) = self.model.get(position) {
-            self.emit(Event::Activated(item));
+        let items = if self.selection.is_selected(position) {
+            self.selected()
+        } else {
+            self.model.get(position).into_iter().collect()
+        };
+        if !items.is_empty() {
+            self.emit(Event::Activated(items));
         }
     }
 

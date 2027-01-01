@@ -1,0 +1,207 @@
+From: Randy Northrup <randy.northrup@gmail.com>
+Date: Thu, 31 Dec 2026 22:45:00 -0800
+Subject: [PATCH] win32u: The release of a key goes where its press went.
+
+NtUserSendInput() gives a key to the compositor while another program's window
+is active, and keeps it in Wine while an own window is active (patch 75). That
+was decided anew for every event. When the active window changed between the
+press and the release, one side got only the press, and kept the key down: apps
+repeated it until someone pressed the same key, or GetAsyncKeyState() reported
+it for the rest of the session.
+
+Every process now remembers who got the presses of the keys it holds, and sends
+the release to the same place, or to both. A release without a press still goes
+to the active window: programs use it to let go of a key that the user holds.
+
+Tested with packaging/wine/tests/input-bridge.py.
+
+diff --git a/dlls/win32u/input.c b/dlls/win32u/input.c
+index 541ba26..580d7e6 100644
+--- a/dlls/win32u/input.c
++++ b/dlls/win32u/input.c
+@@ -32,6 +32,7 @@
+ 
+ #include "config.h"
+ #include <errno.h>
++#include <pthread.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
+@@ -750,6 +751,33 @@ static BOOL neodesk_active_window_is_self( const char *sock_path )
+     return pid != 0 && pid == (unsigned long)getpid();
+ }
+ 
++/* Who was given the presses of a key that this process holds down with NtUserSendInput. The release has to go to the
++ * same place, whichever window is active by then: otherwise the key stays down there. */
++#define NEODESK_HELD_BY_COMPOSITOR 1
++#define NEODESK_HELD_BY_WINE       2
++
++static pthread_mutex_t neodesk_held_lock = PTHREAD_MUTEX_INITIALIZER;
++static BYTE neodesk_held_keys[256];    /* indexed by evdev code */
++static BYTE neodesk_last_unicode;      /* of the last character */
++
++static void neodesk_add_held( BYTE *held, BYTE where )
++{
++    pthread_mutex_lock( &neodesk_held_lock );
++    *held |= where;
++    pthread_mutex_unlock( &neodesk_held_lock );
++}
++
++static BYTE neodesk_take_held( BYTE *held )
++{
++    BYTE ret;
++
++    pthread_mutex_lock( &neodesk_held_lock );
++    ret = *held;
++    *held = 0;
++    pthread_mutex_unlock( &neodesk_held_lock );
++    return ret;
++}
++
+ static BOOL neodesk_is_global_vk( WORD vk )
+ {
+     return (vk >= VK_BROWSER_BACK && vk <= VK_LAUNCH_APP2);
+@@ -947,48 +975,79 @@ static unsigned int neodesk_vk_to_evdev( WORD vk, WORD scan, DWORD flags )
+     }
+ }
+ 
+-static BOOL neodesk_try_bridge_keyboard( const char *sock_path, const KEYBDINPUT *ki,
+-                                         BOOL is_self_focused, WORD *pending_high_surrogate )
++static BOOL neodesk_inject( const char *sock_path, const char *req )
+ {
+-    char req[160], resp[256];
++    char resp[256];
+ 
+-    if (!sock_path[0]) return FALSE;
+-    if (is_self_focused && !neodesk_is_global_vk( ki->wVk )) return FALSE;
++    if (!neodesk_ipc_call( sock_path, req, resp, sizeof(resp) )) return FALSE;
++    return strstr( resp, "\"ok\"" ) != NULL || strstr( resp, "session is locked" ) != NULL;
++}
+ 
+-    if ((ki->dwFlags & KEYEVENTF_UNICODE) && !ki->wVk)
++/* Where a key goes for which that is not settled yet: to the active window. self_focused is asked for when it is first
++ * needed, -1 is unknown. */
++static BYTE neodesk_active_target( const char *sock_path, int *self_focused )
++{
++    if (*self_focused == -1) *self_focused = neodesk_active_window_is_self( sock_path );
++    return *self_focused ? NEODESK_HELD_BY_WINE : NEODESK_HELD_BY_COMPOSITOR;
++}
++
++static BOOL neodesk_try_bridge_unicode( const char *sock_path, const KEYBDINPUT *ki, int *self_focused )
++{
++    static WORD pending_high_surrogate;
++    unsigned int cp = ki->wScan;
++    char req[160];
++
++    /* the compositor types whole characters, it has no use for the release */
++    if (ki->dwFlags & KEYEVENTF_KEYUP)
+     {
+-        unsigned int cp;
+-        if (ki->dwFlags & KEYEVENTF_KEYUP) return TRUE;
+-        if (ki->wScan >= 0xd800 && ki->wScan <= 0xdbff)
+-        {
+-            *pending_high_surrogate = ki->wScan;
+-            return TRUE;
+-        }
+-        if (ki->wScan >= 0xdc00 && ki->wScan <= 0xdfff && *pending_high_surrogate)
+-        {
+-            cp = 0x10000u + (((unsigned int)(*pending_high_surrogate - 0xd800)) << 10)
+-                 + (unsigned int)(ki->wScan - 0xdc00);
+-            *pending_high_surrogate = 0;
+-        }
+-        else
+-        {
+-            *pending_high_surrogate = 0;
+-            cp = ki->wScan;
+-        }
+-        if (!cp) return TRUE;
+-        snprintf( req, sizeof(req), "{\"cmd\":\"inject_unicode\",\"codepoint\":%u}\n", cp );
+-        if (!neodesk_ipc_call( sock_path, req, resp, sizeof(resp) )) return FALSE;
+-        return strstr( resp, "\"ok\"" ) != NULL || strstr( resp, "session is locked" ) != NULL;
++        BYTE last = neodesk_last_unicode;
++        return (last ? last : neodesk_active_target( sock_path, self_focused )) == NEODESK_HELD_BY_COMPOSITOR;
++    }
++
++    neodesk_last_unicode = neodesk_active_target( sock_path, self_focused );
++    if (neodesk_last_unicode == NEODESK_HELD_BY_WINE) return FALSE;
++
++    if (cp >= 0xd800 && cp <= 0xdbff)
++    {
++        pending_high_surrogate = cp;
++        return TRUE;
+     }
++    if (cp >= 0xdc00 && cp <= 0xdfff && pending_high_surrogate)
++        cp = 0x10000u + ((unsigned int)(pending_high_surrogate - 0xd800) << 10) + (cp - 0xdc00);
++    pending_high_surrogate = 0;
++    if (!cp) return TRUE;
++    snprintf( req, sizeof(req), "{\"cmd\":\"inject_unicode\",\"codepoint\":%u}\n", cp );
++    if (neodesk_inject( sock_path, req )) return TRUE;
++    neodesk_last_unicode = NEODESK_HELD_BY_WINE;
++    return FALSE;
++}
+ 
++/* TRUE if the compositor took the key, and Wine has nothing to do with it. */
++static BOOL neodesk_try_bridge_keyboard( const char *sock_path, const KEYBDINPUT *ki, int *self_focused )
++{
++    BOOL release = !!(ki->dwFlags & KEYEVENTF_KEYUP), injected = FALSE;
++    unsigned int evdev;
++    char req[160];
++    BYTE to;
++
++    if ((ki->dwFlags & KEYEVENTF_UNICODE) && !ki->wVk) return neodesk_try_bridge_unicode( sock_path, ki, self_focused );
++
++    evdev = neodesk_vk_to_evdev( ki->wVk, ki->wScan, ki->dwFlags );
++    if (!evdev || evdev >= ARRAY_SIZE(neodesk_held_keys)) return FALSE;
++
++    to = release ? neodesk_take_held( &neodesk_held_keys[evdev] ) : 0;
++    if (neodesk_is_global_vk( ki->wVk )) to |= NEODESK_HELD_BY_COMPOSITOR;
++    if (!to) to = neodesk_active_target( sock_path, self_focused );
++
++    if (to & NEODESK_HELD_BY_COMPOSITOR)
+     {
+-        unsigned int evdev = neodesk_vk_to_evdev( ki->wVk, ki->wScan, ki->dwFlags );
+-        if (!evdev) return FALSE;
+         snprintf( req, sizeof(req), "{\"cmd\":\"inject_key\",\"keycode\":%u,\"pressed\":%s}\n",
+-                  evdev, (ki->dwFlags & KEYEVENTF_KEYUP) ? "false" : "true" );
+-        if (!neodesk_ipc_call( sock_path, req, resp, sizeof(resp) )) return FALSE;
+-        return strstr( resp, "\"ok\"" ) != NULL || strstr( resp, "session is locked" ) != NULL;
++                  evdev, release ? "false" : "true" );
++        injected = neodesk_inject( sock_path, req );
++        if (!injected) to = NEODESK_HELD_BY_WINE;
+     }
++    if (!release) neodesk_add_held( &neodesk_held_keys[evdev], to );
++    return injected && !(to & NEODESK_HELD_BY_WINE);
+ }
+ 
+ /***********************************************************************
+@@ -999,9 +1058,7 @@ UINT WINAPI NtUserSendInput( UINT count, INPUT *inputs, int size )
+     UINT i;
+     NTSTATUS status = STATUS_SUCCESS;
+     char comp_sock[108] = {0};
+-    BOOL checked_focus = FALSE;
+-    BOOL self_focused = TRUE;
+-    static WORD pending_high_surrogate = 0;
++    int self_focused = -1;
+ 
+     if (size != sizeof(INPUT))
+     {
+@@ -1033,16 +1090,9 @@ UINT WINAPI NtUserSendInput( UINT count, INPUT *inputs, int size )
+             update_mouse_coords( &input );
+             /* fallthrough */
+         case INPUT_KEYBOARD:
+-            if (input.type == INPUT_KEYBOARD && comp_sock[0])
+-            {
+-                if (!checked_focus)
+-                {
+-                    self_focused = neodesk_active_window_is_self( comp_sock );
+-                    checked_focus = TRUE;
+-                }
+-                if (neodesk_try_bridge_keyboard( comp_sock, &input.ki, self_focused, &pending_high_surrogate ))
+-                    break;
+-            }
++            if (input.type == INPUT_KEYBOARD && comp_sock[0] &&
++                neodesk_try_bridge_keyboard( comp_sock, &input.ki, &self_focused ))
++                break;
+             status = send_hardware_message( 0, SEND_HWMSG_INJECTED, &input, 0 );
+             break;
+         case INPUT_HARDWARE:

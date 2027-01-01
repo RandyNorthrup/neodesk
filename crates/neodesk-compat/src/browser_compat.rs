@@ -11,6 +11,8 @@ use std::os::unix::fs::DirBuilderExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use neodesk_core::paths;
+
 const OPENSSL: &str = "/usr/bin/openssl";
 
 fn pb_varint(mut value: u64) -> Vec<u8> {
@@ -242,7 +244,7 @@ pub fn pack_crx3(src_dir: &Path, crx_out: &Path) -> Result<(String, String), Str
         fs::write(crx_out, &crx_bytes).map_err(|e| format!("write {}: {e}", crx_out.display()))?;
         Ok((ext_id, version))
     })();
-    let _ = fs::remove_dir_all(&scratch);
+    let _ = paths::remove_tree(&scratch);
     res
 }
 

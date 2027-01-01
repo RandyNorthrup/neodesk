@@ -16,7 +16,7 @@ use neodesk_core::paths;
 use smithay::backend::input::{
     AbsolutePositionEvent, Axis, AxisSource, ButtonState, Event as InputEventTrait, GestureBeginEvent, GestureEndEvent,
     GesturePinchUpdateEvent as BackendPinchUpdate, GestureSwipeUpdateEvent as BackendSwipeUpdate, InputBackend,
-    InputEvent, KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent, PointerMotionEvent, ProximityState,
+    InputEvent, InputTime, KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent, PointerMotionEvent, ProximityState,
     TabletToolButtonEvent, TabletToolEvent, TabletToolProximityEvent, TabletToolTipEvent, TabletToolTipState,
 };
 use smithay::backend::renderer::Color32F;
@@ -26,12 +26,17 @@ use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::backend::winit::{self, WinitEvent};
 use smithay::desktop::space::render_output;
 use smithay::desktop::utils::under_from_surface_tree;
-use smithay::desktop::{PopupManager, WindowSurfaceType, layer_map_for_output};
+use smithay::desktop::{PopupKind, PopupManager, WindowSurfaceType, layer_map_for_output};
 use smithay::input::pointer::{
     AxisFrame, ButtonEvent, CursorImageSurfaceData, GestureHoldBeginEvent, GestureHoldEndEvent, GesturePinchBeginEvent,
     GesturePinchEndEvent, GesturePinchUpdateEvent, GestureSwipeBeginEvent, GestureSwipeEndEvent,
     GestureSwipeUpdateEvent, MotionEvent, RelativeMotionEvent,
 };
+use smithay::input::tablet::tool::{
+    AxisFrame as TabletAxisFrame, ButtonEvent as TabletButtonEvent, DownEvent as TabletDownEvent,
+    MotionEvent as TabletMotionEvent, ProximityInEvent, ProximityOutEvent, TabletToolHandle, UpEvent as TabletUpEvent,
+};
+use smithay::input::tablet::{TabletDescriptor, TabletSeatTrait};
 use smithay::output::{Mode as OutputMode, Output, Scale};
 use smithay::reexports::calloop::generic::Generic;
 use smithay::reexports::calloop::{EventLoop, Interest, Mode, PostAction};
@@ -43,12 +48,12 @@ use smithay::wayland::pointer_constraints::{PointerConstraint, with_pointer_cons
 use smithay::wayland::seat::WaylandFocus;
 use smithay::wayland::shell::wlr_layer::{KeyboardInteractivity, Layer};
 use smithay::wayland::socket::ListeningSocketSource;
-use smithay::wayland::tablet_manager::{TabletDescriptor, TabletSeatTrait};
 
 use crate::cursor::CursorThemeCache;
 use crate::drm;
 use crate::handlers::focus_at;
 use crate::ipc;
+use crate::smooth_scroll::Turn;
 use crate::state::{ClientState, NeoDeskComp};
 use crate::{BackendKind, CompConfig};
 
@@ -266,7 +271,7 @@ fn send_headless_frames(state: &mut NeoDeskComp) {
     let now: smithay::wayland::commit_timing::Timestamp = Clock::<Monotonic>::new().now().into();
     let no_throttle = Some(Duration::ZERO);
     let mut barrier_released = false;
-    for output in &state.outputs {
+    for output in state.outputs.iter().filter(|o| !state.protocols.is_output_powered_off(&o.name())) {
         for window in state.space.elements() {
             if let Some(surf) = window.wl_surface()
                 && NeoDeskComp::release_surface_frame_barriers(&surf, now)
@@ -275,7 +280,7 @@ fn send_headless_frames(state: &mut NeoDeskComp) {
             }
             window.send_frame(output, time, no_throttle, |_, _| Some(output.clone()));
         }
-        if state.send_background_frames(output, time) {
+        if state.send_background_frames(output, time) | state.send_drag_picture_frame(output, time) {
             barrier_released = true;
         }
         let layer_map = layer_map_for_output(output);
@@ -400,22 +405,20 @@ pub fn run_headless(config: &CompConfig) -> Result<(), String> {
             state.should_quit = true;
             break;
         }
-        let mut need_flush = false;
         if !state.windows.is_empty() || !state.lock_surfaces.is_empty() {
             state.space.refresh();
             state.popups.cleanup();
             state.prune_closed_windows();
             state.flush_expired_pending_tile_locations();
-            need_flush = true;
         }
         let mut frame_wait: Option<Duration> = None;
         if state.needs_redraw || state.has_active_window_transitions() {
             let elapsed = last_frame.elapsed();
             if elapsed >= crate::FRAME_INTERVAL {
+                state.look_under_pointer();
                 state.needs_redraw = false;
                 last_frame = std::time::Instant::now();
                 send_headless_frames(&mut state);
-                need_flush = true;
             } else {
                 frame_wait = Some(crate::FRAME_INTERVAL.saturating_sub(elapsed));
             }
@@ -435,7 +438,6 @@ pub fn run_headless(config: &CompConfig) -> Result<(), String> {
                     "no capture renderer on headless backend",
                 );
             }
-            need_flush = true;
         }
         if !state.protocols.pending_screencopies.is_empty() {
             match ensure_software_renderer(&mut capture_renderer) {
@@ -454,11 +456,10 @@ pub fn run_headless(config: &CompConfig) -> Result<(), String> {
                     );
                 }
             }
-            need_flush = true;
         }
-        if need_flush {
-            let _ = display.borrow_mut().flush_clients();
-        }
+        // The control socket injects keys and pointer moves without any window or frame: nothing may wait here for the
+        // next thing that happens.
+        let _ = display.borrow_mut().flush_clients();
         let timeout = match (frame_wait, greeter_child.is_some()) {
             (Some(w), true) => Some(w.min(crate::FRAME_INTERVAL)),
             (Some(w), false) => Some(w),
@@ -555,7 +556,7 @@ pub fn run_nested(config: &CompConfig) -> Result<(), String> {
 
     while !state.should_quit {
         let status = winit_loop.dispatch_new_events(|event| handle_winit_event(&mut state, &output, event));
-        if matches!(status, smithay::reexports::winit::platform::pump_events::PumpStatus::Exit(_)) {
+        if matches!(status, smithay::reexports::winit::event_loop::pump_events::PumpStatus::Exit(_)) {
             state.should_quit = true;
             break;
         }
@@ -573,6 +574,7 @@ pub fn run_nested(config: &CompConfig) -> Result<(), String> {
             || !state.pending_file_captures.is_empty()
             || !state.protocols.pending_screencopies.is_empty()
         {
+            state.look_under_pointer();
             render_nested_frame(&mut backend, &mut state, &output, &mut damage_tracker, &mut cursor_cache);
             state.needs_redraw = false;
         }
@@ -687,6 +689,28 @@ pub(crate) fn window_popup_under_on_output(
     None
 }
 
+/// The popups (menus, tooltips) of all windows on `output` and where their surfaces are, the front ones first. A window
+/// that is moving to its place takes them along.
+pub(crate) fn window_popups_front_to_back(
+    state: &NeoDeskComp,
+    output: &Output,
+) -> Vec<(PopupKind, Point<i32, Logical>)> {
+    let now = std::time::Instant::now();
+    let mut popups = Vec::new();
+    for window in state.space.elements().rev().filter(|window| state.window_belongs_to_output(window, output)) {
+        let (Some(location), Some(surface)) = (state.space.element_location(window), window.wl_surface()) else {
+            continue;
+        };
+        let managed = state.windows.iter().find(|managed| managed.window == *window && !managed.fullscreen);
+        let origin = managed.and_then(|managed| managed.active_visual_rect(now)).map_or(location, |rect| rect.loc);
+        popups.extend(PopupManager::popups_for_surface(&surface).map(|(popup, offset)| {
+            let location = origin + offset - popup.geometry().loc;
+            (popup, location)
+        }));
+    }
+    popups
+}
+
 /// Layer namespace for the NeoDesk Polkit administrator authentication modal, which must always
 /// stack above Settings and other `Layer::Overlay` sheets for rendering, pointer hits, and keyboard focus.
 const POLKIT_LAYER_NAMESPACE: &str = "neodesk-polkit";
@@ -706,14 +730,43 @@ pub(crate) fn ordered_layers_front_to_back(
     target: Layer,
 ) -> Vec<&smithay::desktop::LayerSurface> {
     let mut ordered: Vec<&smithay::desktop::LayerSurface> = map.layers_on(target).rev().collect();
-    if target == Layer::Overlay {
-        ordered.sort_by_key(|layer| match layer.namespace() {
-            KEYBOARD_LAYER_NAMESPACE => 0,
-            POLKIT_LAYER_NAMESPACE => 1,
-            _ => 2,
-        });
-    }
+    ordered.sort_by_key(|layer| layer_rank(target, layer));
     ordered
+}
+
+/// The rank of `layer` among the surfaces on `target`; the lowest is in front.
+fn layer_rank(target: Layer, layer: &smithay::desktop::LayerSurface) -> u8 {
+    match (target, layer.namespace()) {
+        (Layer::Overlay, KEYBOARD_LAYER_NAMESPACE) => 0,
+        (Layer::Overlay, POLKIT_LAYER_NAMESPACE) => 1,
+        _ => 2,
+    }
+}
+
+/// What a layer surface brings to the screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LayerPart {
+    /// Its popups: menus and tooltips.
+    Popups,
+    /// The bar or panel itself.
+    Surface,
+}
+
+/// Everything on `target`, strictly front-to-back: the popups of all surfaces of one rank, then these surfaces. So a
+/// tooltip of the bar is in front of the strip below the bar, but nothing gets in front of the password prompt.
+///
+/// Drawing, clicks and the keyboard focus all follow this one order.
+pub(crate) fn layer_parts_front_to_back(
+    map: &smithay::desktop::LayerMap,
+    target: Layer,
+) -> Vec<(&smithay::desktop::LayerSurface, LayerPart)> {
+    ordered_layers_front_to_back(map, target)
+        .chunk_by(|a, b| layer_rank(target, a) == layer_rank(target, b))
+        .flat_map(|rank| {
+            let part = |part| rank.iter().map(move |layer| (*layer, part));
+            part(LayerPart::Popups).chain(part(LayerPart::Surface))
+        })
+        .collect()
 }
 
 /// Return the single highest-priority mapped (`has_buffer`) layer surface requesting exclusive
@@ -739,6 +792,23 @@ pub(crate) fn topmost_exclusive_layer(state: &NeoDeskComp) -> Option<WlSurface> 
     None
 }
 
+/// The surface of this part of `layer` under `pos`, and its global origin.
+fn layer_part_under(
+    layer: &smithay::desktop::LayerSurface,
+    part: LayerPart,
+    layer_origin: Point<i32, Logical>,
+    pos: Point<f64, Logical>,
+) -> Option<(WlSurface, Point<f64, Logical>)> {
+    match part {
+        LayerPart::Popups => popup_surface_under(layer.wl_surface(), layer_origin, pos),
+        LayerPart::Surface => {
+            let types = WindowSurfaceType::TOPLEVEL | WindowSurfaceType::SUBSURFACE;
+            let (surface, at) = layer.surface_under(pos - layer_origin.to_f64(), types)?;
+            Some((surface, (layer_origin + at).to_f64()))
+        }
+    }
+}
+
 /// Hit-test a `wlr-layer-shell` layer (and its `xdg_popup`s) on the output containing `pos`, respecting
 /// each surface's input region in strict front-to-back stacking order.
 pub(crate) fn layer_surface_under(
@@ -754,23 +824,12 @@ pub(crate) fn layer_surface_under(
             continue;
         }
         let map = layer_map_for_output(output);
-        let ordered = ordered_layers_front_to_back(&map, target_layer);
-        // Check layer popups first so a dropdown extending beyond the bar/panel still receives input.
-        for layer in &ordered {
-            if let Some(layer_geo) = map.layer_geometry(layer) {
-                let layer_origin = out_geo.loc + layer_geo.loc;
-                if let Some(hit) = popup_surface_under(layer.wl_surface(), layer_origin, pos) {
-                    return Some(hit);
-                }
-            }
-        }
-        for layer in &ordered {
+        for (layer, part) in layer_parts_front_to_back(&map, target_layer) {
             let Some(layer_geo) = map.layer_geometry(layer) else {
                 continue;
             };
-            let layer_origin = out_geo.loc + layer_geo.loc;
-            if let Some((surf, surf_loc)) = layer.surface_under(pos - layer_origin.to_f64(), WindowSurfaceType::ALL) {
-                return Some((surf, (layer_origin + surf_loc).to_f64()));
+            if let Some(hit) = layer_part_under(layer, part, out_geo.loc + layer_geo.loc, pos) {
+                return Some(hit);
             }
         }
     }
@@ -792,21 +851,11 @@ pub(crate) fn layer_focus_under(
             continue;
         }
         let map = layer_map_for_output(output);
-        let ordered = ordered_layers_front_to_back(&map, target_layer);
-        for layer in &ordered {
-            if let Some(layer_geo) = map.layer_geometry(layer) {
-                let layer_origin = out_geo.loc + layer_geo.loc;
-                if popup_surface_under(layer.wl_surface(), layer_origin, pos).is_some() {
-                    return Some((layer.wl_surface().clone(), layer.cached_state().keyboard_interactivity));
-                }
-            }
-        }
-        for layer in &ordered {
+        for (layer, part) in layer_parts_front_to_back(&map, target_layer) {
             let Some(layer_geo) = map.layer_geometry(layer) else {
                 continue;
             };
-            let layer_origin = out_geo.loc + layer_geo.loc;
-            if layer.surface_under(pos - layer_origin.to_f64(), WindowSurfaceType::ALL).is_some() {
+            if layer_part_under(layer, part, out_geo.loc + layer_geo.loc, pos).is_some() {
                 return Some((layer.wl_surface().clone(), layer.cached_state().keyboard_interactivity));
             }
         }
@@ -861,7 +910,7 @@ fn handle_keyboard_input<B: InputBackend>(
     event: &B::KeyboardKeyEvent,
     on_vt_switch: impl FnMut(i32),
 ) {
-    let time = InputEventTrait::time_msec(event);
+    let time = InputEventTrait::time(event);
     let key_state = event.state();
     let keycode = event.key_code();
     state.dispatch_keyboard_key(keycode, key_state, time, true, on_vt_switch);
@@ -874,13 +923,15 @@ pub(crate) fn dispatch_input<B: InputBackend>(
     event: InputEvent<B>,
     on_vt_switch: impl FnMut(i32),
 ) {
-    state.notify_user_activity();
+    if state.only_wakes(&event) {
+        return;
+    }
     match event {
         InputEvent::Keyboard { event } => handle_keyboard_input::<B>(state, &event, on_vt_switch),
         InputEvent::PointerMotion { event } => {
             let delta = event.delta();
             let serial = SERIAL_COUNTER.next_serial();
-            let time = InputEventTrait::time_msec(&event);
+            let time = InputEventTrait::time(&event);
             if state.active_grab.is_some() {
                 let prev_output = state.output_at_point(state.pointer_location);
                 let pos = clamp_pointer(state, state.pointer_location + delta);
@@ -945,7 +996,7 @@ pub(crate) fn dispatch_input<B: InputBackend>(
                         &RelativeMotionEvent {
                             delta,
                             delta_unaccel: event.delta_unaccel(),
-                            utime: InputEventTrait::time(&event),
+                            time: InputEventTrait::time(&event),
                         },
                     );
                     pointer.frame(state);
@@ -994,7 +1045,7 @@ pub(crate) fn dispatch_input<B: InputBackend>(
                     &RelativeMotionEvent {
                         delta,
                         delta_unaccel: event.delta_unaccel(),
-                        utime: InputEventTrait::time(&event),
+                        time: InputEventTrait::time(&event),
                     },
                 );
                 pointer.frame(state);
@@ -1019,7 +1070,7 @@ pub(crate) fn dispatch_input<B: InputBackend>(
             }
             state.update_border_hover_cursor();
             let serial = SERIAL_COUNTER.next_serial();
-            let time = InputEventTrait::time_msec(&event);
+            let time = InputEventTrait::time(&event);
             let under = surface_under(state, pos);
             if let Some(pointer) = state.seat.get_pointer() {
                 pointer.motion(state, under, &MotionEvent { location: pos, serial, time });
@@ -1029,7 +1080,7 @@ pub(crate) fn dispatch_input<B: InputBackend>(
         }
         InputEvent::PointerButton { event } => {
             let serial = SERIAL_COUNTER.next_serial();
-            let time = InputEventTrait::time_msec(&event);
+            let time = InputEventTrait::time(&event);
             let button = event.button_code();
             let bstate = event.state();
             if bstate == ButtonState::Released
@@ -1047,6 +1098,7 @@ pub(crate) fn dispatch_input<B: InputBackend>(
             }
             if bstate == ButtonState::Pressed {
                 let pos = state.pointer_location;
+                state.close_menus_for_press(pos);
                 if state.try_begin_pointer_grab(button) {
                     return;
                 }
@@ -1064,19 +1116,16 @@ pub(crate) fn dispatch_input<B: InputBackend>(
         }
         InputEvent::PointerAxis { event } => {
             let source = event.source();
-            let time = InputEventTrait::time_msec(&event);
+            let time = InputEventTrait::time(&event);
             let raw_v120_h = event.amount_v120(Axis::Horizontal);
             let raw_v120_v = event.amount_v120(Axis::Vertical);
             let is_wheel = matches!(source, AxisSource::Wheel | AxisSource::WheelTilt);
-            let mut h = event
-                .amount(Axis::Horizontal)
-                .unwrap_or_else(|| raw_v120_h.unwrap_or(0.0) * crate::smooth_scroll::PX_PER_DETENT / 120.0);
-            let mut v = event
-                .amount(Axis::Vertical)
-                .unwrap_or_else(|| raw_v120_v.unwrap_or(0.0) * crate::smooth_scroll::PX_PER_DETENT / 120.0);
-            if is_wheel && state.input_prefs.smooth_scroll && (h != 0.0 || v != 0.0) {
-                enqueue_smooth_wheel(state, h, v, time);
+            let turn = |axis, units: Option<f64>| Turn::new(event.amount(axis).unwrap_or(0.0), units.unwrap_or(0.0));
+            let (x, y) = (turn(Axis::Horizontal, raw_v120_h), turn(Axis::Vertical, raw_v120_v));
+            if is_wheel && state.input_prefs.smooth_scroll && !(x.is_zero() && y.is_zero()) {
+                enqueue_smooth_wheel(state, x, y, time);
             } else {
+                let (mut h, mut v) = (x.px, y.px);
                 if !is_wheel {
                     let factor = state.input_prefs.touchpad_scroll_factor;
                     h *= factor;
@@ -1121,7 +1170,7 @@ pub(crate) fn dispatch_input<B: InputBackend>(
             if let Some(pointer) = state.seat.get_pointer() {
                 pointer.gesture_swipe_begin(
                     state,
-                    &GestureSwipeBeginEvent { serial, time: InputEventTrait::time_msec(&event), fingers },
+                    &GestureSwipeBeginEvent { serial, time: InputEventTrait::time(&event), fingers },
                 );
             }
         }
@@ -1134,7 +1183,7 @@ pub(crate) fn dispatch_input<B: InputBackend>(
             if let Some(pointer) = state.seat.get_pointer() {
                 pointer.gesture_swipe_update(
                     state,
-                    &GestureSwipeUpdateEvent { time: InputEventTrait::time_msec(&event), delta },
+                    &GestureSwipeUpdateEvent { time: InputEventTrait::time(&event), delta },
                 );
             }
         }
@@ -1156,7 +1205,7 @@ pub(crate) fn dispatch_input<B: InputBackend>(
             if let Some(pointer) = state.seat.get_pointer() {
                 pointer.gesture_swipe_end(
                     state,
-                    &GestureSwipeEndEvent { serial, time: InputEventTrait::time_msec(&event), cancelled },
+                    &GestureSwipeEndEvent { serial, time: InputEventTrait::time(&event), cancelled },
                 );
             }
         }
@@ -1165,11 +1214,7 @@ pub(crate) fn dispatch_input<B: InputBackend>(
             if let Some(pointer) = state.seat.get_pointer() {
                 pointer.gesture_pinch_begin(
                     state,
-                    &GesturePinchBeginEvent {
-                        serial,
-                        time: InputEventTrait::time_msec(&event),
-                        fingers: event.fingers(),
-                    },
+                    &GesturePinchBeginEvent { serial, time: InputEventTrait::time(&event), fingers: event.fingers() },
                 );
             }
         }
@@ -1178,7 +1223,7 @@ pub(crate) fn dispatch_input<B: InputBackend>(
                 pointer.gesture_pinch_update(
                     state,
                     &GesturePinchUpdateEvent {
-                        time: InputEventTrait::time_msec(&event),
+                        time: InputEventTrait::time(&event),
                         delta: event.delta(),
                         scale: event.scale(),
                         rotation: event.rotation(),
@@ -1191,11 +1236,7 @@ pub(crate) fn dispatch_input<B: InputBackend>(
             if let Some(pointer) = state.seat.get_pointer() {
                 pointer.gesture_pinch_end(
                     state,
-                    &GesturePinchEndEvent {
-                        serial,
-                        time: InputEventTrait::time_msec(&event),
-                        cancelled: event.cancelled(),
-                    },
+                    &GesturePinchEndEvent { serial, time: InputEventTrait::time(&event), cancelled: event.cancelled() },
                 );
             }
         }
@@ -1204,11 +1245,7 @@ pub(crate) fn dispatch_input<B: InputBackend>(
             if let Some(pointer) = state.seat.get_pointer() {
                 pointer.gesture_hold_begin(
                     state,
-                    &GestureHoldBeginEvent {
-                        serial,
-                        time: InputEventTrait::time_msec(&event),
-                        fingers: event.fingers(),
-                    },
+                    &GestureHoldBeginEvent { serial, time: InputEventTrait::time(&event), fingers: event.fingers() },
                 );
             }
         }
@@ -1217,11 +1254,7 @@ pub(crate) fn dispatch_input<B: InputBackend>(
             if let Some(pointer) = state.seat.get_pointer() {
                 pointer.gesture_hold_end(
                     state,
-                    &GestureHoldEndEvent {
-                        serial,
-                        time: InputEventTrait::time_msec(&event),
-                        cancelled: event.cancelled(),
-                    },
+                    &GestureHoldEndEvent { serial, time: InputEventTrait::time(&event), cancelled: event.cancelled() },
                 );
             }
         }
@@ -1238,11 +1271,15 @@ pub(crate) fn dispatch_input<B: InputBackend>(
     }
 }
 
-/// Queue a discrete mouse wheel delta into the 120 Hz smooth-scroll interpolator (`H235`), emit the
-/// immediate zero-latency first sub-step, and arm the on-demand calloop tick timer if idle.
-pub fn enqueue_smooth_wheel(state: &mut NeoDeskComp, h: f64, v: f64, time: u32) {
+/// The input time `passed` after `time`.
+pub(crate) fn later(time: InputTime, passed: Duration) -> InputTime {
+    InputTime::from_micros(time.micros().saturating_add(u64::try_from(passed.as_micros()).unwrap_or(0)))
+}
+
+/// Let the page glide after a turn of the wheel (`H235`): the first step goes out now, a timer sends the others.
+pub fn enqueue_smooth_wheel(state: &mut NeoDeskComp, x: Turn, y: Turn, time: InputTime) {
     let base_instant = std::time::Instant::now();
-    let (step, should_arm) = state.smooth_scroller.enqueue(h, v, base_instant);
+    let (step, should_arm) = state.smooth_scroller.enqueue(x, y, base_instant);
     emit_smooth_scroll_step(state, step, time);
     if should_arm {
         let _ = state.loop_handle.insert_source(
@@ -1253,8 +1290,7 @@ pub fn enqueue_smooth_wheel(state: &mut NeoDeskComp, h: f64, v: f64, time: u32) 
                     return smithay::reexports::calloop::timer::TimeoutAction::Drop;
                 }
                 let step = comp.smooth_scroller.tick(std::time::Instant::now());
-                let delta_ms = u32::try_from(base_instant.elapsed().as_millis()).unwrap_or(0);
-                emit_smooth_scroll_step(comp, step, time.wrapping_add(delta_ms));
+                emit_smooth_scroll_step(comp, step, later(time, base_instant.elapsed()));
                 if step.keep_running {
                     smithay::reexports::calloop::timer::TimeoutAction::ToDuration(
                         crate::smooth_scroll::SMOOTH_SCROLL_TICK,
@@ -1293,28 +1329,17 @@ fn surface_size_logical(state: &NeoDeskComp, surface: &WlSurface) -> Option<smit
         .map(|g| g.size.to_f64())
 }
 
-fn emit_smooth_scroll_step(state: &mut NeoDeskComp, step: crate::smooth_scroll::ScrollStep, time: u32) {
+fn emit_smooth_scroll_step(state: &mut NeoDeskComp, step: crate::smooth_scroll::ScrollStep, time: InputTime) {
     if !step.has_events() {
         return;
     }
-    let mut frame = AxisFrame::new(time).source(AxisSource::Continuous);
-    if step.dx != 0.0 {
-        frame = frame.value(Axis::Horizontal, step.dx);
-    }
-    if step.dy != 0.0 {
-        frame = frame.value(Axis::Vertical, step.dy);
-    }
+    // What a high-resolution wheel sends: never pixels without wheel units, and no stop (#406).
+    let mut frame = AxisFrame::new(time).source(AxisSource::Wheel);
     if step.v120_x != 0 {
-        frame = frame.v120(Axis::Horizontal, step.v120_x);
+        frame = frame.value(Axis::Horizontal, step.dx).v120(Axis::Horizontal, step.v120_x);
     }
     if step.v120_y != 0 {
-        frame = frame.v120(Axis::Vertical, step.v120_y);
-    }
-    if step.stop_x {
-        frame = frame.stop(Axis::Horizontal);
-    }
-    if step.stop_y {
-        frame = frame.stop(Axis::Vertical);
+        frame = frame.value(Axis::Vertical, step.dy).v120(Axis::Vertical, step.v120_y);
     }
     if let Some(pointer) = state.seat.get_pointer() {
         pointer.axis(state, frame);
@@ -1335,104 +1360,125 @@ fn tablet_pos<B: InputBackend, E: AbsolutePositionEvent<B>>(state: &NeoDeskComp,
     clamp_pointer(state, event.position_transformed(output_geo.size) + output_geo.loc.to_f64())
 }
 
-fn apply_tablet_axes<B: InputBackend, E: TabletToolEvent<B>>(
-    state: &NeoDeskComp,
-    tool: &smithay::wayland::tablet_manager::TabletToolHandle,
-    event: &E,
-) {
-    if event.pressure_has_changed() {
-        tool.pressure(state.input_prefs.tablet_pressure_curve.apply(event.pressure()));
-    }
-    if event.distance_has_changed() {
-        tool.distance(event.distance());
-    }
-    if state.input_prefs.tablet_tilt_enabled && event.tilt_has_changed() {
-        tool.tilt(event.tilt());
-    }
-    if event.rotation_has_changed() {
-        tool.rotation(event.rotation());
-    }
-    if event.slider_has_changed() {
-        tool.slider_position(event.slider_position());
-    }
-    if event.wheel_has_changed() {
-        tool.wheel(event.wheel_delta(), event.wheel_delta_discrete());
+/// The axes of `event` that changed, with the user's pressure curve and tilt setting applied.
+fn tablet_axes<B: InputBackend, E: TabletToolEvent<B>>(state: &NeoDeskComp, event: &E) -> TabletAxisFrame {
+    TabletAxisFrame {
+        pressure: event.pressure_has_changed().then(|| state.input_prefs.tablet_pressure_curve.apply(event.pressure())),
+        distance: event.distance_has_changed().then(|| event.distance()),
+        tilt: (state.input_prefs.tablet_tilt_enabled && event.tilt_has_changed()).then(|| event.tilt()),
+        rotation: event.rotation_has_changed().then(|| event.rotation()),
+        slider: event.slider_has_changed().then(|| event.slider_position()),
+        wheel: event.wheel_has_changed().then(|| (event.wheel_delta(), event.wheel_delta_discrete())),
     }
 }
 
-fn handle_tablet_proximity<B: InputBackend>(state: &mut NeoDeskComp, event: &B::TabletToolProximityEvent) {
+/// The tool of `event`, which is made known to the apps when it is new.
+fn tablet_tool<B: InputBackend, E: TabletToolEvent<B>>(
+    state: &mut NeoDeskComp,
+    event: &E,
+) -> TabletToolHandle<NeoDeskComp> {
     let tablet_seat = state.seat.tablet_seat();
-    let tablet_desc = TabletDescriptor::from(&event.device());
+    let descriptor = event.tool();
+    tablet_seat.get_tool(&descriptor).unwrap_or_else(|| {
+        let display = state.display_handle.clone();
+        tablet_seat.add_wp_tool(state, &display, &descriptor)
+    })
+}
+
+/// The tool of `event` comes close to its tablet at `pos`.
+fn tablet_tool_in<B: InputBackend, E: TabletToolEvent<B>>(
+    state: &mut NeoDeskComp,
+    event: &E,
+    pos: Point<f64, Logical>,
+) {
+    let tool = tablet_tool::<B, _>(state, event);
+    let tablet_seat = state.seat.tablet_seat();
+    let descriptor = TabletDescriptor::from(&event.device());
     let tablet = tablet_seat
-        .get_tablet(&tablet_desc)
-        .unwrap_or_else(|| tablet_seat.add_tablet::<NeoDeskComp>(&state.display_handle, &tablet_desc));
-    let tool_desc = event.tool();
-    let tool = tablet_seat
-        .get_tool(&tool_desc)
-        .unwrap_or_else(|| tablet_seat.add_tool::<NeoDeskComp>(state, &state.display_handle.clone(), &tool_desc));
-    let time = InputEventTrait::time_msec(event);
+        .get_tablet(&descriptor)
+        .unwrap_or_else(|| tablet_seat.add_wp_tablet(&state.display_handle, &descriptor));
+    let axis = Some(tablet_axes::<B, _>(state, event));
+    let under = surface_under(state, pos);
+    let serial = SERIAL_COUNTER.next_serial();
+    tool.proximity_in(state, under, tablet, &ProximityInEvent { location: pos, axis, serial, time: event.time() });
+    tool.frame(state, event.time());
+}
+
+fn handle_tablet_proximity<B: InputBackend>(state: &mut NeoDeskComp, event: &B::TabletToolProximityEvent) {
+    state.pen_is_near = event.state() == ProximityState::In;
     match event.state() {
         ProximityState::In => {
             let pos = tablet_pos::<B, _>(state, event);
             state.pointer_location = pos;
-            if let Some(under) = surface_under(state, pos) {
-                tool.proximity_in(pos, under, &tablet, SERIAL_COUNTER.next_serial(), time);
-                apply_tablet_axes::<B, _>(state, &tool, event);
-            }
-            state.needs_redraw = true;
+            tablet_tool_in::<B, _>(state, event, pos);
         }
         ProximityState::Out => {
-            tool.proximity_out(time);
-            state.needs_redraw = true;
+            let tool = tablet_tool::<B, _>(state, event);
+            let serial = SERIAL_COUNTER.next_serial();
+            tool.proximity_out(state, &ProximityOutEvent { serial, time: event.time() });
+            tool.frame(state, event.time());
         }
     }
+    state.needs_redraw = true;
 }
 
 fn handle_tablet_axis<B: InputBackend>(state: &mut NeoDeskComp, event: &B::TabletToolAxisEvent) {
-    let tablet_seat = state.seat.tablet_seat();
-    let tablet_desc = TabletDescriptor::from(&event.device());
-    let tablet = tablet_seat
-        .get_tablet(&tablet_desc)
-        .unwrap_or_else(|| tablet_seat.add_tablet::<NeoDeskComp>(&state.display_handle, &tablet_desc));
-    let tool_desc = event.tool();
-    let tool = tablet_seat
-        .get_tool(&tool_desc)
-        .unwrap_or_else(|| tablet_seat.add_tool::<NeoDeskComp>(state, &state.display_handle.clone(), &tool_desc));
     let pos = tablet_pos::<B, _>(state, event);
     state.pointer_location = pos;
+    let tool = tablet_tool::<B, _>(state, event);
+    let axes = tablet_axes::<B, _>(state, event);
+    tool.axis(state, axes);
     let under = surface_under(state, pos);
-    apply_tablet_axes::<B, _>(state, &tool, event);
-    tool.motion(pos, under, &tablet, SERIAL_COUNTER.next_serial(), InputEventTrait::time_msec(event));
+    let serial = SERIAL_COUNTER.next_serial();
+    tool.motion(state, under, &TabletMotionEvent { location: pos, serial, time: event.time() });
+    tool.frame(state, event.time());
     state.needs_redraw = true;
 }
 
 fn handle_tablet_tip<B: InputBackend>(state: &mut NeoDeskComp, event: &B::TabletToolTipEvent) {
-    let tablet_seat = state.seat.tablet_seat();
-    let tool_desc = event.tool();
-    let tool = tablet_seat
-        .get_tool(&tool_desc)
-        .unwrap_or_else(|| tablet_seat.add_tool::<NeoDeskComp>(state, &state.display_handle.clone(), &tool_desc));
-    let time = InputEventTrait::time_msec(event);
+    let tool = tablet_tool::<B, _>(state, event);
+    let serial = SERIAL_COUNTER.next_serial();
+    let time = event.time();
     match event.tip_state() {
         TabletToolTipState::Down => {
             let pos = tablet_pos::<B, _>(state, event);
             state.pointer_location = pos;
             focus_at(state, pos);
-            tool.tip_down(SERIAL_COUNTER.next_serial(), time);
+            tool.down(state, &TabletDownEvent { serial, time });
         }
-        TabletToolTipState::Up => tool.tip_up(time),
+        TabletToolTipState::Up => tool.up(state, &TabletUpEvent { serial, time }),
     }
+    tool.frame(state, time);
     state.needs_redraw = true;
 }
 
 fn handle_tablet_button<B: InputBackend>(state: &mut NeoDeskComp, event: &B::TabletToolButtonEvent) {
-    let tablet_seat = state.seat.tablet_seat();
-    let tool_desc = event.tool();
-    let tool = tablet_seat
-        .get_tool(&tool_desc)
-        .unwrap_or_else(|| tablet_seat.add_tool::<NeoDeskComp>(state, &state.display_handle.clone(), &tool_desc));
-    tool.button(event.button(), event.button_state(), SERIAL_COUNTER.next_serial(), InputEventTrait::time_msec(event));
+    let tool = tablet_tool::<B, _>(state, event);
+    let serial = SERIAL_COUNTER.next_serial();
+    let (button, time) = (event.button(), event.time());
+    tool.button(state, &TabletButtonEvent { serial, button, state: event.button_state(), time });
+    tool.frame(state, time);
     state.needs_redraw = true;
+}
+
+/// The picture of the drag under way, if it is on `output`.
+fn drag_picture_elements(
+    state: &NeoDeskComp,
+    output: &Output,
+    renderer: &mut GlesRenderer,
+) -> Vec<WaylandSurfaceRenderElement<GlesRenderer>> {
+    let scale = output.current_scale().fractional_scale();
+    let shown = state.space.output_geometry(output).and_then(|geo| state.drag_picture_on(geo));
+    shown.map_or_default(|(picture, place)| {
+        smithay::backend::renderer::element::surface::render_elements_from_surface_tree(
+            renderer,
+            picture,
+            place.to_physical(scale).to_i32_round(),
+            scale,
+            1.0,
+            smithay::backend::renderer::element::Kind::Unspecified,
+        )
+    })
 }
 
 fn render_nested_frame(
@@ -1486,7 +1532,7 @@ fn render_nested_frame(
             Color32F::from(LOCKED_BLACK_RGBA),
         );
     } else {
-        let custom: [WaylandSurfaceRenderElement<GlesRenderer>; 0] = [];
+        let custom = drag_picture_elements(state, output, renderer);
         let _ = render_output(
             output,
             renderer,
@@ -1513,7 +1559,7 @@ fn render_nested_frame(
         }
         window.send_frame(output, elapsed, Some(Duration::ZERO), |_, _| Some(output.clone()));
     }
-    if state.send_background_frames(output, elapsed) {
+    if state.send_background_frames(output, elapsed) | state.send_drag_picture_frame(output, elapsed) {
         barrier_released = true;
     }
     let layer_map = layer_map_for_output(output);

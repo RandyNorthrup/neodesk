@@ -194,7 +194,7 @@ fn unlink_missing_ok(path: &Path) -> Result<(), SurfaceError> {
 }
 
 fn remove_tree(path: &Path) {
-    let _ = fs::remove_dir_all(path); // shutil.rmtree(ignore_errors=True)
+    let _ = paths::remove_tree(path);
 }
 
 /// `shutil.copy2`: the bytes, the permissions and the times.

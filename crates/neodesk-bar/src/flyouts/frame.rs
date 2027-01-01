@@ -878,6 +878,14 @@ pub fn any_open() -> bool {
     })
 }
 
+/// Close every flyout on screen, as Esc does.
+pub fn close_all() {
+    let opened: Vec<_> = OPENED.with(|opened| opened.borrow().iter().filter_map(Weak::upgrade).collect());
+    for flyout in opened.into_iter().filter(|f| !f.windows.borrow().is_empty()) {
+        Flyout(flyout).close(None);
+    }
+}
+
 // Rows ---------------------------------------------------------------------------------------------------------------
 
 /// What a row of a menu shows: its section, its item and the text the search matches.

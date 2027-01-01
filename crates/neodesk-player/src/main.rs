@@ -49,16 +49,15 @@ fn main() -> ExitCode {
         }
     });
     app.connect_open(|app, files, _| {
-        for file in files {
-            if let Some(path) = file.path() {
-                let _ = window::PlayerWindow::open(app, Some(&path), false);
-            }
+        let paths: Vec<_> = files.iter().filter_map(FileExt::path).collect();
+        if !paths.is_empty() {
+            let _ = window::PlayerWindow::open(app, &paths, false);
         }
     });
     let demo_flag = Rc::clone(&demo);
     app.connect_activate(move |app| {
         if app.windows().is_empty() {
-            let _ = window::PlayerWindow::open(app, None, demo_flag.get());
+            let _ = window::PlayerWindow::open(app, &[], demo_flag.get());
         }
     });
 

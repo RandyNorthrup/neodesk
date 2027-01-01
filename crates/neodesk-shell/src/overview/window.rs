@@ -16,6 +16,7 @@ use neodesk_services::capture;
 
 use super::model::{WorkspaceGroup, group_workspaces, next_empty_workspace};
 use crate::apps::Apps;
+use crate::ui::overlay::close_on_switching;
 use crate::ui::{layer, style};
 
 const NAMESPACE: &str = "neodesk-overview";
@@ -549,6 +550,7 @@ impl WorkspaceOverview {
             Self::with(&weak, Self::hide);
             glib::Propagation::Stop
         });
+        close_on_switching(&self.inner.window);
     }
 
     fn with(weak: &Weak<Inner>, f: impl FnOnce(&Self)) {

@@ -9,6 +9,7 @@ BASIC
     · 'balanced': Balanced
     · 'performance': Performance
   Toggle 'Keep awake' — The screen stays on and the computer does not sleep or lock while this is on
+  Group 'Kept awake by' empty=''
  When idle
   Choice 'Turn the screen off after'
     · '0': Never
@@ -48,12 +49,11 @@ BASIC
 ADVANCED
  Buttons
   Choice 'Power button'
-    · 'custom-thing': custom-thing (set elsewhere)
+    · 'power-menu': Show the power menu
     · 'suspend': Sleep
-    · 'lock': Lock the screen
     · 'hibernate': Hibernate
-    · 'suspend-then-hibernate': Sleep, then hibernate
     · 'poweroff': Shut down
+    · 'lock': Lock the screen
     · 'ignore': Do nothing
   Choice 'Sleep key'
     · 'suspend': Sleep

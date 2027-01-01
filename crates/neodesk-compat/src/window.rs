@@ -7,10 +7,12 @@
 //! All internal runtime details are handled automatically in the background so users experience
 //! native, effortless installation and launch with zero abstraction-layer jargon.
 
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib, pango};
+use neodesk_compat_core::file_types::FILES_OPTION;
 use neodesk_compat_core::games::GameModeCapabilities;
 use neodesk_compat_core::pe::{BinaryKind, InstallerFramework};
 use neodesk_compat_core::prefix::{GraphicsDriver, WindowsEngine};
@@ -18,13 +20,13 @@ use neodesk_compat_core::recipes::SupportTier;
 use neodesk_compat_core::rom::{
     self, CONSOLE_SYSTEMS, ConsoleSystemSpec, FirmwareRequirement, FirmwareStatus, RomInspection,
 };
+use neodesk_core::launching;
 use neodesk_core::paths::XdgDirs;
 use neodesk_core::responsive::{self, Density, Orientation, WidthTier};
 use neodesk_core::theme::render::neodesk_css::APP_CHROME_CLASS;
-use neodesk_core::theme::{model as theme_model, recolour};
-use neodesk_core::{config, launching};
 
 use crate::barmenu::{self, BarMenuSession};
+use crate::open_files::{ComingUp, UP_AFTER};
 use crate::{
     FileInspection, capability_badges, inspect_file, install_windows_app, prepare_portable_app,
     run_installer_and_register_with_progress, spawn_rom_child_with_progress, spawn_windows_child,
@@ -173,19 +175,10 @@ window.neodesk-compat-win.density-compact menubutton.compat-primary > button {
 }
 ";
 
-fn load_theme_css(dirs: &XdgDirs) {
-    let combined = format!("{CSS}\n{}", crate::hub::HUB_CSS);
-    let theme_name = config::load(&dirs.config_file()).map_or_else(|_| "slate".to_owned(), |c| c.appearance.theme);
-    let theme = theme_model::builtin(&theme_name).or_else(|_| theme_model::builtin("slate")).ok();
-    let themed_css = theme.as_ref().and_then(|t| recolour::recolour(&combined, t).ok()).unwrap_or(combined);
+fn load_theme_css() {
     if let Some(display) = gdk::Display::default() {
-        if let Some(active) = theme {
-            neodesk_services::theming::use_theme(active);
-        }
-        neodesk_services::theming::install_app_chrome(&display);
-        let provider = gtk::CssProvider::new();
-        provider.load_from_string(&themed_css);
-        gtk::style_context_add_provider_for_display(&display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
+        let combined = format!("{CSS}\n{}", crate::hub::HUB_CSS);
+        neodesk_core::app_theme::install(&display, &combined, "slate", "compat");
     }
 }
 
@@ -301,6 +294,16 @@ pub enum OpenMode {
         /// Optional trailing URI/CLI arguments (e.g. `tel:+15551234567`).
         extra_args: Vec<String>,
     },
+    /// Open files and links with an installed app (`--launch <APP_ID> --files <FILES...>`), or with one of its other
+    /// programs (`--launch-in <APP_ID> <EXE> --files <FILES...>`).
+    OpenFiles {
+        /// Installed prefix slug.
+        app_id: String,
+        /// The program of the menu entry, None for the app's own.
+        program: Option<PathBuf>,
+        /// Paths and links.
+        files: Vec<String>,
+    },
     /// Launch a specific executable inside an existing installed prefix (`--launch-in <APP_ID> <EXE> [ARGS...]`).
     LaunchInPrefix {
         /// Installed prefix slug (e.g. `"microsoft-office-2019"` or `"microsoft-365"`).
@@ -320,7 +323,7 @@ pub enum OpenMode {
 
 /// Dispatch the appropriate native window or Slide-Down Option Menu for `mode`.
 pub fn open_mode(app: &gtk::Application, dirs: XdgDirs, mode: OpenMode) {
-    load_theme_css(&dirs);
+    load_theme_css();
     match mode {
         OpenMode::Hub => crate::hub::open_games_hub_window(app, &dirs),
         OpenMode::VrHub => crate::hub::open_vr_hub_window(app, &dirs),
@@ -329,11 +332,19 @@ pub fn open_mode(app: &gtk::Application, dirs: XdgDirs, mode: OpenMode) {
             let pfx = neodesk_compat_core::prefix::prefix_dir(&dirs, &app_id);
             match neodesk_compat_core::prefix::load_manifest(&pfx) {
                 Ok(mut manifest) => {
+                    let extra_args = if manifest.is_native_linux {
+                        extra_args
+                    } else {
+                        crate::open_files::windows_arguments(&pfx, &extra_args)
+                    };
                     manifest.args.extend(extra_args.into_iter().filter(|a| !a.is_empty() && !a.contains('\0')));
                     launch_windows_with_progress(app, dirs, manifest);
                 }
                 Err(err) => show_error_window(app, "Could Not Start Application", &err.to_string()),
             }
+        }
+        OpenMode::OpenFiles { app_id, program, files } => {
+            open_files_in_turn(app, dirs, &app_id, program.as_deref(), &files);
         }
         OpenMode::LaunchInPrefix { app_id, executable, args } => {
             match crate::manifest_for_exe_in_prefix(&dirs, &app_id, &executable, &args) {
@@ -553,10 +564,53 @@ fn dismiss_preparing_window(
     }
 }
 
+/// Start the app for the first of `files`, as Windows does for each. A process of its own does the same for the others.
+fn open_files_in_turn(app: &gtk::Application, dirs: XdgDirs, app_id: &str, program: Option<&Path>, files: &[String]) {
+    let Some((first, others)) = files.split_first() else { return };
+    let manifest = match crate::open_files::manifest_to_open(&dirs, app_id, program, first) {
+        Ok(manifest) => manifest,
+        Err(err) => return show_error_window(app, "Could Not Start Application", &err),
+    };
+    let mut next: Vec<OsString> = match program {
+        Some(program) => vec!["--launch-in".into(), app_id.into(), program.into()],
+        None => vec!["--launch".into(), app_id.into()],
+    };
+    next.push(FILES_OPTION.into());
+    next.extend(others.iter().map(OsString::from));
+    let has_others = !others.is_empty();
+    let coming_up = ComingUp::new(&dirs, app_id);
+    let app_waiting = app.clone();
+    launch_windows_and_then(app, dirs, manifest, move |pid| {
+        let Some(this) = std::env::current_exe().ok().filter(|_| has_others) else { return };
+        next.insert(0, this.into());
+        let hold = app_waiting.hold();
+        let deadline = std::time::Instant::now() + UP_AFTER;
+        glib::timeout_add_local(std::time::Duration::from_millis(80), move || {
+            let _ = &hold;
+            if !coming_up.is_up(pid) && std::time::Instant::now() < deadline {
+                return glib::ControlFlow::Continue;
+            }
+            let next: Vec<&OsStr> = next.iter().map(OsString::as_os_str).collect();
+            let _ = gio::Subprocess::newv(&next, gio::SubprocessFlags::NONE);
+            glib::ControlFlow::Break
+        });
+    });
+}
+
 fn launch_windows_with_progress(
     app: &gtk::Application,
     dirs: XdgDirs,
     manifest: neodesk_compat_core::prefix::AppManifest,
+) {
+    launch_windows_and_then(app, dirs, manifest, |_| {});
+}
+
+/// Start `manifest`'s program, and do `then` with its process ID.
+fn launch_windows_and_then(
+    app: &gtk::Application,
+    dirs: XdgDirs,
+    manifest: neodesk_compat_core::prefix::AppManifest,
+    then: impl FnOnce(u32) + 'static,
 ) {
     let title = format!("Starting {}", manifest.name);
     let prep: std::rc::Rc<std::cell::RefCell<Option<(gtk::ApplicationWindow, gtk::Label)>>> =
@@ -571,7 +625,11 @@ fn launch_windows_with_progress(
         };
         let res = spawn_windows_child_with_progress(&dirs_bg, &manifest_bg, &mut on_progress);
         let _ = tx.send(LaunchEvent::Done(res));
+        if let Err(err) = crate::open_files::refresh(&dirs_bg, &manifest_bg.app_id) {
+            glib::g_warning!("neodesk-compat", "the types of {} were not read: {err}", manifest_bg.name);
+        }
     });
+    let mut then = Some(then);
 
     let app_ref = app.clone();
     let ticks = std::rc::Rc::new(std::cell::Cell::new(0_u32));
@@ -587,11 +645,15 @@ fn launch_windows_with_progress(
                 }
                 LaunchEvent::Done(Ok(child)) => {
                     dismiss_preparing_window(&app_ref, &prep);
+                    let pid = child.id();
                     barmenu::attach_to_bar_menu(
                         &app_ref,
                         &dirs,
                         BarMenuSession::Windows { manifest: manifest.clone(), child },
                     );
+                    if let Some(then) = then.take() {
+                        then(pid);
+                    }
                     hold_guard.borrow_mut().take();
                     finished = true;
                 }
@@ -1561,7 +1623,7 @@ pub fn run_android_launch_window(
             existing.present();
             return;
         }
-        load_theme_css(&dirs);
+        load_theme_css();
 
         let first_time = !crate::android::is_container_initialized();
         let (window, progress, status_lbl, cancel_btn) =

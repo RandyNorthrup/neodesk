@@ -23,7 +23,8 @@ docker run --rm -e HOST_IDS="$(id -u):$(id -g)" -v "$work:/build" "$image" bash 
 	# Enable [multilib] so x86_64 wine/gaming runtime dependencies resolve in clean Arch containers.
 	printf "\n[multilib]\nInclude = /etc/pacman.d/mirrorlist\n" >>/etc/pacman.conf
 	# shellcheck disable=SC1091
-	deps=$(source PKGBUILD && echo "${depends[*]} ${depends_x86_64[*]} ${makedepends[*]}")
+	# The official repositories do not have the packages of NeoDesk itself, and the build does not need them.
+	deps=$(source PKGBUILD && printf "%s\n" "${depends[@]}" "${depends_x86_64[@]}" "${makedepends[@]}" | grep -v -- "-neodesk$")
 	# shellcheck disable=SC2086
 	# Full upgrade inside the disposable container: Arch does not support partial upgrades.
 	for attempt in 1 2 3; do
@@ -33,10 +34,10 @@ docker run --rm -e HOST_IDS="$(id -u):$(id -g)" -v "$work:/build" "$image" bash 
 	done
 	useradd -m builder
 	chown -R builder /build
-	su builder -c "CARGO_BUILD_JOBS=2 makepkg --noconfirm"
+	su builder -c "CARGO_BUILD_JOBS=2 makepkg --nodeps --noconfirm"
 	# the package itself, not the neodesk-debug package that the "debug" option of makepkg.conf splits off beside it
 	pkg=$(ls neodesk-[0-9]*.pkg.tar.zst)
-	pacman -U --noconfirm "$pkg" >/dev/null
+	pacman -U --noconfirm --assume-installed app-fonts-neodesk "$pkg" >/dev/null
 	namcap PKGBUILD
 	namcap_out=$(namcap "$pkg")
 	echo "$namcap_out"

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <!-- A link to a web page as macOS saves it; Windows' .url is in the shared database (application/x-mswinurl). -->
+  <mime-type type="application/x-webloc">
+    <comment>Web location</comment>
+    <generic-icon name="text-html"/>
+    <glob pattern="*.webloc"/>
+  </mime-type>
+</mime-info>

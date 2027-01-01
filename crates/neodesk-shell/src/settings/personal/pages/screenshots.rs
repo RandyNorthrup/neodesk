@@ -76,6 +76,7 @@ impl ScreenshotsPage {
             icon: "camera-photo-symbolic".to_owned(),
             basic,
             advanced: Rc::new(Vec::new),
+            on_leave: None,
         }
     }
 }

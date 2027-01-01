@@ -14,8 +14,8 @@
 //! GTK's GPU renderer keeps what it made (its GL programs, glyphs, uploads) in a cache it empties of anything unused for
 //! 15 s: a resident process's surface opened later made its GL programs again in its first frame (3 to 25 ms each on
 //! Mesa: the screenshot toolbar's seven, 60 to 80 ms; a File Explorer window's ten, and its first folder's four).
-//! [`keep_gpu_caches`] makes it an hour. Textures whose `GdkTexture` is gone are still dropped at once (GTK collects them
-//! before the next frame once a megapixel of them is dead, whatever the timeout).
+//! [`keep_gpu_caches`] makes it [`GPU_CACHE_S`]. Textures whose `GdkTexture` is gone are still dropped at once (GTK
+//! collects them before the next frame once a megapixel of them is dead, whatever the timeout).
 
 #![allow(unsafe_code)] // two calls into glibc's allocator and one environment variable set; see the comment at each
 

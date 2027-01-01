@@ -96,6 +96,8 @@ pub struct Window {
     pub title: String,
     /// The workspace's name (`special:<name>` for a scratchpad).
     pub workspace: String,
+    /// Whether a modal dialog on the screen has to be answered before this window can be used.
+    pub blocked: bool,
 }
 
 /// The hidden workspace a minimised window waits on (Hyprland has no minimise: NeoDesk emulates it). The dock shows
@@ -113,6 +115,13 @@ pub fn is_minimised(window: &Window) -> bool {
 #[must_use]
 pub fn is_hidden_away(window: &Window) -> bool {
     window.workspace.starts_with("special:") && !is_minimised(window)
+}
+
+/// Whether switching windows (`Alt+Tab`) goes to `window`: not to one that is minimised, which waits in the dock, or
+/// hidden away, and as on Windows not to one that a dialog blocks. The dialog stands for both.
+#[must_use]
+pub fn is_switched_to(window: &Window) -> bool {
+    !is_minimised(window) && !is_hidden_away(window) && !window.blocked
 }
 
 /// Compositor operations used by the dock, overlays and Settings.
@@ -316,6 +325,7 @@ mod tests {
             initial_class: "org.neodesk.Test".to_owned(),
             title: "Test".to_owned(),
             workspace: workspace.to_owned(),
+            blocked: false,
         }
     }
 
@@ -333,6 +343,11 @@ mod tests {
         assert!(!is_hidden_away(&sample_window(MINIMISED_WORKSPACE)));
         assert!(is_hidden_away(&sample_window("special:scratch")));
         assert!(!is_hidden_away(&sample_window("1")));
+
+        assert!(is_switched_to(&sample_window("1")));
+        assert!(!is_switched_to(&sample_window(MINIMISED_WORKSPACE)));
+        assert!(!is_switched_to(&sample_window("special:scratch")));
+        assert!(!is_switched_to(&Window { blocked: true, ..sample_window("1") }));
     }
 
     #[test]

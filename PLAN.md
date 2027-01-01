@@ -297,7 +297,7 @@ Progress:
 - **Defects found live, closed** (2026-11-23 and 24): Display's Brightness shows only for the screen its backlight
   lights; Keep awake is one setting across the bar and Settings (the unit `keep-awake.service`); Settings' idle
   commands named `dpms("off")`, which Hyprland 0.57 reads as a toggle, so waking a lit screen turned it off (both
-  implementations, `tests/ui/test_idle_screen.py`; a `hypridle.conf` written earlier keeps the old commands until its
+  implementations; a `hypridle.conf` written earlier keeps the old commands until its
   next change); a monitor changed during start aborted the desktop process (introduced in `1df3430`, fixed in
   `9c93eb0`: every drawing ahead goes through `ui/rehearse.rs` `ahead`).
 - **Memory and start-up** (2026-11-23): pictures live once, on the GPU; freed memory goes back after each burst; the

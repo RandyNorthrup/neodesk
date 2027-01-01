@@ -52,6 +52,10 @@ pub struct Question {
     pub fields: Vec<Field>,
     /// The confirm button's label.
     pub confirm_label: String,
+    /// The other button's label.
+    pub cancel_label: String,
+    /// Confirming loses something: the other button has the keyboard, so that Enter does not do it by accident.
+    pub danger: bool,
     /// A "Save password" switch when set.
     pub remember_label: Option<String>,
     /// Told the answer (None: cancelled).
@@ -120,6 +124,11 @@ impl Prompt {
             glib::Propagation::Proceed
         });
         prompt.window.add_controller(keys);
+        let this = prompt.clone();
+        prompt.window.connect_close_request(move |_| {
+            this.finish(false); // closed with the keyboard, like any window: the surface itself stays for the next one
+            glib::Propagation::Stop
+        });
         prompt
     }
 
@@ -199,12 +208,16 @@ impl Prompt {
             remember = Some(switch);
         }
         let buttons = gtk::Box::builder().spacing(8).halign(gtk::Align::End).build();
-        let cancel = gtk::Button::with_label("Cancel");
+        let cancel = gtk::Button::with_label(&question.cancel_label);
         let this = self.clone();
         cancel.connect_clicked(move |_| this.finish(false));
         let confirm = gtk::Button::with_label(&question.confirm_label);
         let this = self.clone();
         confirm.connect_clicked(move |_| this.finish(true));
+        if question.danger {
+            confirm.add_css_class("destructive-action");
+            first_focus.get_or_insert_with(|| cancel.clone().upcast());
+        }
         buttons.append(&cancel);
         buttons.append(&confirm);
         body.append(&buttons);

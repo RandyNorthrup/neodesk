@@ -71,6 +71,8 @@ pub fn options(pairs: &[(&str, &str)]) -> Options {
 pub struct Toggle {
     /// Its label.
     pub label: String,
+    /// Optional stable backend identity for dynamic groups (`#362`).
+    pub key: Option<String>,
     /// The current state.
     pub get: Get<bool>,
     /// Applies a new state.
@@ -84,6 +86,8 @@ pub struct Toggle {
 pub struct Choice {
     /// Its label.
     pub label: String,
+    /// Optional stable backend identity for dynamic groups (`#362`).
+    pub key: Option<String>,
     /// The options, read on every refresh.
     pub options: Get<Options>,
     /// The current value.
@@ -99,6 +103,8 @@ pub struct Choice {
 pub struct Slider {
     /// Its label.
     pub label: String,
+    /// Optional stable backend identity for dynamic groups (`#362`).
+    pub key: Option<String>,
     /// The lowest value.
     pub minimum: f64,
     /// The highest value.
@@ -478,6 +484,21 @@ pub struct Gallery {
     pub description: String,
 }
 
+/// A search field: `set` gets the text while it is typed, and only narrows what its page shows.
+#[derive(Clone)]
+pub struct Search {
+    /// Its label.
+    pub label: String,
+    /// The current text.
+    pub get: Get<String>,
+    /// Narrows the list to the typed text.
+    pub set: Set<String>,
+    /// Shown while empty.
+    pub placeholder: String,
+    /// It stays above the page while the list scrolls.
+    pub pinned: bool,
+}
+
 /// Any control.
 #[derive(Clone)]
 pub enum Control {
@@ -489,6 +510,8 @@ pub enum Control {
     Slider(Slider),
     /// A text field.
     Text(Text),
+    /// A search field.
+    Search(Search),
     /// An editable list.
     Items(Items),
     /// A live list.
@@ -516,6 +539,7 @@ impl Control {
             Self::Choice(c) => &c.label,
             Self::Slider(c) => &c.label,
             Self::Text(c) => &c.label,
+            Self::Search(c) => &c.label,
             Self::Items(c) => &c.label,
             Self::Rows(c) => &c.label,
             Self::Action(c) => &c.label,
@@ -527,7 +551,7 @@ impl Control {
         }
     }
 
-    /// The line under its label ("" for none; a read-only value has none).
+    /// The line under its label ("" for none; a read-only value and a search field have none).
     #[must_use]
     pub fn description(&self) -> &str {
         match self {
@@ -542,8 +566,33 @@ impl Control {
             Self::Group(c) => &c.description,
             Self::Arrangement(c) => &c.description,
             Self::Gallery(c) => &c.description,
-            Self::Info(_) => "",
+            Self::Info(_) | Self::Search(_) => "",
         }
+    }
+
+    /// Optional stable backend identity used to reconcile dynamic [`Control::Group`] children across refreshes,
+    /// even when generated labels renumber or share the same display text (`#362`).
+    #[must_use]
+    pub fn key(&self) -> Option<&str> {
+        match self {
+            Self::Toggle(c) => c.key.as_deref(),
+            Self::Choice(c) => c.key.as_deref(),
+            Self::Slider(c) => c.key.as_deref(),
+            _ => None,
+        }
+    }
+
+    /// Attach a stable backend identity key to a dynamic group child control (`#362`).
+    #[must_use]
+    pub fn with_key(mut self, key: impl Into<String>) -> Self {
+        let key = Some(key.into());
+        match &mut self {
+            Self::Toggle(c) => c.key = key,
+            Self::Choice(c) => c.key = key,
+            Self::Slider(c) => c.key = key,
+            _ => {}
+        }
+        self
     }
 
     /// The Python control class's name (`Toggle`, `Choice` …), as the structure goldens write it.
@@ -554,6 +603,7 @@ impl Control {
             Self::Choice(_) => "Choice",
             Self::Slider(_) => "Slider",
             Self::Text(_) => "Text",
+            Self::Search(_) => "Search",
             Self::Items(_) => "Items",
             Self::Rows(_) => "Rows",
             Self::Action(_) => "Action",
@@ -570,13 +620,13 @@ impl Control {
 pub mod build {
     use super::{
         Action, Arrangement, Choice, Control, Describe, Gallery, GalleryState, Get, Group, Info, Items, Options, Res,
-        Row, Rows, Screen, Set, Slider, Text, Toggle,
+        Row, Rows, Screen, Search, Set, Slider, Text, Toggle,
     };
     use std::rc::Rc;
 
     /// `c.Toggle(label, get, set, description)`.
     pub fn toggle(label: &str, get: Get<bool>, set: Set<bool>, description: &str) -> Control {
-        Control::Toggle(Toggle { label: label.to_owned(), get, set, description: description.to_owned() })
+        Control::Toggle(Toggle { label: label.to_owned(), key: None, get, set, description: description.to_owned() })
     }
 
     /// `c.Choice(label, options, get, set, description)`.
@@ -587,7 +637,14 @@ pub mod build {
         set: Set<String>,
         description: &str,
     ) -> Control {
-        Control::Choice(Choice { label: label.to_owned(), options, get, set, description: description.to_owned() })
+        Control::Choice(Choice {
+            label: label.to_owned(),
+            key: None,
+            options,
+            get,
+            set,
+            description: description.to_owned(),
+        })
     }
 
     /// `c.Slider(label, minimum, maximum, step, get, set, unit=, description=)`.
@@ -604,6 +661,7 @@ pub mod build {
     ) -> Control {
         Control::Slider(Slider {
             label: label.to_owned(),
+            key: None,
             minimum,
             maximum,
             step,
@@ -627,6 +685,11 @@ pub mod build {
             file_picker: None,
             commit_on_blur: false,
         })
+    }
+
+    /// A [`Search`] field for the list below it; a `pinned` one stays above the page while that scrolls.
+    pub fn search(label: &str, get: Get<String>, set: Set<String>, placeholder: &str, pinned: bool) -> Control {
+        Control::Search(Search { label: label.to_owned(), get, set, placeholder: placeholder.to_owned(), pinned })
     }
 
     /// A [`Text`] field with a native `Browse…` file dialog filtered to `patterns`.
@@ -852,6 +915,8 @@ pub struct PageSpec {
     pub basic: Sections,
     /// The Advanced sections (none: no expander).
     pub advanced: Sections,
+    /// Optional hook called when the page is hidden, Settings closes, or a transient confirmation expires (`#391`).
+    pub on_leave: Option<Rc<dyn Fn()>>,
 }
 
 impl PageSpec {
@@ -869,12 +934,20 @@ impl PageSpec {
             icon: icon.to_owned(),
             basic: Rc::new(basic),
             advanced: Rc::new(advanced),
+            on_leave: None,
         }
     }
 
     /// A page with Basic sections only.
     pub fn basic_only(id: &str, title: &str, icon: &str, basic: impl Fn() -> Vec<Section> + 'static) -> Self {
         Self::new(id, title, icon, basic, Vec::new)
+    }
+
+    /// Attach a callback invoked when the page leaves view or a transient armed action expires (`#391`).
+    #[must_use]
+    pub fn with_on_leave(mut self, on_leave: impl Fn() + 'static) -> Self {
+        self.on_leave = Some(Rc::new(on_leave));
+        self
     }
 }
 

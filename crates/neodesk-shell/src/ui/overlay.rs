@@ -27,6 +27,51 @@ pub struct Overlay {
     inner: Rc<Inner>,
 }
 
+/// A surface and what makes it go away.
+type Leave = (glib::WeakRef<gtk::Window>, Rc<dyn Fn()>);
+
+thread_local! {
+    /// The surfaces that close when the user goes on to another window ([`leave_on_switching`]), and how.
+    static LEAVE_ON_SWITCHING: RefCell<Vec<Leave>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Have `leave` called when the user goes on to another window with `Alt+Tab` while `window` is on the screen.
+///
+/// A surface that has the keyboard to itself doesn't notice that: the compositor gives it the keyboard back.
+pub fn leave_on_switching(window: &gtk::Window, leave: impl Fn() + 'static) {
+    stay_on_switching(window);
+    LEAVE_ON_SWITCHING.with_borrow_mut(|surfaces| surfaces.push((window.downgrade(), Rc::new(leave))));
+}
+
+/// Close `window` when the user goes on to another window with `Alt+Tab` ([`leave_on_switching`]).
+pub fn close_on_switching(window: &gtk::Window) {
+    let weak = window.downgrade();
+    leave_on_switching(window, move || {
+        if let Some(window) = weak.upgrade() {
+            window.close();
+        }
+    });
+}
+
+/// Keep `window` when the user goes on to another window.
+pub fn stay_on_switching(window: &gtk::Window) {
+    LEAVE_ON_SWITCHING.with_borrow_mut(|surfaces| surfaces.retain(|(w, _)| w.upgrade().is_some_and(|w| w != *window)));
+}
+
+/// The user goes on to another window: close what they leave behind.
+pub fn leave_for_switching() {
+    let on_screen: Vec<Rc<dyn Fn()>> = LEAVE_ON_SWITCHING.with_borrow(|surfaces| {
+        surfaces
+            .iter()
+            .filter(|(window, _)| window.upgrade().is_some_and(|w| w.is_visible()))
+            .map(|(_, leave)| Rc::clone(leave))
+            .collect()
+    });
+    for leave in on_screen {
+        leave();
+    }
+}
+
 /// Whether a click at (x, y) in the window is on the background.
 type Outside = Box<dyn Fn(f64, f64) -> bool>;
 
@@ -120,6 +165,7 @@ impl Overlay {
                 Self { inner }.focus_changed();
             }
         });
+        close_on_switching(window);
         let weak = Rc::downgrade(&self.inner);
         window.connect_close_request(move |_| {
             if let Some(inner) = weak.upgrade() {

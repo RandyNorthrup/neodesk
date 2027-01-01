@@ -9,13 +9,19 @@
 //! ([`neodesk_services::keep_awake`]: the user unit keep-awake.service), so the page and the bar's power flyout show
 //! and change one state.
 
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
 use gio::prelude::*;
+use gio_unix::DesktopAppInfo;
 use glib::Variant;
+use neodesk_core::compositor::neodesk::{Event as CompEvent, WireIdleInhibitor};
 use neodesk_core::pyvalue;
+use neodesk_services::compositor::NeoDeskClient;
+use neodesk_services::dbus::{self, Subscription};
+use neodesk_services::idle::{LOGIND, LOGIND_MANAGER, LOGIND_PATH};
 use neodesk_services::keep_awake::KeepAwake;
 use serde_json::Value;
 
@@ -76,6 +82,89 @@ pub struct Battery {
     pub health: Option<f64>,
 }
 
+/// An active app or component keeping the computer awake via `systemd-logind`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AwakeInhibitor {
+    /// Human-readable app or component name (`who`).
+    pub who: String,
+    /// Reason given by the app (`why`).
+    pub why: String,
+    /// Colon-separated capabilities blocked (`idle`, `sleep`, …).
+    pub what: String,
+}
+
+/// Parse `org.freedesktop.login1.Manager.ListInhibitors()` (`a(ssssuu)`) into active app awake inhibitors.
+///
+/// Keeps only `"block"` inhibitors that hold off `"idle"` or `"sleep"` and omits NeoDesk's own
+/// `"Keep awake"` toggle (which already has a dedicated switch directly above).
+#[must_use]
+pub fn parse_awake_inhibitors(reply: &Variant) -> Vec<AwakeInhibitor> {
+    let items = if reply.type_().as_str().starts_with('(') && reply.n_children() > 0 {
+        reply.child_value(0)
+    } else {
+        reply.clone()
+    };
+    let Some(entries) = items.get::<Vec<(String, String, String, String, u32, u32)>>() else {
+        return Vec::new();
+    };
+    entries
+        .into_iter()
+        .filter(|(what, who, _why, mode, _uid, _pid)| {
+            mode == "block" && who != "Keep awake" && what.split(':').any(|token| token == "idle" || token == "sleep")
+        })
+        .map(|(what, who, why, _mode, _uid, _pid)| AwakeInhibitor { who, why, what })
+        .collect()
+}
+
+/// Resolve a compositor-reported Wayland surface inhibitor (`app_id` and `title`) to the same
+/// human-readable application label used by `portal_inhibit` and `logind` so entries merge cleanly by app.
+fn resolve_compositor_inhibitor_label(app_id: &str, title: &str, existing_who: &[&str]) -> String {
+    let trimmed_id = app_id.trim();
+    let trimmed_title = title.trim();
+    if !trimmed_id.is_empty() {
+        let stem = trimmed_id.strip_suffix(".desktop").unwrap_or(trimmed_id);
+        let candidates = [format!("{stem}.desktop"), format!("{}.desktop", stem.to_ascii_lowercase())];
+        for desktop_id in &candidates {
+            if let Some(info) = DesktopAppInfo::new(desktop_id) {
+                let display = info.display_name();
+                if !display.trim().is_empty() {
+                    return display.trim().to_owned();
+                }
+            }
+        }
+        if let Some(matched) = existing_who.iter().find(|who| {
+            let w = who.trim();
+            let w_stem = w.strip_suffix(".desktop").unwrap_or(w);
+            w_stem.eq_ignore_ascii_case(stem)
+        }) {
+            return (*matched).to_owned();
+        }
+        if !trimmed_title.is_empty() {
+            return trimmed_title.to_owned();
+        }
+        return trimmed_id.to_owned();
+    }
+    if !trimmed_title.is_empty() {
+        return trimmed_title.to_owned();
+    }
+    "Application".to_owned()
+}
+
+/// Merge compositor-reported idle inhibitors (`zwp_idle_inhibit_manager_v1` surfaces and Game Mode)
+/// alongside `systemd-logind` inhibitors so Settings shows every active awake blocker under one app list.
+#[must_use]
+pub fn merge_compositor_inhibitors(
+    mut logind: Vec<AwakeInhibitor>,
+    compositor: &[WireIdleInhibitor],
+) -> Vec<AwakeInhibitor> {
+    for item in compositor {
+        let existing_who: Vec<&str> = logind.iter().map(|entry| entry.who.as_str()).collect();
+        let who = resolve_compositor_inhibitor_label(&item.app_id, &item.title, &existing_who);
+        logind.push(AwakeInhibitor { who, why: item.reason.clone(), what: "idle".to_owned() });
+    }
+    logind
+}
+
 /// What the Power page reads and changes (tests pass a fake).
 pub trait PowerBackend {
     /// The battery, or None on a computer without one.
@@ -103,6 +192,10 @@ pub trait PowerBackend {
     /// # Errors
     /// There is no session bus to reach systemd's user instance on.
     fn keep_awake(&self, on: bool) -> Res<()>;
+    /// Active apps currently keeping the computer awake (blocking `idle` or `sleep`).
+    fn awake_inhibitors(&self) -> Vec<AwakeInhibitor> {
+        Vec::new()
+    }
     /// What a logind key is set to.
     fn button(&self, key: &str) -> String;
     /// Change what a logind key does.
@@ -154,6 +247,10 @@ pub struct Power {
     files: PowerFiles,
     /// Keep awake: the user unit keep-awake.service, as the bar's power flyout shows and changes it.
     awake: Rc<KeepAwake>,
+    /// Native compositor IPC client for visible Wayland idle inhibitors and Game Mode (when running under `neodesk-comp`).
+    compositor: Option<NeoDeskClient>,
+    /// Live subscription to `org.freedesktop.login1` `BlockInhibited` updates.
+    inhibitor_watch: RefCell<Option<Subscription>>,
 }
 
 /// A number inside a variant, as Python compares it (ints and doubles).
@@ -179,7 +276,50 @@ impl Power {
     /// `awake` is keep awake on the session bus; tests pass a private bus, fake files and a recording helper.
     #[must_use]
     pub fn new(bus: LazyBus, helper: Helper, files: PowerFiles, awake: Rc<KeepAwake>) -> Self {
-        Self { bus, helper, files, awake }
+        Self::with_compositor(bus, helper, files, awake, None)
+    }
+
+    /// As [`Self::new`], also reading visible Wayland idle inhibitors and Game Mode from `compositor`.
+    #[must_use]
+    pub fn with_compositor(
+        bus: LazyBus,
+        helper: Helper,
+        files: PowerFiles,
+        awake: Rc<KeepAwake>,
+        compositor: Option<NeoDeskClient>,
+    ) -> Self {
+        Self { bus, helper, files, awake, compositor, inhibitor_watch: RefCell::new(None) }
+    }
+
+    /// Watch `org.freedesktop.login1` `BlockInhibited` changes and `neodesk-comp` idle-inhibitor updates live.
+    pub fn watch_inhibitors(self: &Rc<Self>, on_change: Rc<dyn Fn()>) {
+        if let Some(comp) = &self.compositor {
+            let notify = Rc::clone(&on_change);
+            comp.listen(Rc::new(move |event| {
+                if matches!(event, CompEvent::IdleInhibitorsChanged | CompEvent::GameModeChanged { .. }) {
+                    notify();
+                }
+            }));
+        }
+        let weak = Rc::downgrade(self);
+        dbus::spawn(async move {
+            let Ok(bus) = dbus::connect(zbus::Address::system()).await else { return };
+            let Some(power) = weak.upgrade() else { return };
+            let sub = dbus::subscribe(
+                &bus,
+                dbus::rule_arg0(dbus::PROPERTIES, "PropertiesChanged", LOGIND_PATH, LOGIND_MANAGER),
+                move |msg| {
+                    if let Ok((_iface, changed, _invalidated)) =
+                        msg.body().deserialize::<(String, dbus::Props, Vec<String>)>()
+                        && changed.contains_key("BlockInhibited")
+                    {
+                        on_change();
+                    }
+                },
+                || {},
+            );
+            power.inhibitor_watch.replace(Some(sub));
+        });
     }
 
     fn get(&self, name: &str, path: &str, iface: &str, key: &str) -> Res<Variant> {
@@ -318,6 +458,30 @@ impl PowerBackend for Power {
         Ok(())
     }
 
+    fn awake_inhibitors(&self) -> Vec<AwakeInhibitor> {
+        let logind = self
+            .bus
+            .get()
+            .ok()
+            .and_then(|bus| {
+                bus.call_sync(
+                    Some(LOGIND),
+                    LOGIND_PATH,
+                    LOGIND_MANAGER,
+                    "ListInhibitors",
+                    None,
+                    None,
+                    gio::DBusCallFlags::NONE,
+                    millis(CALL_TIMEOUT),
+                    gio::Cancellable::NONE,
+                )
+                .ok()
+            })
+            .map_or_else(Vec::new, |reply| parse_awake_inhibitors(&reply));
+        let compositor = self.compositor.as_ref().and_then(|c| c.idle_inhibitors().ok()).unwrap_or_default();
+        merge_compositor_inhibitors(logind, &compositor)
+    }
+
     fn button(&self, key: &str) -> String {
         effective(&self.files.logind_configs, key)
             .filter(|v| !v.is_empty())
@@ -372,4 +536,76 @@ pub fn charge_limit(power_supply: &Path) -> Option<i64> {
     files.sort();
     let text = std::fs::read_to_string(files.first()?).ok()?;
     pyvalue::to_int(&Value::String(text)).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_awake_inhibitors_keeps_only_app_idle_and_sleep_blocks() {
+        let raw: Vec<(String, String, String, String, u32, u32)> = vec![
+            ("sleep".to_owned(), "NetworkManager".to_owned(), "Turn off networks".to_owned(), "delay".to_owned(), 0, 1),
+            (
+                "idle:sleep".to_owned(),
+                "Keep awake".to_owned(),
+                "Keep awake until turned off".to_owned(),
+                "block".to_owned(),
+                1000,
+                2,
+            ),
+            ("shutdown".to_owned(), "Updater".to_owned(), "Finishing upgrade".to_owned(), "block".to_owned(), 0, 3),
+            ("idle".to_owned(), "VLC".to_owned(), "Playing video".to_owned(), "block".to_owned(), 1000, 4),
+            ("sleep:idle".to_owned(), "Files".to_owned(), "Copying files".to_owned(), "block".to_owned(), 1000, 5),
+        ];
+        let parsed = parse_awake_inhibitors(&(raw,).to_variant());
+        assert_eq!(
+            parsed,
+            vec![
+                AwakeInhibitor { who: "VLC".to_owned(), why: "Playing video".to_owned(), what: "idle".to_owned() },
+                AwakeInhibitor {
+                    who: "Files".to_owned(),
+                    why: "Copying files".to_owned(),
+                    what: "sleep:idle".to_owned(),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn merge_compositor_inhibitors_joins_wayland_surfaces_and_game_mode_by_app() {
+        use crate::settings::system::pages::power::summarize_awake_inhibitors;
+
+        let logind = vec![AwakeInhibitor {
+            who: "org.example.InhibitApp".to_owned(),
+            why: "Playing movie".to_owned(),
+            what: "sleep:shutdown".to_owned(),
+        }];
+        let comp = vec![
+            WireIdleInhibitor {
+                app_id: "org.example.InhibitApp".to_owned(),
+                title: "Movie - clip.mkv".to_owned(),
+                reason: String::new(),
+            },
+            WireIdleInhibitor {
+                app_id: "steam_app_1145360".to_owned(),
+                title: "Hades".to_owned(),
+                reason: String::new(),
+            },
+            WireIdleInhibitor {
+                app_id: String::new(),
+                title: "Game Mode".to_owned(),
+                reason: "Keeping screen on".to_owned(),
+            },
+        ];
+        let merged = merge_compositor_inhibitors(logind, &comp);
+        assert_eq!(
+            summarize_awake_inhibitors(&merged),
+            vec![
+                ("org.example.InhibitApp".to_owned(), "Playing movie".to_owned()),
+                ("Hades".to_owned(), "Keeping screen on".to_owned()),
+                ("Game Mode".to_owned(), "Keeping screen on".to_owned()),
+            ]
+        );
+    }
 }

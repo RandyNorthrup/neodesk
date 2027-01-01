@@ -185,7 +185,7 @@ impl LockState {
             }
             LockEvent::PamFinished(Err(msg)) => {
                 self.phase = AuthPhase::Failed;
-                self.feedback = if msg.trim().is_empty() { "Wrong password".to_owned() } else { msg };
+                self.feedback = msg;
                 vec![LockEffect::ClearInput]
             }
             LockEvent::InputChanged => {
@@ -247,11 +247,11 @@ mod tests {
         let mut state = LockState::new(false);
         state.handle(LockEvent::SubmitPassword("wrong".to_owned()));
         assert_eq!(
-            state.handle(LockEvent::PamFinished(Err("Authentication failure".to_owned()))),
+            state.handle(LockEvent::PamFinished(Err("Wrong password. Try again.".to_owned()))),
             vec![LockEffect::ClearInput]
         );
         assert_eq!(state.ring_state(), RingState::Failed);
-        assert_eq!(state.status_text(), "Authentication failure");
+        assert_eq!(state.status_text(), "Wrong password. Try again.");
 
         state.handle(LockEvent::InputChanged);
         assert_eq!(state.ring_state(), RingState::Normal);

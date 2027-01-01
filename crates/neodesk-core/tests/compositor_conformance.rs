@@ -133,6 +133,7 @@ fn every_request_sends_and_judges_the_answer_as_the_reference_did() {
                 initial_class: String::new(),
                 title: String::new(),
                 workspace: String::new(),
+                blocked: false,
             }),
             "eval" => backend.eval_lua(arg),
             "reload" => backend.reload(),

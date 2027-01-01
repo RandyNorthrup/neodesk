@@ -12,7 +12,15 @@ from pathlib import Path
 
 import pytest
 
-from tests.ui.settings_goldens import GOLDEN, SCROLLBAR, SHEET_LEFT, SIDEBAR_SCROLLBAR, at_the_end, capture, golden
+from tests.ui.settings_goldens import (
+    GOLDEN,
+    SCROLLBAR,
+    SHEET_LEFT,
+    SIDEBAR_SCROLLBAR,
+    at_the_end,
+    capture_with_checks,
+    golden,
+)
 from tests.ui.shell_driver import Screen
 from tests.ui.shell_goldens import compare, save
 
@@ -24,9 +32,23 @@ DARK = 60  # the backdrop: below this sum of channels, the sheet above it
 
 
 @pytest.fixture(scope="module")
-def pictures(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Screen]:
+def captured(tmp_path_factory: pytest.TempPathFactory) -> tuple[dict[str, Screen], dict[str, list[tuple[str, str]]]]:
+    """Every scene of the native desktop process plus any ellipsized GtkDropDown labels."""
+    return capture_with_checks(tmp_path_factory.mktemp("settings"), None)
+
+
+@pytest.fixture(scope="module")
+def pictures(captured: tuple[dict[str, Screen], dict[str, list[tuple[str, str]]]]) -> dict[str, Screen]:
     """Every scene of the native desktop process (taken once for the module's tests)."""
-    return capture(tmp_path_factory.mktemp("settings"), None)
+    return captured[0]
+
+
+def test_no_dropdown_label_is_ellipsized(
+    captured: tuple[dict[str, Screen], dict[str, list[tuple[str, str]]]],
+) -> None:
+    """Every GtkDropDown across all Settings pages fits its selected label without Pango ellipsization."""
+    _, ellipsized = captured
+    assert ellipsized == {}, f"Ellipsized GtkDropDown labels at 1280x800: {ellipsized}"
 
 
 def test_every_page_matches_the_reference_pixel_for_pixel(pictures: dict[str, Screen], tmp_path: Path) -> None:

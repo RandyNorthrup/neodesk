@@ -74,12 +74,13 @@ def _send_frame(conn: socket.socket, payload: dict[str, Any]) -> None:
 
 
 def test_greeter_authenticates_and_starts_session_over_greetd_ipc(tmp_path: Path) -> None:
-    """Greeter shows PAM error on wrong password, then launches the session cleanly on the right password."""
+    """Greeter says why it refuses a password, then launches the session cleanly on the right password."""
     sock_path = tmp_path / "greetd.sock"
     cfg_path = tmp_path / "greeter.toml"
     cfg_path.write_text('theme = "rose-gold"\nhide_users = true\n', encoding="utf-8")
 
     started_cmds: list[list[str]] = []
+    locked: list[str] = []
     srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     srv.bind(str(sock_path))
     srv.listen(4)
@@ -96,10 +97,14 @@ def test_greeter_authenticates_and_starts_session_over_greetd_ipc(tmp_path: Path
                 req = _recv_frame(conn)
                 if req.get("type") != "create_session":
                     continue
+                for said in locked:  # pam_faillock speaks before the password is asked for
+                    _send_frame(conn, {"type": "auth_message", "auth_message_type": "info", "auth_message": said})
+                    assert "response" not in _recv_frame(conn)
                 _send_frame(conn, {"type": "auth_message", "auth_message_type": "secret", "auth_message": "Password:"})
                 ans = _recv_frame(conn)
-                if ans.get("response") != "secret-pass":
-                    _send_frame(conn, {"type": "error", "error_type": "auth_error", "description": "Wrong password"})
+                if locked or ans.get("response") != "secret-pass":
+                    code = "pam_authenticate: AUTH_ERR" if locked else "pam_authenticate: PERM_DENIED"
+                    _send_frame(conn, {"type": "error", "error_type": "auth_error", "description": code})
                     _recv_frame(conn)  # cancel_session
                     _send_frame(conn, {"type": "success"})
                     continue
@@ -131,14 +136,24 @@ def test_greeter_authenticates_and_starts_session_over_greetd_ipc(tmp_path: Path
             assert shell.showing("Shut down", "button")
             assert shell.showing("Toggle Login Screen Keyboard", "button")
 
-            # Username entry is focused when hide_users=true -> type username, Tab, wrong password -> PAM error.
+            def says(text: str) -> bool:
+                return wait_for(lambda: any(n["name"] == text and n["showing"] for n in shell.tree()))
+
+            # Username entry is focused when hide_users=true -> type username, Tab, wrong password -> why not.
             shell.type("alice")
             shell.key("Tab")
             shell.type("wrong")
             shell.key("Return")
-            assert wait_for(lambda: any(n["name"] == "Wrong password" and n["showing"] for n in shell.tree())), (
+            assert says("Wrong password. Try again."), (
                 f"expected wrong-password message: {[n['name'] for n in shell.tree() if n['showing']]}"
             )
+
+            # After three of them the account is locked: the right password is refused, and not called wrong.
+            locked.extend(["The account is locked due to 3 failed logins.", "(10 minutes left to unlock)"])
+            shell.type("secret-pass")
+            shell.key("Return")
+            assert says("Too many failed attempts. Try again in 10 minutes.")
+            locked.clear()
 
             # Now type the right password -> StartSession sent and greeter closes cleanly.
             shell.type("secret-pass")

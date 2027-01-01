@@ -17,15 +17,22 @@
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::fs;
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+use std::io::{Read as _, Seek as _, SeekFrom};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::UNIX_EPOCH;
 
-use neodesk_compat_core::prefix::{AppManifest, WindowsEngine};
+use neodesk_compat_core::prefix::{
+    APP_FONTS, APP_FONTS_DIRS, AppManifest, FONTS_KEY, WindowsEngine, app_fonts, read_registry_patch,
+    resolve_windows_path_in, without_own_fonts, write_registry_patch,
+};
 use neodesk_compat_core::rom::{self, ConsoleSystem, RomLaunchPlan, RomSettings};
 use neodesk_core::helper;
 use neodesk_core::paths::{self, XdgDirs};
+
+use crate::font_names::{FontNames, LOCAL_NAMES, with_names};
 
 const GITHUB_UMU_LATEST: &str = "https://api.github.com/repos/Open-Wine-Components/umu-launcher/releases/latest";
 const GITHUB_GE_PROTON_LATEST: &str = "https://api.github.com/repos/GloriousEggroll/proton-ge-custom/releases/latest";
@@ -499,43 +506,43 @@ fn find_subdir_matching(root: &Path, prefix: &str) -> Option<PathBuf> {
 pub(crate) fn extract_tar_subdir_atomic(archive: &Path, root: &Path, prefix: &str) -> Result<PathBuf, String> {
     fs::create_dir_all(root).map_err(|err| format!("create cache dir: {err}"))?;
     let staging = root.join(format!(".staging-{}-{}", prefix.trim_end_matches('-'), std::process::id()));
-    let _ = fs::remove_dir_all(&staging);
+    let _ = paths::remove_tree(&staging);
     if let Err(err) = extract_tar(archive, &staging) {
-        let _ = fs::remove_dir_all(&staging);
+        let _ = paths::remove_tree(&staging);
         return Err(err);
     }
     let Some(extracted) = find_subdir_matching(&staging, prefix) else {
-        let _ = fs::remove_dir_all(&staging);
+        let _ = paths::remove_tree(&staging);
         return Err(format!("archive contained no '{prefix}*' directory"));
     };
     let Some(leaf) = extracted.file_name() else {
-        let _ = fs::remove_dir_all(&staging);
+        let _ = paths::remove_tree(&staging);
         return Err("extracted directory missing name".to_owned());
     };
     let target = root.join(leaf);
     if target.exists() {
         // Replace any stale/half-extracted directory with the freshly verified extraction (`M5` follow-up).
         let backup = root.join(format!(".old-{}-{}", leaf.to_string_lossy(), std::process::id()));
-        let _ = fs::remove_dir_all(&backup);
+        let _ = paths::remove_tree(&backup);
         if fs::rename(&target, &backup).is_ok() {
             match fs::rename(&extracted, &target) {
                 Ok(()) => {
-                    let _ = fs::remove_dir_all(&backup);
-                    let _ = fs::remove_dir_all(&staging);
+                    let _ = paths::remove_tree(&backup);
+                    let _ = paths::remove_tree(&staging);
                     return Ok(target);
                 }
                 Err(err) => {
                     let _ = fs::rename(&backup, &target);
-                    let _ = fs::remove_dir_all(&staging);
+                    let _ = paths::remove_tree(&staging);
                     return Err(format!("commit extracted runtime: {err}"));
                 }
             }
         }
-        let _ = fs::remove_dir_all(&staging);
+        let _ = paths::remove_tree(&staging);
         return Ok(target);
     }
     let res = fs::rename(&extracted, &target).map_err(|err| format!("commit extracted runtime: {err}"));
-    let _ = fs::remove_dir_all(&staging);
+    let _ = paths::remove_tree(&staging);
     res.map(|()| target)
 }
 
@@ -940,7 +947,7 @@ fn ensure_windows_jre_root(dirs: &XdgDirs) -> Result<PathBuf, String> {
     fs::create_dir_all(&root).map_err(|err| format!("create Windows JRE dir: {err}"))?;
     let (url, expected_sha256) = fetch_temurin_jre21_asset()?;
     let tmp_dir = runners_dir(dirs).join("jre/.unpack");
-    let _ = fs::remove_dir_all(&tmp_dir);
+    let _ = paths::remove_tree(&tmp_dir);
     let zip_path = runners_dir(dirs).join("jre/temurin-jre21-win-x64.zip");
     curl_download(&url, &zip_path)?;
     if let Err(err) = verify_sha256_hex(&zip_path, &expected_sha256) {
@@ -955,12 +962,12 @@ fn ensure_windows_jre_root(dirs: &XdgDirs) -> Result<PathBuf, String> {
         .and_then(|mut it| it.find_map(|e| e.ok().map(|e| e.path()).filter(|p| p.join("bin/java.exe").is_file())))
         .unwrap_or_else(|| tmp_dir.clone());
     if extracted_root != root {
-        let _ = fs::remove_dir_all(&root);
+        let _ = paths::remove_tree(&root);
         if fs::rename(&extracted_root, &root).is_err() {
             copy_dir_recursive(&extracted_root, &root).map_err(|err| format!("stage Windows JRE: {err}"))?;
         }
     }
-    let _ = fs::remove_dir_all(&tmp_dir);
+    let _ = paths::remove_tree(&tmp_dir);
     if root.join("bin/java.exe").is_file() {
         Ok(root)
     } else {
@@ -1064,7 +1071,7 @@ fn file_mtime_token(path: &Path) -> u128 {
 /// so warm launches skip scanning 8 system font directories (~100+ `stat` syscalls) whenever
 /// NeoDesk shims and bridges have not changed (`H146`).
 fn shims_and_fonts_fingerprint(shim_dir: &Path, neutron_unix: &Path) -> String {
-    let mut fp = String::from("v2");
+    let mut fp = String::from("v4");
     for dll in SHIM_DLLS {
         let p = shim_dir.join(dll);
         let len = fs::metadata(&p).map_or(0, |m| m.len());
@@ -1072,34 +1079,203 @@ fn shims_and_fonts_fingerprint(shim_dir: &Path, neutron_unix: &Path) -> String {
         let _ = std::fmt::Write::write_fmt(&mut fp, format_args!("|{dll}:{len}:{mt}"));
     }
     let _ = std::fmt::Write::write_fmt(&mut fp, format_args!("|n:{}", file_mtime_token(neutron_unix)));
-    let win_font_dir = Path::new("/usr/share/fonts/neodesk-win/NeoDeskUI.ttf");
-    let _ = std::fmt::Write::write_fmt(&mut fp, format_args!("|wf:{}", file_mtime_token(win_font_dir)));
+    let win_font_dir = Path::new(APP_FONTS_DIRS[0]).join("NeoDeskUI.ttf");
+    let _ = std::fmt::Write::write_fmt(&mut fp, format_args!("|wf:{}", file_mtime_token(&win_font_dir)));
+    let mut names = DefaultHasher::new();
+    (APP_FONTS, LOCAL_NAMES).hash(&mut names);
+    let _ = std::fmt::Write::write_fmt(&mut fp, format_args!("|wn:{:x}", names.finish()));
     fp
 }
 
-/// Remove Wine's regular-only `arial.ttf`, `times.ttf`, and `cour.ttf` placeholders from an
-/// existing prefix's `C:\windows\Fonts` whenever their genuine bold companion (`*bd.ttf`) is
-/// absent (`#153`), while strictly preserving genuine Microsoft Core Fonts installed with bolds.
-fn purge_regular_only_wine_core_font_stubs(fonts_dst: &Path) {
+/// The maker's mark of a font file (`achVendID` in its `OS/2` table).
+fn font_vendor(path: &Path) -> Option<[u8; 4]> {
+    let mut file = fs::File::open(path).ok()?;
+    let mut head = [0_u8; 16];
+    file.read_exact(&mut head).ok()?;
+    if head.starts_with(b"ttcf") {
+        file.seek(SeekFrom::Start(u64::from(u32::from_be_bytes([head[12], head[13], head[14], head[15]])))).ok()?;
+        file.read_exact(&mut head[..12]).ok()?;
+    } else {
+        file.seek(SeekFrom::Start(12)).ok()?;
+    }
+    for _ in 0..u16::from_be_bytes([head[4], head[5]]) {
+        let mut table = [0_u8; 16];
+        file.read_exact(&mut table).ok()?;
+        if table.starts_with(b"OS/2") {
+            let start = u32::from_be_bytes([table[8], table[9], table[10], table[11]]);
+            let mut vendor = [0_u8; 4];
+            file.seek(SeekFrom::Start(u64::from(start) + 58)).ok()?;
+            file.read_exact(&mut vendor).ok()?;
+            return Some(vendor);
+        }
+    }
+    None
+}
+
+/// Whether a file in an app's `C:\Windows\Fonts` came from NeoDesk or Wine and not from the user or an installer: NeoDesk's
+/// fonts, Wine's own, and those that Wine makes from Liberation (Arial, Times New Roman, Courier New) and `WenQuanYi` (`YaHei`).
+/// Everything else with the name of a Windows font is a real one and stays.
+pub(crate) fn is_stand_in_font(path: &Path) -> bool {
+    font_vendor(path).is_some_and(|vendor| [b"NEOD", b"Wine", b"1ASC", b"WQYF"].contains(&&vendor))
+}
+
+/// Whether an app's registry lists a font with a real file, wherever it is: one from the user, an installer, or a package of
+/// Linux, and not a stand-in or a file that is gone.
+fn is_own_font_file(wine_root: &Path, file: &str) -> bool {
+    let found = match file.split_once(':') {
+        Some((drive, rest)) => {
+            resolve_windows_path_in(&wine_root.join("dosdevices").join(format!("{}:", drive.to_lowercase())), rest)
+        }
+        None => resolve_windows_path_in(&wine_root.join("drive_c/windows/Fonts"), file),
+    };
+    found.is_some_and(|path| {
+        fs::metadata(&path).is_ok_and(|meta| meta.is_file() && meta.len() > 0) && !is_stand_in_font(&path)
+    })
+}
+
+/// Run `regedit` or `reg` for an app without a window, and tell whether it worked.
+fn run_registry_tool(program: &str, args: &[&str], headless: &HashMap<String, String>) -> bool {
+    Command::new("wine")
+        .arg(program)
+        .args(args)
+        .env_clear()
+        .envs(headless)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+/// Import `neodesk.reg` into an app's registry. The entries of fonts that are really there stay: a program that looks for the
+/// file of Arial in the registry gets the one that was installed, and Wine finds fonts outside its folder only that way.
+pub(crate) fn apply_registry_patch(pfx: &Path, headless: &HashMap<String, String>) -> bool {
+    let reg = pfx.join("neodesk.reg");
+    let wine_root = if pfx.join("pfx").is_dir() { pfx.join("pfx") } else { pfx.to_path_buf() };
+    let listed = pfx.join(".listed-fonts.reg");
+    let mut import = reg.clone();
+    if run_registry_tool(
+        "reg",
+        &["export", FONTS_KEY, &crate::unix_to_wine_path(&listed.to_string_lossy()), "/y"],
+        headless,
+    ) && let (Ok(patch), Ok(exported)) = (read_registry_patch(&reg), read_registry_patch(&listed))
+    {
+        let without = without_own_fonts(&patch, &exported, |file| is_own_font_file(&wine_root, file));
+        if without != patch && write_registry_patch(&listed, &without).is_ok() {
+            import.clone_from(&listed);
+        }
+    }
+    let applied = run_registry_tool("regedit", &["/s", &crate::unix_to_wine_path(&import.to_string_lossy())], headless);
+    let _ = fs::remove_file(&listed);
+    applied
+}
+
+/// Wine's versions of Arial, Times New Roman, Courier New, and `YaHei`. They have no bold and italic (#153) and would take the
+/// place of NeoDesk's fonts, which have.
+const WINES_VERSIONS: [&str; 4] = ["arial.ttf", "times.ttf", "cour.ttf", "msyh.ttf"];
+
+/// Whether NeoDesk up to 0.2.12 put a file of this name into an app's `C:\Windows\Fonts` that has its Windows name now.
+fn is_former_font(name: &str) -> bool {
+    app_fonts().any(|font| font.file == name && font.file != font.file_for_apps())
+}
+
+/// Whether to copy a file from Wine's folder of fonts to `dst`. Wine's fonts are only for what is missing: never instead of a
+/// real font or of one from [`stage_app_fonts`]. An older Wine package also has the files that [`is_former_font`] knows.
+fn wants_wines_font(name: &str, dst: &Path) -> bool {
+    let is = |other: &str| name.eq_ignore_ascii_case(other);
+    if WINES_VERSIONS.into_iter().any(is) || is_former_font(name) {
+        return false;
+    }
+    if ["symbol.ttf", "marlett.ttf"].into_iter().any(is) {
+        return !dst.is_file() || is_stand_in_font(dst);
+    }
+    !dst.is_file() || !app_fonts().any(|font| is(font.windows_file))
+}
+
+/// Remove what NeoDesk up to 0.2.12 put into an app's `C:\Windows\Fonts` and what would come before the fonts that belong
+/// there now: copies under NeoDesk's own file names, and [`WINES_VERSIONS`].
+fn purge_former_fonts(fonts_dst: &Path) {
     let Ok(entries) = fs::read_dir(fonts_dst) else {
         return;
     };
-    let names: Vec<std::ffi::OsString> = entries.flatten().map(|e| e.file_name()).collect();
-    let has_ci = |target: &str| names.iter().any(|n| n.to_str().is_some_and(|s| s.eq_ignore_ascii_case(target)));
-    for (regular, bold) in [("arial.ttf", "arialbd.ttf"), ("times.ttf", "timesbd.ttf"), ("cour.ttf", "courbd.ttf")] {
-        if !has_ci(bold) {
-            for name in &names {
-                if name.to_str().is_some_and(|s| s.eq_ignore_ascii_case(regular)) {
-                    let _ = fs::remove_file(fonts_dst.join(name));
-                }
-            }
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if is_former_font(name)
+            || (WINES_VERSIONS.iter().any(|old| name.eq_ignore_ascii_case(old))
+                && font_vendor(&entry.path()).is_some_and(|vendor| [b"1ASC", b"WQYF"].contains(&&vendor)))
+        {
+            let _ = fs::remove_file(entry.path());
         }
     }
 }
 
+/// Copy the stand-ins for the fonts of Windows from `sources` to `shared`, with the file names and the names inside that they
+/// have on Windows: many programs open the file instead of asking for the font (#263), or look for the name in it (#264).
+/// All apps of the user share these copies. They are made again when the fonts or the names change; nobody else writes or
+/// uses them as long as the returned file is open.
+fn name_app_fonts(sources: &[&Path], shared: &Path) -> std::io::Result<fs::File> {
+    fs::create_dir_all(shared)?;
+    let in_use = fs::File::create(shared.join(".lock"))?;
+    in_use.lock()?;
+    let find =
+        |name: &str| sources.iter().map(|folder| folder.join(name)).find(|file| file.is_file()).unwrap_or_default();
+    let mut wanted = format!("{APP_FONTS}{LOCAL_NAMES:?}\n");
+    for font in app_fonts() {
+        let file = find(font.file);
+        let _ = writeln!(wanted, "{} {}", fs::metadata(&file).map_or(0, |meta| meta.len()), file_mtime_token(&file));
+    }
+    let made_from = shared.join(".made-from");
+    if fs::read_to_string(&made_from).is_ok_and(|made| made == wanted) {
+        return Ok(in_use);
+    }
+    for old in fs::read_dir(shared)?.flatten().filter(|old| old.file_name() != ".lock") {
+        fs::remove_file(old.path())?;
+    }
+    for font in app_fonts() {
+        let Ok(data) = fs::read(find(font.file)) else { continue };
+        let names = FontNames {
+            family: font.stands_for,
+            style: font.style,
+            full_name: font.full_name,
+            post_script_name: font.post_script_name,
+            typographic_family: font.typographic_family,
+            typographic_style: font.typographic_style,
+            listed_family: font.listed_family,
+            listed_style: font.listed_style,
+        };
+        fs::write(shared.join(font.file_for_apps()), with_names(&data, &names).unwrap_or(data))?;
+    }
+    fs::write(&made_from, wanted)?;
+    Ok(in_use)
+}
+
+/// Put the stand-ins for the fonts of Windows from the folder of [`name_app_fonts`] into an app's `C:\Windows\Fonts`. A font
+/// that the user installed stays.
+fn stage_app_fonts(shared: &Path, fonts_dst: &Path) -> std::io::Result<()> {
+    let there: HashMap<String, PathBuf> = fs::read_dir(fonts_dst)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| (entry.file_name().to_string_lossy().to_lowercase(), entry.path()))
+        .collect();
+    for font in app_fonts() {
+        let name = font.file_for_apps();
+        let src = shared.join(name);
+        let dst = there.get(&name.to_lowercase()).cloned().unwrap_or_else(|| fonts_dst.join(name));
+        let users = fs::metadata(&dst).is_ok_and(|meta| meta.len() > 0) && !is_stand_in_font(&dst);
+        if src.is_file() && !users && needs_copy(&src, &dst) {
+            // Programs that run keep the old file.
+            let _ = fs::remove_file(&dst);
+            fs::copy(&src, &dst)?;
+        }
+    }
+    Ok(())
+}
+
 /// Stage NeoDesk OS universal Windows compatibility shims (`ole32.dll`, `ole32_wine.dll`,
-/// `neodesk_compat_shim.dll`, `sppc.dll`, `neodesk_uia.dll`) and metric-compatible UI/document
-/// fonts (`Selawik`, `Carlito`, `Caladea`, `Liberation`) into `pfx`.
+/// `neodesk_compat_shim.dll`, `sppc.dll`, `neodesk_uia.dll`), the stand-ins for the fonts of Windows
+/// (`app-fonts-neodesk`), and other document fonts (`Selawik`, `Carlito`, `Caladea`, `Liberation`) into `pfx`.
 ///
 /// Idempotent and fast: uses a `.shims-fonts-staged` mtime/size fingerprint inside `pfx/pfx/` so
 /// warm launches and cloned base prefixes skip redundant directory walks in `< 0.1 ms`, while any
@@ -1135,8 +1311,7 @@ pub(crate) fn stage_universal_shims_and_fonts_with_roots(pfx: &Path, shim_dir: &
     if fs::read_to_string(&stamp).is_ok_and(|s| s.trim() == fingerprint)
         && nvidia_bridges_ready
         && (!shim_dir.join("neodesk_compat_shim.dll").is_file() || sys32.join("neodesk_compat_shim.dll").is_file())
-        && (!Path::new("/usr/share/fonts/neodesk-win/NeoDeskUI.ttf").is_file()
-            || fonts_dst.join("NeoDeskUI.ttf").is_file())
+        && (!Path::new(APP_FONTS_DIRS[0]).join("NeoDeskUI.ttf").is_file() || fonts_dst.join("segoeui.ttf").is_file())
         && (!Path::new("/usr/share/fonts/neodesk-selawik/selawk.ttf").is_file()
             || fonts_dst.join("selawk.ttf").is_file())
     {
@@ -1156,12 +1331,17 @@ pub(crate) fn stage_universal_shims_and_fonts_with_roots(pfx: &Path, shim_dir: &
 
     stage_gpu_video_bridges_with_root(&wine_root, system_wine_lib);
 
+    // Without the stamp the next start tries again, for instance after the disk was full.
+    let mut fonts_ready = true;
     if fs::create_dir_all(&fonts_dst).is_ok() {
-        // Purge any stale regular-only Wine `arial.ttf`/`times.ttf`/`cour.ttf` copies so metric-
-        // exact NeoDesk Sans/Serif/Mono bold & italic faces apply on upgraded prefixes too (#153).
-        purge_regular_only_wine_core_font_stubs(&fonts_dst);
+        purge_former_fonts(&fonts_dst);
+        if Path::new(APP_FONTS_DIRS[0]).is_dir() {
+            let shared = pfx.parent().unwrap_or(pfx).join(".app-fonts");
+            fonts_ready = name_app_fonts(&APP_FONTS_DIRS.map(Path::new), &shared)
+                .and_then(|_in_use| stage_app_fonts(&shared, &fonts_dst))
+                .is_ok();
+        }
         for font_dir in [
-            Path::new("/usr/share/fonts/neodesk-win"),
             Path::new("/usr/share/fonts/neodesk-selawik"),
             Path::new("/usr/share/fonts/neodesk-emoji"),
             Path::new("/usr/share/neodesk/explorer/fonts"),
@@ -1179,35 +1359,22 @@ pub(crate) fn stage_universal_shims_and_fonts_with_roots(pfx: &Path, shim_dir: &
                 if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("ttf") || e.eq_ignore_ascii_case("otf"))
                     && let Some(name) = path.file_name()
                 {
-                    // Never stage Wine's regular-only `arial.ttf`/`times.ttf`/`cour.ttf` stubs
-                    // (#153): they block true bold/italic substitution and lack bold/italic files.
+                    let dst = fonts_dst.join(name);
                     if font_dir == Path::new("/usr/share/wine/fonts")
-                        && name.to_str().is_some_and(|s| {
-                            s.eq_ignore_ascii_case("arial.ttf")
-                                || s.eq_ignore_ascii_case("times.ttf")
-                                || s.eq_ignore_ascii_case("cour.ttf")
-                        })
+                        && !name.to_str().is_some_and(|name| wants_wines_font(name, &dst))
                     {
                         continue;
                     }
-                    let dst = fonts_dst.join(name);
-                    // Never clobber genuine Microsoft Core Fonts (`arial.ttf`, `cour.ttf`,
-                    // `times.ttf`, etc.) with Wine's smaller placeholder TTF stubs from
-                    // `/usr/share/wine/fonts` — doing so breaks Adobe CoolType & Premiere Pro.
-                    let preserve_genuine_core_font = font_dir == Path::new("/usr/share/wine/fonts")
-                        && dst.is_file()
-                        && fs::metadata(&dst)
-                            .ok()
-                            .zip(fs::metadata(&path).ok())
-                            .is_some_and(|(d, s)| d.len() > s.len());
-                    if !preserve_genuine_core_font && needs_copy(&path, &dst) {
+                    if needs_copy(&path, &dst) {
                         let _ = fs::copy(&path, &dst);
                     }
                 }
             }
         }
     }
-    let _ = fs::write(&stamp, format!("{fingerprint}\n"));
+    if fonts_ready {
+        let _ = fs::write(&stamp, format!("{fingerprint}\n"));
+    }
 }
 
 fn needs_copy(src: &Path, dst: &Path) -> bool {
@@ -1472,7 +1639,7 @@ fn extract_vcredist_dlls_via_cabextract(installer: &Path, dest_dir: &Path) -> bo
     }
     // Keep CAB extraction strictly on disk alongside the cache rather than RAM-backed `/tmp` tmpfs (`H195`).
     let tmp = dest_dir.parent().unwrap_or(dest_dir).join(format!(".neodesk-vcr-tmp-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&tmp);
+    let _ = paths::remove_tree(&tmp);
     let out_dir = tmp.join("out");
     if fs::create_dir_all(&out_dir).is_err() {
         return false;
@@ -1516,7 +1683,7 @@ fn extract_vcredist_dlls_via_cabextract(installer: &Path, dest_dir: &Path) -> bo
             }
         }
     }
-    let _ = fs::remove_dir_all(&tmp);
+    let _ = paths::remove_tree(&tmp);
     copied > 0
 }
 
@@ -1848,17 +2015,8 @@ fn restore_post_dotnet4_registry<S: std::hash::BuildHasher>(pfx: &Path, env: &Ha
         return;
     }
     let headless = crate::headless_wine_env(env);
-    let reg = pfx.join("neodesk.reg");
-    if reg.is_file() {
-        let _ = Command::new("wine")
-            .args(["regedit", "/s"])
-            .arg(crate::unix_to_wine_path(&reg.to_string_lossy()))
-            .env_clear()
-            .envs(&headless)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+    if pfx.join("neodesk.reg").is_file() {
+        apply_registry_patch(pfx, &headless);
         crate::run_wineserver_wait(&headless);
     }
     let ndp_reg = pfx.join("dotnet-prereqs.reg");
@@ -2406,7 +2564,7 @@ pub fn ensure_rom_runtime(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn test_dirs(root: &Path) -> XdgDirs {
@@ -2735,30 +2893,134 @@ mod tests {
         assert_eq!(parse_checksum_for_filename(&manifest, "other.zip"), None);
     }
 
-    #[test]
-    fn purges_regular_only_wine_core_font_stubs_while_preserving_genuine_corefonts() {
-        let tmp = tempfile::tempdir().expect("tempdir");
-        let stub_dir = tmp.path().join("stubs");
-        fs::create_dir_all(&stub_dir).unwrap();
-        for f in ["arial.ttf", "times.ttf", "cour.ttf", "tahoma.ttf", "NeoDeskSans.ttf"] {
-            fs::write(stub_dir.join(f), b"ttf").unwrap();
-        }
-        purge_regular_only_wine_core_font_stubs(&stub_dir);
-        assert!(!stub_dir.join("arial.ttf").exists());
-        assert!(!stub_dir.join("times.ttf").exists());
-        assert!(!stub_dir.join("cour.ttf").exists());
-        assert!(stub_dir.join("tahoma.ttf").exists());
-        assert!(stub_dir.join("NeoDeskSans.ttf").exists());
+    /// A font file with nothing but the maker's mark, `more` bytes longer than needed.
+    pub(crate) fn fake_font(vendor: [u8; 4], more: usize) -> Vec<u8> {
+        let mut font = vec![0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0];
+        font.extend(*b"OS/2\0\0\0\0\0\0\0\x1c\0\0\0\x60");
+        font.extend([0; 58]);
+        font.extend(vendor);
+        font.extend(vec![0; more]);
+        font
+    }
 
-        // When genuine Microsoft bold companion files exist, regular files are strictly preserved.
-        let genuine_dir = tmp.path().join("genuine");
-        fs::create_dir_all(&genuine_dir).unwrap();
-        for f in ["arial.ttf", "arialbd.ttf", "times.ttf", "timesbd.ttf", "cour.ttf", "courbd.ttf"] {
-            fs::write(genuine_dir.join(f), b"genuine").unwrap();
+    #[test]
+    fn only_real_font_files_count_as_installed_wherever_they_are() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let (fonts, app, linux) = ("drive_c/windows/Fonts", "drive_c/App/Fonts", "linux/fonts");
+        for folder in [fonts, app, linux, "dosdevices"] {
+            fs::create_dir_all(root.path().join(folder)).unwrap();
         }
-        purge_regular_only_wine_core_font_stubs(&genuine_dir);
-        assert!(genuine_dir.join("arial.ttf").exists());
-        assert!(genuine_dir.join("times.ttf").exists());
-        assert!(genuine_dir.join("cour.ttf").exists());
+        std::os::unix::fs::symlink("../drive_c", root.path().join("dosdevices/c:")).unwrap();
+        std::os::unix::fs::symlink("../linux", root.path().join("dosdevices/z:")).unwrap();
+        for (file, vendor) in [
+            (format!("{fonts}/real.ttf"), *b"MONO"),
+            (format!("{fonts}/arial.ttf"), *b"NEOD"),
+            (format!("{app}/Custom.ttf"), *b"MONO"),
+            (format!("{app}/wine.ttf"), *b"Wine"),
+            (format!("{linux}/arial.ttf"), *b"MONO"),
+        ] {
+            fs::write(root.path().join(file), fake_font(vendor, 50)).unwrap();
+        }
+        fs::write(root.path().join(app).join("empty.ttf"), "").unwrap();
+        for (file, own) in [
+            ("REAL.TTF", true),
+            ("arial.ttf", false),
+            ("gone.ttf", false),
+            ("C:\\App\\Fonts\\custom.ttf", true),
+            ("c:/app/fonts/custom.ttf", true),
+            ("C:\\App\\Fonts\\wine.ttf", false),
+            ("C:\\App\\Fonts\\empty.ttf", false),
+            ("C:\\App\\Fonts", false),
+            ("Z:\\fonts\\arial.ttf", true),
+            ("Q:\\fonts\\arial.ttf", false),
+            ("", false),
+        ] {
+            assert_eq!(is_own_font_file(root.path(), file), own, "{file}");
+        }
+    }
+
+    #[test]
+    fn app_fonts_get_their_windows_file_names_and_never_replace_a_real_font() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let [package, emoji, shared, fonts] =
+            ["package", "emoji", ".app-fonts", "Fonts"].map(|name| tmp.path().join(name));
+        fs::create_dir_all(&package).unwrap();
+        fs::create_dir_all(&emoji).unwrap();
+        fs::create_dir_all(&fonts).unwrap();
+        for file in [
+            "NeoDeskSans.ttf",
+            "NeoDeskSansBold.ttf",
+            "NeoDeskUI.ttf",
+            "NeoDeskSerif.ttf",
+            "NeoDeskPaperMath.ttf",
+            "tahoma.ttf",
+        ] {
+            fs::write(package.join(file), fake_font(*b"NEOD", 100)).unwrap();
+        }
+        fs::write(emoji.join("NeoDeskUIEmoji.ttf"), fake_font(*b"NEOD", 100)).unwrap();
+        let package_folders = [package.as_path(), emoji.as_path()];
+        let stage =
+            || name_app_fonts(&package_folders, &shared).and_then(|_in_use| stage_app_fonts(&shared, &fonts)).unwrap();
+        // What an app set up by an older NeoDesk has: Wine's fonts, copies under NeoDesk's names, and the user's own fonts.
+        fs::write(fonts.join("times.ttf"), fake_font(*b"1ASC", 50)).unwrap();
+        fs::write(fonts.join("msyh.ttf"), fake_font(*b"WQYF", 50)).unwrap();
+        fs::write(fonts.join("tahoma.ttf"), fake_font(*b"Wine", 50)).unwrap();
+        fs::write(fonts.join("NeoDeskSans.ttf"), fake_font(*b"1ASC", 50)).unwrap();
+        fs::write(fonts.join("ARIAL.TTF"), fake_font(*b"MONO", 50)).unwrap();
+        fs::write(fonts.join("other.ttf"), fake_font(*b"MS  ", 50)).unwrap();
+
+        purge_former_fonts(&fonts);
+        stage();
+
+        let mut names: Vec<String> =
+            fs::read_dir(&fonts).unwrap().flatten().map(|entry| entry.file_name().into_string().unwrap()).collect();
+        names.sort();
+        assert_eq!(
+            names,
+            [
+                "ARIAL.TTF",
+                "NeoDeskPaperMath.ttf",
+                "arialbd.ttf",
+                "other.ttf",
+                "segoeui.ttf",
+                "seguiemj.ttf",
+                "tahoma.ttf",
+                "times.ttf"
+            ]
+        );
+        assert_eq!(font_vendor(&fonts.join("ARIAL.TTF")), Some(*b"MONO"), "the user's Arial stays");
+        for file in ["arialbd.ttf", "segoeui.ttf", "tahoma.ttf", "times.ttf"] {
+            assert_eq!(font_vendor(&fonts.join(file)), Some(*b"NEOD"), "{file}");
+        }
+
+        // A new version of the package comes through, a real font that was installed meanwhile stays.
+        fs::write(package.join("NeoDeskUI.ttf"), fake_font(*b"NEOD", 200)).unwrap();
+        fs::write(package.join("NeoDeskSerif.ttf"), fake_font(*b"NEOD", 200)).unwrap();
+        fs::write(fonts.join("times.ttf"), fake_font(*b"MONO", 50)).unwrap();
+        stage();
+        assert_eq!(fs::metadata(fonts.join("segoeui.ttf")).unwrap().len(), fake_font(*b"NEOD", 200).len() as u64);
+        assert_eq!(font_vendor(&fonts.join("times.ttf")), Some(*b"MONO"));
+        assert_eq!(font_vendor(&tmp.path().join("none.ttf")), None);
+
+        // Fonts of the package that are gone don't stay in the folder for all apps.
+        fs::remove_file(package.join("NeoDeskPaperMath.ttf")).unwrap();
+        drop(name_app_fonts(&package_folders, &shared).unwrap());
+        assert!(!shared.join("NeoDeskPaperMath.ttf").exists() && shared.join("segoeui.ttf").is_file());
+
+        // From Wine's folder comes only what is missing.
+        fs::write(fonts.join("symbol.ttf"), fake_font(*b"MONO", 50)).unwrap();
+        fs::write(fonts.join("marlett.ttf"), fake_font(*b"Wine", 50)).unwrap();
+        for (name, wanted) in [
+            ("symbol.ttf", false),
+            ("marlett.ttf", true),
+            ("NeoDeskEmoji.ttf", true),
+            ("NeoDeskSans.ttf", false),
+            ("times.ttf", false),
+            ("msyh.ttf", false),
+            ("tahoma.ttf", false),
+            ("tahomabd.ttf", true),
+        ] {
+            assert_eq!(wants_wines_font(name, &fonts.join(name)), wanted, "{name}");
+        }
     }
 }

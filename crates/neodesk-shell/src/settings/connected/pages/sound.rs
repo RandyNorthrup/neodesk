@@ -222,13 +222,15 @@ impl SoundPage {
                 set(move |v| set_vol.set_volume(id, v)),
                 " %",
                 "",
-            ),
+            )
+            .with_key(format!("stream:{id}:volume")),
             toggle(
                 &format!("Mute {label}"),
                 get(move || Ok(muted()?.muted)),
                 set(move |v| set_muted.set_mute(id, v)),
                 "",
-            ),
+            )
+            .with_key(format!("stream:{id}:mute")),
         ]
     }
 
@@ -276,6 +278,7 @@ impl SoundPage {
             }),
             "",
         )
+        .with_key(format!("card:{id}:profile"))
     }
 
     /// Saved preference order, then outputs not ordered yet.

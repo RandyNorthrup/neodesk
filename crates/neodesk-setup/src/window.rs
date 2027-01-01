@@ -68,7 +68,7 @@ window.setup-app.tier-compact button.setup-theme-btn { padding: 7px 10px; }
 /// (dropdowns, switches, checkbuttons) match NeoDesk's theme even on a fresh first boot (`#114`).
 #[must_use]
 pub fn color_scheme_for_theme(theme_name: &str) -> gtk::InterfaceColorScheme {
-    let is_light = theme_model::builtin(theme_name).is_ok_and(|t| t.bg.luminance() > 0.4);
+    let is_light = theme_model::builtin(theme_name).is_ok_and(|t| t.is_light());
     if is_light { gtk::InterfaceColorScheme::Light } else { gtk::InterfaceColorScheme::Dark }
 }
 
@@ -839,7 +839,7 @@ fn build_step_ready(state: &Rc<SetupWindow>) -> gtk::Box {
         ("Super + Space", "Open Universal Launcher"),
         ("Super + 1–9", "Swap or Park Workspaces Across Monitors"),
         ("Super + Alt + M", "Toggle Top Bar Slide-Out App Menu"),
-        ("Super + Shift + V", "Open Clipboard History"),
+        ("Super + V", "Open Clipboard History"),
         ("Super + Ctrl + V", "Type Clipboard Directly into Any Window"),
         ("Print", "Screenshot & Screen Recording"),
     ] {

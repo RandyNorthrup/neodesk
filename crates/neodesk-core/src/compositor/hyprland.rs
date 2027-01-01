@@ -266,6 +266,7 @@ fn window(item: &Value) -> Result<Option<(i64, Window)>, Problem> {
         initial_class: text_or_empty("initialClass"),
         title: text_or_empty("title"),
         workspace: workspace.get("name").map_or_else(String::new, pyvalue::to_str),
+        blocked: false,
     };
     let history = match item.get("focusHistoryID") {
         Some(value) => data(pyvalue::to_int(value))?,
@@ -1558,6 +1559,7 @@ mod tests {
             initial_class: String::new(),
             title: String::new(),
             workspace: workspace.to_owned(),
+            blocked: false,
         };
         assert!(crate::compositor::is_minimised(&window("special:minimized")));
         assert!(!crate::compositor::is_minimised(&window("special:scratch")));
@@ -1604,6 +1606,7 @@ mod tests {
             initial_class: String::new(),
             title: String::new(),
             workspace: "1".to_owned(),
+            blocked: false,
         };
         assert!(hypr.close_window(&win(ADDRESS)).is_ok());
         assert_eq!(
@@ -1915,6 +1918,7 @@ mod tests {
             initial_class: "Ed".into(),
             title: "Editor".into(),
             workspace: "1".into(),
+            blocked: false,
         };
         hypr_ed.switch_workspace("2").unwrap();
         hypr_ed.switch_workspace("media").unwrap();

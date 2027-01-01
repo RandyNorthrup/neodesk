@@ -18,6 +18,7 @@ use gtk4_layer_shell::{KeyboardMode, Layer};
 use super::pixels::{Area, Screen, scale_for, size_at};
 use super::select::{Goal, Mode, Outcome, Selection, Taken};
 use super::toolbar::Toolbar;
+use crate::ui::overlay::leave_on_switching;
 use crate::ui::{a11y, layer};
 
 /// The layer namespace (Hyprland rules can name it).
@@ -504,7 +505,7 @@ impl Overlay {
         surface.view.add_controller(twice);
         let motion = gtk::EventControllerMotion::new();
         let (weak, view) = (Rc::downgrade(&self.0), surface.view.downgrade());
-        motion.connect_motion(move |_, x, y| {
+        let pointed = move |x: f64, y: f64| {
             if let (Some(overlay), Some(view)) = (upgrade(&weak), view.upgrade()) {
                 let (gx, gy) = global(&view, x, y);
                 let dragging = overlay.selection().is_some_and(|s| s.borrow().dragging());
@@ -513,7 +514,10 @@ impl Overlay {
                 }
                 overlay.cursor(&view, gx, gy);
             }
-        });
+        };
+        let entered = pointed.clone();
+        motion.connect_enter(move |_, x, y| entered(x, y));
+        motion.connect_motion(move |_, x, y| pointed(x, y));
         surface.view.add_controller(motion);
         let keys = gtk::EventControllerKey::new();
         let weak = Rc::downgrade(&self.0);
@@ -528,6 +532,18 @@ impl Overlay {
             glib::Propagation::Stop
         });
         surface.window.add_controller(keys);
+        let weak = Rc::downgrade(&self.0);
+        layer::on_close(&surface.window, move || {
+            if let Some(overlay) = upgrade(&weak) {
+                overlay.cancel();
+            }
+        });
+        let weak = Rc::downgrade(&self.0);
+        leave_on_switching(&surface.window, move || {
+            if let Some(overlay) = upgrade(&weak) {
+                overlay.cancel();
+            }
+        });
     }
 
     fn selection(&self) -> Option<Rc<RefCell<Selection>>> {

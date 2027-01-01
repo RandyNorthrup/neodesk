@@ -1,0 +1,668 @@
+From: Randy Northrup <randy.northrup@gmail.com>
+Date: Tue, 29 Dec 2026 21:10:00 -0800
+Subject: [PATCH] win32u: Find the size for a line height, and widths, as Windows does.
+
+A program can ask for the size of the letters or for the height of a line.
+For a line, Windows looks into the font's table of line heights, and if it
+has none, it scales lines and widths by the exact factor, not by the whole
+letter size. Wine always took a whole letter size, and often another one:
+one in five lines was a pixel too low or had letters of another size, and
+text without a size was 2 pixels too small.
+
+The font says if the widths of its letters follow the exact factor: with
+two flags for all letters, or with a table that has a size for each. The
+picture of a letter stays the same, only the place of the next one moves.
+
+A table with widths in pixels has one byte for each, so 255 also stands for
+all larger ones. Windows takes it as it is, and large letters overlap. The
+width comes from the letter itself then.
+
+The rules come from asking Windows about lines of 1 to 300 pixels in 270
+fonts made for this test: with and without tables, with gaps in them, with
+all flags, and with PostScript outlines. 80,000 lines and widths are the
+same now, except where Windows rounds a number that ends in exactly .5.
+
+diff --git a/dlls/win32u/freetype.c b/dlls/win32u/freetype.c
+index 9de46b3..c69137e 100644
+--- a/dlls/win32u/freetype.c
++++ b/dlls/win32u/freetype.c
+@@ -220,6 +220,9 @@ struct font_private_data
+     int device_checked;   /* device_widths is valid */
+     UINT device_count;    /* number of glyphs in device_widths */
+     BYTE *device_widths;  /* advance widths of all glyphs at this size in pixels, from the hdmx table */
++    int linear_checked;   /* linear_sizes is valid */
++    UINT linear_count;    /* number of glyphs in linear_sizes */
++    BYTE *linear_sizes;   /* the size from which on each glyph has a width that isn't hinted, from the LTSH table */
+ };
+ 
+ static inline FT_Face get_ft_face( struct gdi_font *font )
+@@ -1666,60 +1669,17 @@ static inline USHORT get_fixed_windescent(USHORT windescent)
+     return abs((SHORT)windescent);
+ }
+ 
+-static int calc_ppem_for_height(FT_Face ft_face, int height)
++/* what the font says about the height of a line, in font units */
++static void get_line_units( FT_Face ft_face, INT *ascent, INT *descent )
+ {
+-    TT_OS2 *pOS2;
+-    TT_HoriHeader *pHori;
+-
+-    int ppem;
+-    const int MAX_PPEM = (1 << 16) - 1;
+-
+-    pOS2 = pFT_Get_Sfnt_Table(ft_face, ft_sfnt_os2);
+-    pHori = pFT_Get_Sfnt_Table(ft_face, ft_sfnt_hhea);
+-
+-    if(height == 0) height = 16;
+-
+-    /* Calc. height of EM square:
+-     *
+-     * For +ve lfHeight we have
+-     * lfHeight = (winAscent + winDescent) * ppem / units_per_em
+-     * Re-arranging gives:
+-     * ppem = units_per_em * lfheight / (winAscent + winDescent)
+-     *
+-     * For -ve lfHeight we have
+-     * |lfHeight| = ppem
+-     * [i.e. |lfHeight| = (winAscent + winDescent - il) * ppem / units_per_em
+-     * with il = winAscent + winDescent - units_per_em]
+-     *
+-     */
+-
+-    if(height > 0) {
+-        USHORT windescent = get_fixed_windescent(pOS2->usWinDescent);
+-        int units;
+-
+-        if(pOS2->usWinAscent + windescent == 0)
+-            units = pHori->Ascender - pHori->Descender;
+-        else
+-            units = pOS2->usWinAscent + windescent;
+-        ppem = pFT_MulDiv(ft_face->units_per_EM, height, units);
+-
+-        /* If rounding ends up getting a font exceeding height, choose a smaller ppem */
+-        if(ppem > 1 && pFT_MulDiv(units, ppem, ft_face->units_per_EM) > height)
+-            --ppem;
+-
+-        if(ppem > MAX_PPEM) {
+-            WARN("Ignoring too large height %d, ppem %d\n", height, ppem);
+-            ppem = 1;
+-        }
+-    }
+-    else if(height >= -MAX_PPEM)
+-        ppem = -height;
+-    else {
+-        WARN("Ignoring too large height %d\n", height);
+-        ppem = 1;
+-    }
+-
+-    return ppem;
++    const TT_OS2 *os2 = pFT_Get_Sfnt_Table( ft_face, ft_sfnt_os2 );
++    const TT_HoriHeader *hori = pFT_Get_Sfnt_Table( ft_face, ft_sfnt_hhea );
++
++    *ascent = os2 ? os2->usWinAscent : 0;
++    *descent = os2 ? get_fixed_windescent( os2->usWinDescent ) : 0;
++    if (*ascent + *descent) return;
++    *ascent = hori ? hori->Ascender : ft_face->ascender;
++    *descent = -(hori ? hori->Descender : ft_face->descender);
+ }
+ 
+ static struct font_mapping *map_font_file( const char *name )
+@@ -1773,8 +1733,6 @@ static void unmap_font_file( struct font_mapping *mapping )
+     }
+ }
+ 
+-static int load_VDMX(struct gdi_font *font, int height);
+-
+ /*************************************************************
+  * freetype_destroy_font
+  */
+@@ -1785,6 +1743,7 @@ static void freetype_destroy_font( struct gdi_font *font )
+     if (data->ft_face) pFT_Done_Face( data->ft_face );
+     if (data->mapping) unmap_font_file( data->mapping );
+     free( data->device_widths );
++    free( data->linear_sizes );
+     free( data );
+ }
+ 
+@@ -1871,14 +1830,6 @@ static UINT freetype_get_font_data( struct gdi_font *font, UINT table, UINT offs
+     return len;
+ }
+ 
+-/*************************************************************
+- * load_VDMX
+- *
+- * load the vdmx entry for the specified height
+- */
+-
+-
+-
+ typedef struct {
+     WORD version;
+     WORD numRecs;
+@@ -1904,134 +1855,179 @@ typedef struct {
+     WORD yMin;
+ } VDMX_vTable;
+ 
+-static int load_VDMX(struct gdi_font *font, int height)
++/* one line of the table of line heights, in pixels */
++struct line_height
+ {
+-    VDMX_Header hdr;
+-    VDMX_group group;
+-    BYTE devXRatio, devYRatio;
+-    USHORT numRecs, numRatios;
+-    UINT result, offset = -1;
+-    int i, ppem = 0;
+-
+-    result = freetype_get_font_data(font, MS_VDMX_TAG, 0, &hdr, sizeof(hdr));
+-
+-    if(result == GDI_ERROR) /* no vdmx table present, use linear scaling */
+-	return ppem;
+-
+-    /* FIXME: need the real device aspect ratio */
+-    devXRatio = 1;
+-    devYRatio = 1;
+-
+-    numRecs = GET_BE_WORD(hdr.numRecs);
+-    numRatios = GET_BE_WORD(hdr.numRatios);
++    BOOL valid;
++    INT  up;
++    INT  down;
++};
+ 
+-    TRACE("version = %d numRecs = %d numRatios = %d\n", GET_BE_WORD(hdr.version), numRecs, numRatios);
+-    for(i = 0; i < numRatios; i++) {
+-	Ratios ratio;
++/* the largest letters that Windows takes from the table: it ignores the line for 255 */
++#define MAX_TABLE_SIZE 254
+ 
+-	offset = sizeof(hdr) + (i * sizeof(Ratios));
+-	freetype_get_font_data(font, MS_VDMX_TAG, offset, &ratio, sizeof(Ratios));
+-	offset = -1;
++/*************************************************************
++ * load_line_heights
++ *
++ * A font can have a table (VDMX) with the height of its lines for each letter size. FALSE if it has none.
++ */
++static BOOL load_line_heights( struct gdi_font *font, struct line_height *lines )
++{
++    VDMX_Header header;
++    VDMX_group group;
++    VDMX_vTable record;
++    Ratios ratio;
++    WORD start;
++    UINT i, count, pos;
+ 
+-	TRACE("Ratios[%d] %d  %d : %d -> %d\n", i, ratio.bCharSet, ratio.xRatio, ratio.yStartRatio, ratio.yEndRatio);
++    if (freetype_get_font_data( font, MS_VDMX_TAG, 0, &header, sizeof(header) ) != sizeof(header)) return FALSE;
+ 
++    count = GET_BE_WORD( header.numRatios );
++    for (i = 0; i < count; i++)
++    {
++        pos = sizeof(header) + i * sizeof(ratio);
++        if (freetype_get_font_data( font, MS_VDMX_TAG, pos, &ratio, sizeof(ratio) ) != sizeof(ratio)) return TRUE;
+         if (!ratio.bCharSet) continue;
++        /* FIXME: need the real device aspect ratio */
++        if (!ratio.xRatio && !ratio.yStartRatio && !ratio.yEndRatio) break;
++        if (ratio.xRatio == 1 && ratio.yStartRatio <= 1 && ratio.yEndRatio >= 1) break;
++    }
++    if (i == count) return TRUE;
++
++    pos = sizeof(header) + count * sizeof(ratio) + i * sizeof(start);
++    if (freetype_get_font_data( font, MS_VDMX_TAG, pos, &start, sizeof(start) ) != sizeof(start)) return TRUE;
++    pos = GET_BE_WORD( start );
++    if (freetype_get_font_data( font, MS_VDMX_TAG, pos, &group, sizeof(group) ) != sizeof(group)) return TRUE;
++    pos += sizeof(group);
++    count = GET_BE_WORD( group.recs );
++    for (i = 0; i < count; i++, pos += sizeof(record))
++    {
++        UINT size;
+ 
+-	if((ratio.xRatio == 0 &&
+-	    ratio.yStartRatio == 0 &&
+-	    ratio.yEndRatio == 0) ||
+-	   (devXRatio == ratio.xRatio &&
+-	    devYRatio >= ratio.yStartRatio &&
+-	    devYRatio <= ratio.yEndRatio))
+-	    {
+-		WORD group_offset;
+-
+-		offset = sizeof(hdr) + numRatios * sizeof(ratio) + i * sizeof(group_offset);
+-		freetype_get_font_data(font, MS_VDMX_TAG, offset, &group_offset, sizeof(group_offset));
+-		offset = GET_BE_WORD(group_offset);
+-		break;
+-	    }
++        if (freetype_get_font_data( font, MS_VDMX_TAG, pos, &record, sizeof(record) ) != sizeof(record)) break;
++        size = GET_BE_WORD( record.yPelHeight );
++        if (!size || size > MAX_TABLE_SIZE) continue;
++        lines[size].valid = TRUE;
++        lines[size].up = (SHORT)GET_BE_WORD( record.yMax );
++        lines[size].down = -(SHORT)GET_BE_WORD( record.yMin );
+     }
++    TRACE( "%u lines, sizes %u to %u\n", count, group.startsz, group.endsz );
++    return TRUE;
++}
+ 
+-    if(offset == -1) return 0;
+-
+-    if(freetype_get_font_data(font, MS_VDMX_TAG, offset, &group, sizeof(group)) != GDI_ERROR) {
+-	USHORT recs;
+-	BYTE startsz, endsz;
+-	VDMX_vTable *vTable;
+-
+-	recs = GET_BE_WORD(group.recs);
+-	startsz = group.startsz;
+-	endsz = group.endsz;
+-
+-	TRACE("recs=%d  startsz=%d  endsz=%d\n", recs, startsz, endsz);
+-
+-	vTable = malloc( recs * sizeof(*vTable) );
+-	result = freetype_get_font_data(font, MS_VDMX_TAG, offset + sizeof(group), vTable, recs * sizeof(*vTable));
+-	if(result == GDI_ERROR) {
+-	    FIXME("Failed to retrieve vTable\n");
+-	    goto end;
+-	}
+-
+-	if(height > 0) {
+-	    for(i = 0; i < recs; i++) {
+-                SHORT yMax = GET_BE_WORD(vTable[i].yMax);
+-                SHORT yMin = GET_BE_WORD(vTable[i].yMin);
+-                ppem = GET_BE_WORD(vTable[i].yPelHeight);
+-
+-		if(yMax + -yMin == height) {
+-		    font->yMax = yMax;
+-		    font->yMin = yMin;
+-                    TRACE("ppem %d found; height=%d  yMax=%d  yMin=%d\n", ppem, height, font->yMax, font->yMin);
+-		    break;
+-		}
+-		if(yMax + -yMin > height) {
+-		    if(--i < 0) {
+-			ppem = 0;
+-			goto end; /* failed */
+-		    }
+-		    font->yMax = GET_BE_WORD(vTable[i].yMax);
+-		    font->yMin = GET_BE_WORD(vTable[i].yMin);
+-                    ppem = GET_BE_WORD(vTable[i].yPelHeight);
+-                    TRACE("ppem %d found; height=%d  yMax=%d  yMin=%d\n", ppem, height, font->yMax, font->yMin);
+-		    break;
+-		}
+-	    }
+-	    if(!font->yMax) {
+-		ppem = 0;
+-		TRACE("ppem not found for height %d\n", height);
+-	    }
+-	} else {
+-	    ppem = -height;
+-	    if(ppem < startsz || ppem > endsz)
+-            {
+-                ppem = 0;
+-                goto end;
+-            }
++/*************************************************************
++ * find_line_height
++ *
++ * Find the size of the letters in the table for a line of the given height. Windows begins at the size that fits best
++ * without the table, goes down while the line is too high, or up while the next one fits. If the line has exactly the
++ * height, it takes the smallest letters with that height, but not for lines of 255 pixels and more.
++ * too_high tells that the line of the letters is higher when it is worked out without the table.
++ * Returns 0 if the table has no such line; the letter size can be a different one then.
++ */
++static UINT find_line_height( const struct line_height *lines, UINT *ppem, INT height, BOOL too_high )
++{
++    UINT i, size, first = 1, last = MAX_TABLE_SIZE;
++    BOOL listed;
++
++#define LINE(size) (lines[size].up + lines[size].down)
++    while (last && !lines[last].valid) last--;
++    if (too_high && *ppem > last) (*ppem)--;
++    if (!last || (height >= 255 && *ppem > last)) return 0;
++    while (!lines[first].valid) first++;
++    listed = *ppem <= last && lines[*ppem].valid;
++
++    size = min( max( *ppem, first ), last );
++    while (lines[size].valid && LINE(size) > height) size--;
++    if (lines[size].valid)
++    {
++        while (lines[size + 1].valid && LINE(size) < height && LINE(size + 1) <= height) size++;
++        for (i = first; i < size && height < 255; i++) if (lines[i].valid && LINE(i) == height) return i;
++        return listed || LINE(size) == height ? size : 0;
++    }
+ 
+-	    for(i = 0; i < recs; i++) {
+-		USHORT yPelHeight;
+-		yPelHeight = GET_BE_WORD(vTable[i].yPelHeight);
++    if (listed) *ppem = max( size, 1 );
++    if (*ppem > first && *ppem < last && height < 255)  /* the table leaves out this size */
++    {
++        for (i = first; !lines[i].valid || LINE(i) < height; i++) if (i == last) return 0;
++        if (LINE(i) == height) return i;
++    }
++    return 0;
++#undef LINE
++}
+ 
+-		if(yPelHeight > ppem)
+-                {
+-                    ppem = 0;
+-                    break; /* failed */
+-                }
++/*************************************************************
++ * set_font_size
++ *
++ * Work out the size of a scalable font from the height in the LOGFONT. A negative height is the size of the letters (the
++ * em square), a positive one the height of a line. The outlines always have a whole number of pixels per em. Everything
++ * else has it only if the font has a table of line heights; without one, Windows scales by the exact factor.
++ */
++static void set_font_size( struct gdi_font *font, FT_Face ft_face )
++{
++    struct line_height lines[MAX_TABLE_SIZE + 2] = {{0}};  /* the first and the last one are never valid */
++    const TT_Header *head = pFT_Get_Sfnt_Table( ft_face, ft_sfnt_head );
++    const INT em = ft_face->units_per_EM, max_height = (1 << 16) - 1;
++    const BOOL postscript = !!(font->ntmFlags & NTM_PS_OPENTYPE);
++    const UINT smallest = postscript ? 1 : 2;
++    BOOL has_table = !postscript && load_line_heights( font, lines );
++    INT height = font->lf.lfHeight, ascent, descent, units;
++    UINT ppem, size = 0;
++    FT_Fixed scale;
++
++    get_line_units( ft_face, &ascent, &descent );
++    if ((units = ascent + descent) <= 0) units = em;
++    if (postscript) units = max( units, em );
++
++    if (height > max_height || height < -max_height)
++    {
++        WARN( "Ignoring too large height %d\n", height );
++        height = -1;
++    }
++    if (!height) height = -16;
+ 
+-		if(yPelHeight == ppem) {
+-		    font->yMax = GET_BE_WORD(vTable[i].yMax);
+-		    font->yMin = GET_BE_WORD(vTable[i].yMin);
+-                    TRACE("ppem %d found; yMax=%d  yMin=%d\n", ppem, font->yMax, font->yMin);
+-		    break;
+-		}
+-	    }
+-	}
+-	end:
+-	free( vTable );
++    if (height < 0)
++    {
++        ppem = max( -height, smallest );
++        scale = pFT_MulDiv( ppem, 1 << 16, em );
++        if (ppem <= MAX_TABLE_SIZE && lines[ppem].valid) size = ppem;
++    }
++    else
++    {
++        scale = pFT_MulDiv( height, 1 << 16, units );
++        ppem = pFT_MulFix( em, scale );
++        if (ppem < smallest)
++        {
++            ppem = smallest;
++            scale = pFT_MulDiv( ppem, 1 << 16, em );
++            height = pFT_MulDiv( units, ppem, em );
++        }
++        else if (ppem > max_height)
++        {
++            WARN( "Ignoring too large height %d, ppem %u\n", height, ppem );
++            ppem = 2;
++            scale = pFT_MulDiv( ppem, 1 << 16, em );
++        }
++        if (has_table)
++        {
++            size = find_line_height( lines, &ppem, height, pFT_MulDiv( units, ppem, em ) > height );
++            if (size) ppem = size;
++            else if (ppem > 1 && pFT_MulDiv( units, ppem, em ) > height) ppem--;
++        }
+     }
+ 
+-    return ppem;
++    font->ppem = ppem;
++    font->ascent = size ? lines[size].up : pFT_MulFix( ascent, scale );
++    font->descent = size ? max( lines[size].down, 0 ) : pFT_MulFix( descent, scale );
++    font->em_scale = has_table ? pFT_MulDiv( ppem, 1 << 16, em ) : scale;
++    if (postscript)  /* the driver for these fonts gives lines and widths for the whole letter size */
++    {
++        font->descent = pFT_MulDiv( descent, ppem, em );
++        font->ascent = pFT_MulDiv( units, ppem, em ) - font->descent;
++    }
++    /* the font says if its instructions change the widths */
++    font->linear_widths = !postscript && head && !(head->Flags & 0x14);
++    TRACE( "height %d => ppem %u, scale %#x, ascent %d, descent %d\n",
++           font->lf.lfHeight, ppem, font->em_scale, font->ascent, font->descent );
+ }
+ 
+ static BOOL select_charmap(FT_Face ft_face, FT_Encoding encoding)
+@@ -2245,10 +2241,7 @@ static BOOL freetype_load_font( struct gdi_font *font )
+ 
+     if (font->scalable)
+     {
+-        /* load the VDMX table if we have one */
+-        font->ppem = load_VDMX( font, font->lf.lfHeight );
+-        if (font->ppem == 0) font->ppem = calc_ppem_for_height( ft_face, font->lf.lfHeight );
+-        TRACE( "height %d => ppem %d\n", font->lf.lfHeight, font->ppem );
++        set_font_size( font, ft_face );
+         height = font->ppem;
+         font->ttc_item_offset = get_ttc_offset( ft_face, font->face_index );
+         font->otm.otmEMSquare = ft_face->units_per_EM;
+@@ -2557,7 +2550,8 @@ static FT_Vector get_exact_advance( struct gdi_font *font, FT_Pos base_advance,
+     if (freetype_set_outline_text_metrics(incoming_font) &&
+         !(incoming_font->otm.otmTextMetrics.tmPitchAndFamily & TMPF_FIXED_PITCH)) {
+         UINT avg_advance;
+-        em_scale = pFT_MulDiv(incoming_font->ppem, 1 << 16, get_ft_face(incoming_font)->units_per_EM);
++        em_scale = incoming_font->linear_widths ? incoming_font->em_scale :
++                   pFT_MulDiv(incoming_font->ppem, 1 << 16, get_ft_face(incoming_font)->units_per_EM);
+         avg_advance = pFT_MulFix(incoming_font->ntmAvgWidth, em_scale);
+         fixed_pitch_full = (avg_advance > 0 &&
+                             (base_advance + 63) >> 6 ==
+@@ -3498,7 +3492,34 @@ static FT_Pos get_device_advance( struct gdi_font *font, FT_Face ft_face, FT_UIn
+         }
+         TRACE( "device widths of %u glyphs at %u ppem\n", data->device_count, ppem );
+     }
+-    return glyph < data->device_count ? data->device_widths[glyph] << 6 : 0;
++    if (glyph >= data->device_count) return 0;
++    /* This is also the byte for every larger width. Windows takes it as it is, and wide letters overlap. */
++    if (data->device_widths[glyph] == 255) return 0;
++    return data->device_widths[glyph] << 6;
++}
++
++/* Is the advance of the glyph the width in font units times the scale of the font, whatever the hinted outline says?
++ * The font as a whole or a table with a size for each glyph can say so. Windows then doesn't stretch the outline: only
++ * the place of the next glyph depends on the exact height. */
++static BOOL has_linear_advance( struct gdi_font *font, FT_Face ft_face, FT_UInt glyph )
++{
++    struct font_private_data *data = font->private;
++
++    if (font->linear_widths) return TRUE;
++    if (!data->linear_checked)
++    {
++        struct { WORD version; WORD count; } header;
++        UINT size;
++
++        data->linear_checked = 1;
++        if (font->ntmFlags & NTM_PS_OPENTYPE) return FALSE;
++        if (freetype_get_font_data( font, MS_LTSH_TAG, 0, &header, sizeof(header) ) != sizeof(header)) return FALSE;
++        size = min( GET_BE_WORD( header.count ), ft_face->num_glyphs );
++        if (!size || !(data->linear_sizes = malloc( size ))) return FALSE;
++        if (freetype_get_font_data( font, MS_LTSH_TAG, sizeof(header), data->linear_sizes, size ) == size)
++            data->linear_count = size;
++    }
++    return glyph < data->linear_count && font->ppem >= data->linear_sizes[glyph];
+ }
+ 
+ /* fit the loaded (x unhinted) outline to the black-and-white advance: scale x about the pen position, keep the
+@@ -3560,7 +3581,7 @@ static UINT freetype_get_glyph_outline( struct gdi_font *font, UINT glyph, UINT
+     FT_BBox bbox;
+     FT_Int load_flags = get_load_flags(format);
+     FT_Matrix transform_matrices[3], *matrices = NULL;
+-    BOOL vertical_metrics, one_advance;
++    BOOL vertical_metrics, one_advance, linear_advance;
+     FT_Pos strike_advance = 0, compat_advance = 0, device_advance = 0, stem = 0;
+     FT_Size main_size = NULL;
+     BOOL mono_load = FALSE;
+@@ -3585,6 +3606,9 @@ static UINT freetype_get_glyph_outline( struct gdi_font *font, UINT glyph, UINT
+         (device_advance = get_device_advance( font, ft_face, glyph )))
+         stem = get_natural_stem( font, ft_face );
+ 
++    linear_advance = !device_advance && !vertical_metrics && !(load_flags & FT_LOAD_NO_HINTING) &&
++                     FT_IS_SCALABLE( ft_face ) && has_linear_advance( font, ft_face, glyph );
++
+     if (one_advance && !matrices && !vertical_metrics && format != GGO_BITMAP)
+         strike_advance = get_strike_advance( ft_face, glyph );
+     else if (!one_advance && !(load_flags & FT_LOAD_NO_HINTING) && !matrices && !vertical_metrics &&
+@@ -3598,12 +3622,14 @@ static UINT freetype_get_glyph_outline( struct gdi_font *font, UINT glyph, UINT
+         else
+         {
+             stem = get_natural_stem( font, ft_face );
+-            compat_advance = device_advance ? device_advance : get_bw_hinted_advance( font, ft_face, glyph );
++            if (device_advance) compat_advance = device_advance;
++            else if (!linear_advance) compat_advance = get_bw_hinted_advance( font, ft_face, glyph );
+         }
+     }
+ 
+     if (matrices || format != GGO_BITMAP) load_flags |= FT_LOAD_NO_BITMAP;
+     if (vertical_metrics) load_flags |= FT_LOAD_VERTICAL_LAYOUT;
++    if (linear_advance) load_flags |= FT_LOAD_LINEAR_DESIGN;
+ 
+     if (mono_load) main_size = activate_mono_size( font, ft_face );
+     err = pFT_Load_Glyph(ft_face, glyph, load_flags & FT_LOAD_NO_HINTING ? load_flags : load_flags | FT_LOAD_PEDANTIC);
+@@ -3622,6 +3648,8 @@ static UINT freetype_get_glyph_outline( struct gdi_font *font, UINT glyph, UINT
+ 
+     metrics = ft_face->glyph->metrics;
+     if (strike_advance) metrics.horiAdvance = strike_advance;
++    else if (linear_advance && ft_face->glyph->format == FT_GLYPH_FORMAT_OUTLINE)
++        metrics.horiAdvance = pFT_MulFix( ft_face->glyph->linearHoriAdvance, font->em_scale ) << 6;
+     if (device_advance && metrics.horiAdvance != device_advance) compat_advance = device_advance;
+     if (compat_advance) fit_glyph_to_advance( ft_face->glyph, &metrics, compat_advance, stem );
+     if(font->fake_bold) {
+@@ -3815,9 +3843,7 @@ static BOOL freetype_set_outline_text_metrics( struct gdi_font *font )
+     TT_HoriHeader *pHori;
+     TT_Postscript *pPost;
+     TT_Header *pHead;
+-    FT_Fixed em_scale;
+     INT ascent, descent;
+-    USHORT windescent;
+ 
+     TRACE("font=%p\n", font);
+ 
+@@ -3837,8 +3863,6 @@ static BOOL freetype_set_outline_text_metrics( struct gdi_font *font )
+                                   lstrlenW( (WCHAR *)font->otm.otmpFaceName ) + 1 +
+                                   lstrlenW( (WCHAR *)font->otm.otmpFullName ) + 1) * sizeof(WCHAR);
+ 
+-    em_scale = (FT_Fixed)pFT_MulDiv(font->ppem, 1 << 16, ft_face->units_per_EM);
+-
+     pOS2 = pFT_Get_Sfnt_Table(ft_face, ft_sfnt_os2);
+     if(!pOS2) {
+         FIXME("Can't find OS/2 table - not TT font?\n");
+@@ -3866,28 +3890,14 @@ static BOOL freetype_set_outline_text_metrics( struct gdi_font *font )
+ 
+ #define TM font->otm.otmTextMetrics
+ 
+-    windescent = get_fixed_windescent(pOS2->usWinDescent);
+-    if(pOS2->usWinAscent + windescent == 0) {
+-        ascent = pHori->Ascender;
+-        descent = -pHori->Descender;
+-    } else {
+-        ascent = pOS2->usWinAscent;
+-        descent = windescent;
+-    }
+-
++    get_line_units( ft_face, &ascent, &descent );
+     font->ntmAvgWidth = pOS2->xAvgCharWidth;
+ 
+-#define SCALE_X(x) (pFT_MulFix(x, em_scale))
+-#define SCALE_Y(y) (pFT_MulFix(y, em_scale))
+-
+-    if(font->yMax) {
+-	TM.tmAscent = font->yMax;
+-	TM.tmDescent = -font->yMin;
+-    } else {
+-	TM.tmAscent = SCALE_Y(ascent);
+-	TM.tmDescent = SCALE_Y(descent);
+-    }
++#define SCALE_X(x) (pFT_MulFix(x, font->em_scale))
++#define SCALE_Y(y) (pFT_MulFix(y, font->em_scale))
+ 
++    TM.tmAscent = font->ascent;
++    TM.tmDescent = font->descent;
+     TM.tmHeight = TM.tmAscent + TM.tmDescent;
+     TM.tmInternalLeading = TM.tmHeight - font->ppem;
+ 
+@@ -3903,6 +3913,11 @@ static BOOL freetype_set_outline_text_metrics( struct gdi_font *font )
+         TM.tmAveCharWidth = 1; 
+     }
+     TM.tmMaxCharWidth = SCALE_X(ft_face->bbox.xMax - ft_face->bbox.xMin);
++    if (font->ntmFlags & NTM_PS_OPENTYPE)  /* the driver for these fonts takes other values */
++    {
++        TM.tmExternalLeading = 0;
++        TM.tmMaxCharWidth = SCALE_X(pHori->advance_Width_Max);
++    }
+     /* a bold font that is made slanted has the usual weight, too */
+     if (font->fake_bold || (font->fake_italic && (font->ntmFlags & NTM_BOLD))) TM.tmWeight = FW_BOLD;
+     else TM.tmWeight = pOS2->usWeightClass;
+@@ -4047,7 +4062,7 @@ static BOOL freetype_set_outline_text_metrics( struct gdi_font *font )
+     font->otm.otmrcFontBox.bottom = SCALE_Y(ft_face->bbox.yMin);
+     font->otm.otmMacAscent = SCALE_Y(pHori->Ascender);
+     font->otm.otmMacDescent = SCALE_Y(pHori->Descender);
+-    font->otm.otmMacLineGap = SCALE_Y(pHori->Line_Gap);
++    font->otm.otmMacLineGap = font->ntmFlags & NTM_PS_OPENTYPE ? 0 : SCALE_Y(pHori->Line_Gap);
+     font->otm.otmusMinimumPPEM = pHead ? pHead->Lowest_Rec_PPEM : 0;
+     font->otm.otmptSubscriptSize.x = SCALE_X(pOS2->ySubscriptXSize);
+     font->otm.otmptSubscriptSize.y = SCALE_Y(pOS2->ySubscriptYSize);
+@@ -4084,9 +4099,8 @@ static BOOL freetype_get_char_width_info( struct gdi_font *font, struct char_wid
+ 
+     if ((pHori = pFT_Get_Sfnt_Table(ft_face, ft_sfnt_hhea)))
+     {
+-        FT_Fixed em_scale = pFT_MulDiv(font->ppem, 1 << 16, ft_face->units_per_EM);
+-        info->lsb = (SHORT)pFT_MulFix(pHori->min_Left_Side_Bearing,  em_scale);
+-        info->rsb = (SHORT)pFT_MulFix(pHori->min_Right_Side_Bearing, em_scale);
++        info->lsb = (SHORT)pFT_MulFix(pHori->min_Left_Side_Bearing,  font->em_scale);
++        info->rsb = (SHORT)pFT_MulFix(pHori->min_Right_Side_Bearing, font->em_scale);
+         return TRUE;
+     }
+     return FALSE;
+@@ -4233,6 +4247,12 @@ static DWORD parse_format0_kern_subtable(struct gdi_font *font,
+     {
+         kern_pair->wFirst = glyph_to_char[GET_BE_WORD(tt_kern_pair[i].left)];
+         kern_pair->wSecond = glyph_to_char[GET_BE_WORD(tt_kern_pair[i].right)];
++        if (font->linear_widths)
++        {
++            kern_pair->iKernAmount = pFT_MulFix( (short)GET_BE_WORD(tt_kern_pair[i].value), font->em_scale );
++            kern_pair++;
++            continue;
++        }
+         /* this algorithm appears to better match what Windows does */
+         kern_pair->iKernAmount = (short)GET_BE_WORD(tt_kern_pair[i].value) * font->ppem;
+         if (kern_pair->iKernAmount < 0)
+diff --git a/dlls/win32u/ntgdi_private.h b/dlls/win32u/ntgdi_private.h
+index 42c6032..d916d89 100644
+--- a/dlls/win32u/ntgdi_private.h
++++ b/dlls/win32u/ntgdi_private.h
+@@ -294,8 +294,9 @@ struct gdi_font
+     INT                    scale_y;
+     INT                    aveWidth;
+     INT                    ppem;
+-    SHORT                  yMax;
+-    SHORT                  yMin;
++    INT                    em_scale;           /* pixels per font unit, 16.16 */
++    INT                    ascent;
++    INT                    descent;
+     UINT                   ntmFlags;
+     UINT                   ntmAvgWidth;
+     UINT                   aa_flags;
+@@ -305,6 +306,7 @@ struct gdi_font
+     UINT                   fake_bold : 1;
+     UINT                   scalable : 1;
+     UINT                   use_logfont_name : 1;
++    UINT                   linear_widths : 1;  /* the widths of the letters are not rounded to the letter size */
+     struct gdi_font       *base_font;
+     void                  *gsub_table;
+     void                  *vert_feature;
+@@ -323,6 +325,7 @@ struct gdi_font
+ #define MS_TTCF_TAG MS_MAKE_TAG('t', 't', 'c', 'f')
+ #define MS_HDMX_TAG MS_MAKE_TAG('h', 'd', 'm', 'x')
+ #define MS_VDMX_TAG MS_MAKE_TAG('V', 'D', 'M', 'X')
++#define MS_LTSH_TAG MS_MAKE_TAG('L', 'T', 'S', 'H')
+ 
+ #define FS_DBCS_MASK (FS_JISJAPAN | FS_CHINESESIMP | FS_WANSUNG | FS_CHINESETRAD | FS_JOHAB)
+ 

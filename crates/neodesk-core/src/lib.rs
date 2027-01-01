@@ -7,6 +7,8 @@
 #[cfg(feature = "gtk")]
 pub mod a11y;
 pub mod adblock;
+#[cfg(feature = "gtk")]
+pub mod app_theme;
 pub mod appmenu;
 pub mod biometric;
 pub mod cluster;
@@ -24,6 +26,7 @@ pub mod i18n;
 pub mod ipc;
 pub mod launching;
 pub mod lock_config;
+pub mod media;
 pub mod memory;
 pub mod menubar;
 pub mod migrate;
@@ -33,8 +36,12 @@ pub mod process;
 pub mod pyjson;
 pub mod pyrepr;
 pub mod pyvalue;
+#[cfg(feature = "gtk")]
+pub mod question;
 pub mod responsive;
 pub mod restrictions;
+pub mod session;
 pub mod shortcuts;
 pub mod text;
 pub mod theme;
+pub mod web_shortcut;

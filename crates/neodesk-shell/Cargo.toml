@@ -11,6 +11,7 @@ repository.workspace = true
 [dependencies]
 neodesk-compat-core = { path = "../neodesk-compat-core" }
 neodesk-core = { path = "../neodesk-core", features = ["gtk"] }
+neodesk-explorer-core = { path = "../neodesk-explorer-core" }
 neodesk-indexer = { path = "../neodesk-indexer" }
 neodesk-pam = { path = "../neodesk-pam" }
 neodesk-services = { path = "../neodesk-services" }

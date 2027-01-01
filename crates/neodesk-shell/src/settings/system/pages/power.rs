@@ -4,15 +4,19 @@
 //! Settings, Power page: battery, power mode, keep awake, lid, idle timers; buttons, low battery, charge limit
 //! (`neodesk.settings.pages.power`).
 
+use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use neodesk_core::pyvalue;
 use serde_json::Value;
 
-use crate::settings::controls::build::{choice, info, slider, toggle};
+use neodesk_services::idle::PowerButtonAction;
+
+use crate::settings::controls::build::{choice, group, info, slider, toggle};
 use crate::settings::controls::{Control, Options, PageSpec, Res, Section, SettingError, always, fmt_g, get, set};
 use crate::settings::system::backends::idle::{Idle, IdleSettings};
-use crate::settings::system::backends::power::{Battery, PowerBackend};
+use crate::settings::system::backends::power::{AwakeInhibitor, Battery, PowerBackend};
 
 /// The idle times offered, in minutes (0: never).
 pub const MINUTES: [i64; 9] = [0, 1, 2, 5, 10, 15, 30, 60, 120];
@@ -26,6 +30,15 @@ pub const ACTION_LABELS: [(&str, &str); 6] = [
     ("hibernate", "Hibernate"),
     ("suspend-then-hibernate", "Sleep, then hibernate"),
     ("poweroff", "Shut down"),
+    ("ignore", "Do nothing"),
+];
+/// What the power button can do while signed in (stored per-user, no administrator needed).
+pub const POWER_BUTTON_LABELS: [(&str, &str); 6] = [
+    ("power-menu", "Show the power menu"),
+    ("suspend", "Sleep"),
+    ("hibernate", "Hibernate"),
+    ("poweroff", "Shut down"),
+    ("lock", "Lock the screen"),
     ("ignore", "Do nothing"),
 ];
 /// What an almost empty battery can do.
@@ -81,6 +94,89 @@ pub fn health_text(battery: Option<&Battery>) -> String {
         Some(health) => format!("{} % of its original capacity", fmt_g(health)),
         None => "Not reported".to_owned(),
     }
+}
+
+/// Plain-English summary of what an inhibitor blocks when the app gave no distinct reason.
+fn inhibitor_fallback_detail(blocks_idle: bool, blocks_sleep: bool) -> &'static str {
+    match (blocks_idle, blocks_sleep) {
+        (true, true) => "Keeping screen on and preventing sleep",
+        (true, false) => "Keeping screen on",
+        (false, true) => "Preventing sleep",
+        (false, false) => "Keeping computer awake",
+    }
+}
+
+/// Group active inhibitors by distinct application label with deduplicated plain-English reasons.
+///
+/// When an application holds both a `logind` inhibitor with an explicit reason (for example `sleep:shutdown`)
+/// and a Wayland `zwp_idle_inhibit_manager_v1` surface inhibitor with no separate reason (`idle`), the entries
+/// merge into one row under the application's explicit reason instead of repeating a generic fallback.
+#[must_use]
+pub fn summarize_awake_inhibitors(inhibitors: &[AwakeInhibitor]) -> Vec<(String, String)> {
+    struct Entry {
+        label: String,
+        reasons: Vec<String>,
+        blocks_idle: bool,
+        blocks_sleep: bool,
+    }
+    let mut grouped: Vec<Entry> = Vec::new();
+    for item in inhibitors {
+        let label = if item.who.trim().is_empty() { "Application" } else { item.who.trim() };
+        let reason = item.why.trim();
+        let explicit = (!reason.is_empty() && !reason.eq_ignore_ascii_case(label)).then_some(reason);
+        let blocks_idle = item.what.split(':').any(|w| w == "idle");
+        let blocks_sleep = item.what.split(':').any(|w| w == "sleep");
+        if let Some(entry) = grouped.iter_mut().find(|e| e.label == label) {
+            entry.blocks_idle |= blocks_idle;
+            entry.blocks_sleep |= blocks_sleep;
+            if let Some(r) = explicit
+                && !entry.reasons.iter().any(|existing| existing == r)
+            {
+                entry.reasons.push(r.to_owned());
+            }
+        } else {
+            grouped.push(Entry {
+                label: label.to_owned(),
+                reasons: explicit.map_or_else(Vec::new, |r| vec![r.to_owned()]),
+                blocks_idle,
+                blocks_sleep,
+            });
+        }
+    }
+    grouped
+        .into_iter()
+        .map(|entry| {
+            let text = if entry.reasons.is_empty() {
+                inhibitor_fallback_detail(entry.blocks_idle, entry.blocks_sleep).to_owned()
+            } else {
+                entry.reasons.join(" · ")
+            };
+            (entry.label, text)
+        })
+        .collect()
+}
+
+fn awake_inhibitor_controls_cached(
+    inhibitors: &[AwakeInhibitor],
+    cache: &Rc<RefCell<BTreeMap<String, String>>>,
+) -> Vec<Control> {
+    let entries = summarize_awake_inhibitors(inhibitors);
+    *cache.borrow_mut() = entries.iter().cloned().collect();
+    entries
+        .into_iter()
+        .map(|(label, fallback)| {
+            let cache = Rc::clone(cache);
+            let key = label.clone();
+            info(&label, always(move || cache.borrow().get(&key).cloned().unwrap_or_else(|| fallback.clone())))
+        })
+        .collect()
+}
+
+/// Build one read-only info row per distinct app currently keeping the computer awake.
+#[must_use]
+pub fn awake_inhibitor_controls(inhibitors: &[AwakeInhibitor]) -> Vec<Control> {
+    let cache = Rc::new(RefCell::new(BTreeMap::new()));
+    awake_inhibitor_controls_cached(inhibitors, &cache)
 }
 
 /// Python's `int(value)` of a menu's value.
@@ -147,6 +243,22 @@ impl PowerPage {
         )
     }
 
+    /// A per-user choice for what the power button does while signed in (stored in `idle.toml`, no admin password).
+    fn power_button_choice(&self) -> Control {
+        let (reading, writing) = (Rc::clone(&self.idle), Rc::clone(&self.idle));
+        choice(
+            "Power button",
+            always(|| POWER_BUTTON_LABELS.iter().map(|(v, l)| ((*v).to_owned(), (*l).to_owned())).collect()),
+            get(move || Ok(reading.read()?.power_button.as_str().to_owned())),
+            set(move |value: String| {
+                let action = PowerButtonAction::parse(&value)
+                    .ok_or_else(|| SettingError(format!("unknown power button action '{value}'")))?;
+                set_idle(&writing, |s| s.power_button = action)
+            }),
+            "",
+        )
+    }
+
     /// Basic settings (hardware-adaptive `H238`: hides Battery & Lid sections on desktops without them).
     #[must_use]
     pub fn basic(self: &Rc<Self>) -> Vec<Section> {
@@ -167,7 +279,7 @@ impl PowerPage {
             ));
         }
 
-        let (p1, p2, p3, p4, p5) = (p(self), p(self), p(self), p(self), p(self));
+        let (p1, p2, p3, p4, p5, p6) = (p(self), p(self), p(self), p(self), p(self), p(self));
         let mut mode_controls = Vec::new();
         if has_profiles {
             mode_controls.push(choice(
@@ -194,6 +306,13 @@ impl PowerPage {
             always(move || p4.keeping_awake()),
             set(move |on: bool| p5.keep_awake(on)),
             "The screen stays on and the computer does not sleep or lock while this is on",
+        ));
+        let awake_reasons = Rc::new(RefCell::new(BTreeMap::new()));
+        mode_controls.push(group(
+            "Kept awake by",
+            always(move || awake_inhibitor_controls_cached(&p6.awake_inhibitors(), &awake_reasons)),
+            "",
+            "",
         ));
         sections.push(Section::new("Power mode", mode_controls));
 
@@ -231,13 +350,7 @@ impl PowerPage {
     #[must_use]
     pub fn advanced(self: &Rc<Self>) -> Vec<Section> {
         let mut sections = vec![
-            Section::new(
-                "Buttons",
-                vec![
-                    self.button("Power button", "HandlePowerKey", ""),
-                    self.button("Sleep key", "HandleSuspendKey", ""),
-                ],
-            ),
+            Section::new("Buttons", vec![self.power_button_choice(), self.button("Sleep key", "HandleSuspendKey", "")]),
             Section::new(
                 "Locking",
                 vec![idle_choice(
@@ -319,27 +432,29 @@ mod tests {
         (found.choice("Turn the screen off after").set)("5".to_owned()).unwrap();
         (found.choice("Sleep after").set)("60".to_owned()).unwrap();
         (found.choice("Lock the screen after").set)("2".to_owned()).unwrap();
+        assert_eq!((found.choice("Power button").get)().unwrap(), "power-menu");
+        (found.choice("Power button").set)("ignore".to_owned()).unwrap();
         let idle = Idle::new(root.path());
-        let expected =
-            IdleSettings { lock_minutes: 2, screen_off_minutes: 5, sleep_minutes: 60, lock_on_suspend: false };
+        let expected = IdleSettings {
+            lock_minutes: 2,
+            screen_off_minutes: 5,
+            sleep_minutes: 60,
+            lock_on_suspend: false,
+            power_button: PowerButtonAction::Nothing,
+        };
         assert_eq!(idle.read().unwrap(), expected, "nothing configured before");
         (found.choice("When the lid is closed").set)("lock".to_owned()).unwrap();
-        (found.choice("Power button").set)("ignore".to_owned()).unwrap();
         (found.choice("When the battery is almost empty").set)("Hibernate".to_owned()).unwrap();
         (found.slider("Stop charging at").set)(75.9).unwrap();
         let calls: Vec<Vec<String>> = power.calls.borrow().clone();
-        let expected: Vec<Vec<String>> = [
-            &["button", "HandleLidSwitch", "lock"][..],
-            &["button", "HandlePowerKey", "ignore"],
-            &["critical", "Hibernate"],
-            &["charge", "75"],
-        ]
-        .iter()
-        .map(|call| call.iter().map(|c| (*c).to_owned()).collect())
-        .collect();
+        let expected: Vec<Vec<String>> =
+            [&["button", "HandleLidSwitch", "lock"][..], &["critical", "Hibernate"], &["charge", "75"]]
+                .iter()
+                .map(|call| call.iter().map(|c| (*c).to_owned()).collect())
+                .collect();
         assert_eq!(calls, expected);
         let first = |label: &str| (found.choice(label).options)().unwrap()[0].clone();
-        assert_eq!(first("Power button"), ("custom-thing".to_owned(), "custom-thing (set elsewhere)".to_owned()));
+        assert_eq!(first("Power button"), ("power-menu".to_owned(), "Show the power menu".to_owned()));
         assert_eq!(first("When the lid is closed"), ("suspend".to_owned(), "Sleep".to_owned()));
         assert_eq!(
             (found.choice("Sleep after").set)("soon".to_owned()),
@@ -369,5 +484,46 @@ mod tests {
         assert!(f_lap.has("When the lid is closed"));
         assert!(!f_lap.has("Stop charging at"));
         assert!(!f_lap.has("Battery charge limit"));
+    }
+
+    #[test]
+    fn kept_awake_by_lists_active_apps_and_is_empty_when_none() {
+        let root = tempfile::tempdir().unwrap();
+        let power = Rc::new(FakePower::new(false, None));
+        let view = page(&power, root.path());
+        let found = Found::of(view.basic());
+        let grp = found.group("Kept awake by");
+        assert!((grp.controls)().unwrap().is_empty());
+
+        power.inhibitors.replace(vec![
+            AwakeInhibitor { who: "VLC".to_owned(), why: "Playing video".to_owned(), what: "idle".to_owned() },
+            AwakeInhibitor { who: "VLC".to_owned(), why: "Full-screen playback".to_owned(), what: "idle".to_owned() },
+            AwakeInhibitor { who: "Backup".to_owned(), why: String::new(), what: "sleep:idle".to_owned() },
+        ]);
+        let children = (grp.controls)().unwrap();
+        assert_eq!(children.len(), 2);
+        let Control::Info(vlc) = &children[0] else { panic!("expected Info") };
+        assert_eq!(vlc.label, "VLC");
+        assert_eq!((vlc.get)().unwrap(), "Playing video · Full-screen playback");
+        let Control::Info(backup) = &children[1] else { panic!("expected Info") };
+        assert_eq!(backup.label, "Backup");
+        assert_eq!((backup.get)().unwrap(), "Keeping screen on and preventing sleep");
+
+        // When reasons change while labels stay identical (as Service::group retains child controls),
+        // refreshing the group updates the cached values read by the retained Info getters.
+        power.inhibitors.replace(vec![
+            AwakeInhibitor { who: "VLC".to_owned(), why: "Streaming live".to_owned(), what: "idle".to_owned() },
+            AwakeInhibitor { who: "VLC".to_owned(), why: String::new(), what: "idle".to_owned() },
+            AwakeInhibitor { who: "Backup".to_owned(), why: String::new(), what: "sleep".to_owned() },
+            AwakeInhibitor { who: "Backup".to_owned(), why: String::new(), what: "idle".to_owned() },
+            AwakeInhibitor { who: "Game Mode".to_owned(), why: String::new(), what: "idle".to_owned() },
+        ]);
+        let refreshed = (grp.controls)().unwrap();
+        assert_eq!((vlc.get)().unwrap(), "Streaming live");
+        assert_eq!((backup.get)().unwrap(), "Keeping screen on and preventing sleep");
+        assert_eq!(refreshed.len(), 3);
+        let Control::Info(gm) = &refreshed[2] else { panic!("expected Info") };
+        assert_eq!(gm.label, "Game Mode");
+        assert_eq!((gm.get)().unwrap(), "Keeping screen on");
     }
 }

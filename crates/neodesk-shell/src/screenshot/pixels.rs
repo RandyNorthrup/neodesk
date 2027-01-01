@@ -94,8 +94,9 @@ pub enum Layout {
     Xbgr2101010,
 }
 
-/// How an output shows its buffer (`wl_output.transform`): turned counter-clockwise by quarter turns, after a
-/// mirror image when `flipped`.
+/// How an output's buffer differs from what the monitor shows (`wl_output.transform`): the compositor draws the
+/// desktop turned counter-clockwise by quarter turns, after a mirror image when `flipped`, because the monitor stands
+/// turned the other way.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct Transform {
     /// Quarter turns counter-clockwise (0 to 3).
@@ -128,14 +129,14 @@ impl Transform {
 
     /// The buffer pixel shown at (x, y) of the shown picture, for a buffer of `width` by `height`.
     fn source(self, x: u32, y: u32, width: u32, height: u32) -> (u32, u32) {
-        // Undo the turn (the shown picture is the buffer turned counter-clockwise), then the mirror image.
-        let (fx, fy) = match self.turns {
+        // As the compositor drew it: the mirror image first, then the turn.
+        let x = if self.flipped { self.shown_size(width, height).0 - 1 - x } else { x };
+        match self.turns {
             0 => (x, y),
-            1 => (width - 1 - y, x),
+            1 => (y, height - 1 - x),
             2 => (width - 1 - x, height - 1 - y),
-            _ => (y, height - 1 - x),
-        };
-        if self.flipped { (width - 1 - fx, fy) } else { (fx, fy) }
+            _ => (width - 1 - y, x),
+        }
     }
 }
 
@@ -239,6 +240,16 @@ pub struct Screen {
 }
 
 impl Screen {
+    /// This output with the scale of its picture, which is `width` by `height` pixels.
+    ///
+    /// GTK (4.24) works out a monitor's scale from its mode without the rotation: 1.78 instead of 1 for a
+    /// 1920 × 1080 monitor in portrait.
+    #[must_use]
+    pub fn with_picture(self, (width, height): (u32, u32)) -> Self {
+        let scale = f64::max(f64::from(width) / self.width, f64::from(height) / self.height);
+        Self { scale, ..self }
+    }
+
     /// Whether the logical point (x, y) is on this output.
     #[must_use]
     pub fn contains(&self, x: f64, y: f64) -> bool {
@@ -573,27 +584,40 @@ mod tests {
     }
 
     #[test]
-    fn a_turned_output_is_shown_turned_counter_clockwise() {
-        // buffer 3 wide, 2 high; turned a quarter counter-clockwise it is 2 wide, 3 high, its right column on top
-        let raw = numbered(3, 2).data;
-        let turned = Transform::of_wayland(1).unwrap();
-        let shown_one = shown(raw.clone(), Buffer { transform: turned, ..buffer(3, 2, Layout::Bgrx) }).unwrap();
-        assert_eq!((shown_one.width, shown_one.height), (2, 3));
-        assert_eq!(&shown_one.at(0, 0)[..2], &[2, 0], "the buffer's top right is shown top left");
-        assert_eq!(&shown_one.at(0, 2)[..2], &[0, 0], "its top left bottom left");
-        assert_eq!(&shown_one.at(1, 0)[..2], &[2, 1]);
-        let half =
-            shown(raw.clone(), Buffer { transform: Transform::of_wayland(2).unwrap(), ..buffer(3, 2, Layout::Bgrx) })
-                .unwrap();
-        assert_eq!(&half.at(0, 0)[..2], &[2, 1]);
-        let three =
-            shown(raw.clone(), Buffer { transform: Transform::of_wayland(3).unwrap(), ..buffer(3, 2, Layout::Bgrx) })
-                .unwrap();
-        assert_eq!(&three.at(0, 0)[..2], &[0, 1], "the buffer's bottom left is shown top left");
-        let mirrored =
-            shown(raw, Buffer { transform: Transform::of_wayland(4).unwrap(), ..buffer(3, 2, Layout::Bgrx) }).unwrap();
-        assert_eq!(&mirrored.at(0, 0)[..2], &[2, 0]);
+    fn a_turned_outputs_buffer_is_shown_upright() {
+        // The desktop, 3 wide and 2 high, as the compositor draws it into the buffer for each transform:
+        //   a b c
+        //   d e f
+        let buffers = [
+            (0, 3, "abcdef"),
+            (1, 2, "cfbead"),
+            (2, 3, "fedcba"),
+            (3, 2, "daebfc"),
+            (4, 3, "cbafed"),
+            (5, 2, "adbecf"),
+            (6, 3, "defabc"),
+            (7, 2, "fcebda"),
+        ];
+        let pixels = |text: &str| text.bytes().flat_map(|letter| [letter, 0, 0, 0]).collect::<Vec<u8>>();
+        for (transform, width, drawn) in buffers {
+            let transform = Transform::of_wayland(transform).unwrap();
+            let picture = Buffer { transform, ..buffer(width, 6 / width, Layout::Bgrx) };
+            let upright = shown(pixels(drawn), picture).unwrap();
+            assert_eq!((upright.width, upright.height), (3, 2), "{transform:?}");
+            let letters: String = upright.data.iter().step_by(BYTES).map(|&b| char::from(b)).collect();
+            assert_eq!(letters, "abcdef", "{transform:?}");
+        }
         assert_eq!(Transform::of_wayland(8), None);
+    }
+
+    #[test]
+    fn a_screens_scale_is_that_of_its_picture() {
+        // what GTK says about a 1920 x 1080 monitor in portrait
+        let portrait = screen("A", 0.0, 0.0, 1080.0, 1920.0, 1920.0 / 1080.0).with_picture((1080, 1920));
+        assert_eq!(portrait, screen("A", 0.0, 0.0, 1080.0, 1920.0, 1.0));
+        // the logical size is rounded: 1920 / 1.75 is 1097.14
+        let rounded = screen("B", 0.0, 0.0, 1097.0, 617.0, 1.75).with_picture((1920, 1080));
+        assert!((rounded.scale - 1.75).abs() < 0.001, "{}", rounded.scale);
     }
 
     #[test]

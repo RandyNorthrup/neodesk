@@ -23,7 +23,7 @@
 //! for 15 s. The surfaces' first drawings are made ahead so that a first opening costs what a later one does
 //! (`ui/rehearse.rs`), but a surface opened more than 15 s later found its programs gone and made them again in its
 //! first frame: the screenshot toolbar's seven, 60 to 80 ms in the test compositor (`GSK_DEBUG=shaders`). So
-//! [`keep_gpu_caches`] makes it an hour. Textures whose `GdkTexture` is gone are still dropped at once (GTK collects
+//! [`keep_gpu_caches`] makes it two minutes. Textures whose `GdkTexture` is gone are still dropped at once (GTK collects
 //! them before the next frame once a megapixel of them is dead, whatever the timeout), so a frozen screen's or a
 //! window picture's GPU copy does not outlive it.
 

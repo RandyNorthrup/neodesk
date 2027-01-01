@@ -6,26 +6,21 @@
 The desktop process (neodesk-shell) runs in the headless compositor; the power key is ``neodesk power-menu``, keys
 come from the session's virtual keyboard, the pointer from its virtual pointer. The goldens are fuzzel 1.15's own
 screenshots (tests/ui/fuzzel_reference.py): the menu must be the same pixels in the same place, at 1x and 2x. The
-choices reach a dbusmock logind on a private system bus, and Log out a stand-in for Hyprland's request socket that
-records what it is asked.
+choices reach a dbusmock logind on a private system bus. This compositor doesn't say which windows are open, so nothing
+has to close first; tests/integration/test_session_end.py covers that, and Log out.
 """
 
-import os
 import subprocess
-from collections.abc import Iterator
-from contextlib import contextmanager
 from pathlib import Path
 
-import dbus
 import gi
 import pytest
-from dbusmock import DBusTestCase
 
 gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import GdkPixbuf  # noqa: E402 - must follow gi.require_version
 
 from tests.images import load_png  # noqa: E402 - after gi.require_version, as the imports above
-from tests.ui.fake_hyprland import SIGNATURE, FakeHyprland  # noqa: E402
+from tests.mocked_logind import logind, logind_calls  # noqa: E402
 from tests.ui.power_menu_states import GOLDEN, STATES  # noqa: E402
 from tests.ui.shell_driver import Shell, extents, running, wait_for  # noqa: E402
 from tests.ui.test_shell_dock import QUIET, config  # noqa: E402
@@ -35,7 +30,6 @@ pytestmark = [pytest.mark.ui, pytest.mark.usefixtures("native_built")]
 BLACK = '[wallpaper]\nmode = "colour"\ncolour = "#000000"\n'  # fuzzel was photographed over the compositor's black
 ROSE_GOLD = '[appearance]\ntheme = "rose-gold"\n'  # fuzzel's reference shots use the Rose Gold palette
 TITLE = "Power"
-LOGIND, MANAGER_PATH, MOCK = "org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.DBus.Mock"
 SCREEN = (1280, 800)
 SIZE_1X = (282, 174)  # fuzzel's window at 1x
 ROW_TOP, ROW_HEIGHT = 32, 22  # the entry rows at 1x: 2 + 8 + 22 px down, 22 px tall
@@ -130,86 +124,56 @@ def test_the_power_menu_is_fuzzels_menu_pixel_for_pixel(tmp_path: Path) -> None:
     assert report == {name: 0 for name, *_ in STATES}, f"pictures in {shots}"
 
 
-@contextmanager
-def logind() -> Iterator[str]:
-    """Dbusmock's logind on a private system bus; yields the bus address."""
-    saved = os.environ.pop("DBUS_SYSTEM_BUS_ADDRESS", None)
-    DBusTestCase.start_system_bus()
-    address = os.environ["DBUS_SYSTEM_BUS_ADDRESS"]
-    server = DBusTestCase.spawn_server_template("logind", {}, stdout=subprocess.DEVNULL)[0]
-    try:
-        yield address
-    finally:
-        server.terminate()
-        server.wait()
-        DBusTestCase.tearDownClass()
-        if saved is not None:
-            os.environ["DBUS_SYSTEM_BUS_ADDRESS"] = saved
+def test_the_choices_reach_logind(tmp_path: Path) -> None:
+    def action_calls(address: str) -> list[tuple[str, list[object]]]:
+        return [c for c in logind_calls(address) if c[0] not in ("Inhibit", "ListInhibitors")]
 
+    with (
+        logind() as address,
+        running(tmp_path, config(QUIET, BLACK), extra_env={"DBUS_SYSTEM_BUS_ADDRESS": address}) as shell,
+    ):
+        open_menu(shell)
+        assert menu_size(shell) == SIZE_1X, "at fuzzel's size"
+        shell.type("sh")
+        shell.key("Return")
+        assert wait_for(lambda: menu_size(shell) is None), "Enter closes it"
+        assert wait_for(lambda: action_calls(address) == [("PowerOff", [True])]), "Shut down powers off"
 
-def logind_calls(address: str) -> list[tuple[str, list[object]]]:
-    """The calls the mocked logind's manager received, oldest first."""
-    manager = dbus.Interface(dbus.bus.BusConnection(address).get_object(LOGIND, MANAGER_PATH), MOCK)
-    return [(str(name), [bool(a) if isinstance(a, dbus.Boolean) else str(a) for a in args])
-            for _stamp, name, args in manager.GetCalls()]  # fmt: skip
+        open_menu(shell)
+        shell.key("Down", "Return")
+        assert wait_for(lambda: len(action_calls(address)) == 2)
+        assert action_calls(address)[-1] == ("Suspend", [True]), "Down and Enter suspend"
 
+        open_menu(shell)
+        shell.key("Return")
+        assert wait_for(lambda: len(action_calls(address)) == 3)
+        assert action_calls(address)[-1] == ("LockSession", ["auto"]), "Enter on Lock locks the session"
 
-def test_the_choices_reach_logind_and_the_compositor(tmp_path: Path) -> None:
-    with logind() as address:
-        env = {"DBUS_SYSTEM_BUS_ADDRESS": address, "HYPRLAND_INSTANCE_SIGNATURE": SIGNATURE}
-        with running(tmp_path, config(QUIET, BLACK), extra_env=env) as shell:
-            hyprland = FakeHyprland(shell.session.runtime_dir)
-            try:
-                open_menu(shell)
-                assert menu_size(shell) == SIZE_1X, "at fuzzel's size"
-                shell.type("sh")
-                shell.key("Return")
-                assert wait_for(lambda: menu_size(shell) is None), "Enter closes it"
-                assert wait_for(lambda: logind_calls(address) == [("PowerOff", [True])]), "Shut down powers off"
+        open_menu(shell)
+        shell.key("Down", "Down", "Return")
+        assert wait_for(lambda: len(action_calls(address)) == 4)
+        assert action_calls(address)[-1] == ("Reboot", [True]), "Restart reboots"
 
-                open_menu(shell)
-                shell.key("Down", "Return")
-                assert wait_for(lambda: len(logind_calls(address)) == 2)
-                assert logind_calls(address)[-1] == ("Suspend", [True]), "Down and Enter suspend"
+        open_menu(shell)
+        shell.key("Escape")
+        assert wait_for(lambda: menu_size(shell) is None), "Esc closes it"
+        open_menu(shell)
+        assert shell.neodesk("power-menu").returncode == 0
+        assert wait_for(lambda: menu_size(shell) is None), "a second press of the power key closes it"
 
-                open_menu(shell)
-                shell.key("Return")
-                assert wait_for(lambda: len(logind_calls(address)) == 3)
-                assert logind_calls(address)[-1] == ("LockSession", ["auto"]), "Enter on Lock locks the session"
+        open_menu(shell)
+        shell.key("Down", "Down", "Down", "Down", "Down", "Return")
+        assert wait_for(lambda: menu_size(shell) is None), "Cancel closes it"
 
-                open_menu(shell)
-                shell.key("Down", "Down", "Return")
-                assert wait_for(lambda: len(logind_calls(address)) == 4)
-                assert logind_calls(address)[-1] == ("Reboot", [True]), "Restart reboots"
+        open_menu(shell)
+        left, top = (SCREEN[0] - SIZE_1X[0]) // 2, (SCREEN[1] - SIZE_1X[1]) // 2
+        shell.pointer(left + 150, top + 60)  # fuzzel follows the pointer only once it has really moved
+        shell.click(left + 150, top + ROW_TOP + ROW_HEIGHT + 8)  # onto the second row (Sleep), and click
+        assert wait_for(lambda: menu_size(shell) is None), "a click chooses the row under the pointer"
+        assert wait_for(lambda: len(action_calls(address)) == 5)
+        assert action_calls(address)[-1] == ("Suspend", [True]), "and the choice runs"
 
-                open_menu(shell)
-                shell.type("log")
-                shell.key("Return")
-                assert wait_for(lambda: "dispatch hl.dsp.exit()" in hyprland.requests), "Log out asks Hyprland"
-
-                open_menu(shell)
-                shell.key("Escape")
-                assert wait_for(lambda: menu_size(shell) is None), "Esc closes it"
-                open_menu(shell)
-                assert shell.neodesk("power-menu").returncode == 0
-                assert wait_for(lambda: menu_size(shell) is None), "a second press of the power key closes it"
-
-                open_menu(shell)
-                shell.key("Down", "Down", "Down", "Down", "Down", "Return")
-                assert wait_for(lambda: menu_size(shell) is None), "Cancel closes it"
-
-                open_menu(shell)
-                left, top = (SCREEN[0] - SIZE_1X[0]) // 2, (SCREEN[1] - SIZE_1X[1]) // 2
-                shell.pointer(left + 150, top + 60)  # fuzzel follows the pointer only once it has really moved
-                shell.click(left + 150, top + ROW_TOP + ROW_HEIGHT + 8)  # onto the second row (Sleep), and click
-                assert wait_for(lambda: menu_size(shell) is None), "a click chooses the row under the pointer"
-                assert wait_for(lambda: len(logind_calls(address)) == 5)
-                assert logind_calls(address)[-1] == ("Suspend", [True]), "and the choice runs"
-
-                open_menu(shell)
-                shell.click(left + 150, top + 60, "right")
-                assert wait_for(lambda: menu_size(shell) is None), "a right click cancels"
-                assert len(logind_calls(address)) == 5, "nothing else reached logind"
-                assert hyprland.commands() == ["dispatch hl.dsp.exit()"]
-            finally:
-                hyprland.close()
+        open_menu(shell)
+        shell.click(left + 150, top + 60, "right")
+        assert wait_for(lambda: menu_size(shell) is None), "a right click cancels"
+        assert len(action_calls(address)) == 5, "nothing else reached logind"

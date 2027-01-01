@@ -16,7 +16,9 @@ use std::rc::{Rc, Weak};
 
 use gio::prelude::*;
 use neodesk_core::compositor::hyprland::parse_monitors;
-use neodesk_core::compositor::neodesk::{Event as CompEvent, NeoDeskComp, Reply, Request, WireWindow, WireWorkspace};
+use neodesk_core::compositor::neodesk::{
+    Event as CompEvent, NeoDeskComp, Reply, Request, WireIdleInhibitor, WireWindow, WireWorkspace,
+};
 use neodesk_core::compositor::{Backend, CompositorError, Monitor};
 use serde_json::Value;
 
@@ -222,6 +224,14 @@ impl NeoDeskClient {
     /// Returns [`CompositorError`] on IPC error.
     pub fn wire_windows(&self) -> Result<Vec<WireWindow>, CompositorError> {
         self.0.backend.wire_windows()
+    }
+
+    /// Read all active compositor-side idle inhibitors (visible `zwp_idle_inhibitor_v1` surfaces and Game Mode).
+    ///
+    /// # Errors
+    /// Returns [`CompositorError`] on IPC error.
+    pub fn idle_inhibitors(&self) -> Result<Vec<WireIdleInhibitor>, CompositorError> {
+        self.0.backend.idle_inhibitors()
     }
 
     /// Subscribe to real-time [`CompEvent`]s broadcast on `neodesk-comp-events.sock` (one shared GLib connection).

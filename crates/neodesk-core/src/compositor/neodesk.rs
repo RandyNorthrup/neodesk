@@ -53,6 +53,10 @@ impl From<Mode> for WireMode {
     }
 }
 
+fn default_true() -> bool {
+    true
+}
+
 /// Wire representation of a [`Monitor`] exchanged with `neodesk-comp`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[allow(clippy::struct_excessive_bools)] // independent orthogonal monitor flags exchanged over IPC
@@ -84,6 +88,9 @@ pub struct WireMonitor {
     /// Whether this monitor is the primary (main) display.
     #[serde(default)]
     pub primary: bool,
+    /// Whether display output power (`zwlr_output_power_v1`) is currently on.
+    #[serde(default = "default_true")]
+    pub power: bool,
 }
 
 impl From<WireMonitor> for Monitor {
@@ -122,12 +129,25 @@ impl From<Monitor> for WireMonitor {
             vrr: m.vrr,
             mirror_of: m.mirror_of,
             primary: m.primary,
+            power: true,
         }
     }
 }
 
+/// How far the switching between windows with a held modifier (`Alt+Tab`) is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WindowSwitching {
+    /// Handle of the window picked so far.
+    pub address: String,
+    /// The window switcher goes on from there by itself: it gets all the keys now, letting go of `Alt` too.
+    pub handed_over: bool,
+    /// The held keys: letting go of one of them switches. Names as [`crate::shortcuts::Modifiers::tokens`] has them.
+    pub held: Vec<String>,
+}
+
 /// Wire representation of a [`Window`] exchanged with `neodesk-comp`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[allow(clippy::struct_excessive_bools)] // independent facts about a window exchanged over IPC
 pub struct WireWindow {
     /// Unique compositor handle (e.g. `"0x1"`).
     pub address: String,
@@ -165,6 +185,12 @@ pub struct WireWindow {
     /// Whether the window is fullscreen.
     #[serde(default)]
     pub fullscreen: bool,
+    /// Whether a modal dialog on the screen has to be answered before this window can be used.
+    #[serde(default)]
+    pub blocked: bool,
+    /// Whether it only helps its app and nobody sees it: what stands for the tray icon of a Windows app, for example.
+    #[serde(default)]
+    pub auxiliary: bool,
 }
 
 /// Wire representation of one compositor workspace.
@@ -185,6 +211,18 @@ pub struct WireWorkspace {
     pub urgent: bool,
 }
 
+/// Wire representation of one active compositor-side idle inhibitor (`zwp_idle_inhibit_manager_v1` surface or Game Mode).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireIdleInhibitor {
+    /// Desktop app ID / window class (e.g. `"mpv"`, `"org.neodesk.MediaPlayer"`), or empty when not tied to an app ID.
+    pub app_id: String,
+    /// Window title (or human-readable label such as `"Game Mode"`).
+    pub title: String,
+    /// Optional plain-English reason shown in Settings (empty to use the default `"Keeping screen on"`).
+    #[serde(default)]
+    pub reason: String,
+}
+
 impl From<WireWindow> for Window {
     fn from(w: WireWindow) -> Self {
         Self {
@@ -194,6 +232,7 @@ impl From<WireWindow> for Window {
             initial_class: w.initial_class,
             title: w.title,
             workspace: w.workspace,
+            blocked: w.blocked,
         }
     }
 }
@@ -215,6 +254,8 @@ impl From<Window> for WireWindow {
             height: 0,
             floating: false,
             fullscreen: false,
+            blocked: w.blocked,
+            auxiliary: false,
         }
     }
 }
@@ -257,6 +298,10 @@ pub enum Request {
         /// Window handle (`Window::address`).
         address: String,
     },
+    /// How far the switching between windows with a held modifier (`Alt+Tab`) is ([`Reply::WindowSwitching`]).
+    WindowSwitching,
+    /// The window switcher stays open though the held key was let go: something is typed in it.
+    WindowSwitcherStays,
     /// Toggle floating vs tiled mode on `address` (or the currently active window when `None`).
     ToggleFloating {
         /// Optional window handle (`Window::address`).
@@ -283,6 +328,11 @@ pub enum Request {
         /// Window handle (`Window::address`).
         address: String,
     },
+    /// End the program of a window that does not respond, as the user decided. What is not saved in it is lost.
+    EndProgram {
+        /// Window handle (`Window::address`).
+        address: String,
+    },
     /// Switch active workspace (`"1"`..`"9"` or named) on `monitor` (or the focused monitor when `None`).
     SwitchWorkspace {
         /// Target workspace name.
@@ -300,6 +350,8 @@ pub enum Request {
     },
     /// Query current session-lock state (`locked`, `lock_client_alive`).
     LockState,
+    /// Notify `ext-idle-notify-v1` listeners of synthetic user activity (e.g. `org.freedesktop.ScreenSaver.SimulateUserActivity`).
+    NotifyUserActivity,
     /// Toggle native compositor Game Mode (hardware VRR, Direct Scanout preference, idle inhibition).
     SetGameMode {
         /// Whether Game Mode should be active.
@@ -307,6 +359,8 @@ pub enum Request {
     },
     /// Query current native Game Mode and hardware VRR state.
     GameModeState,
+    /// List visible surfaces currently holding a Wayland `zwp_idle_inhibitor_v1` (plus Game Mode when enabled).
+    IdleInhibitors,
     /// Reload `$XDG_CONFIG_HOME/neodesk/shortcuts.toml`.
     ReloadShortcuts,
     /// Live-reload `$XDG_CONFIG_HOME/neodesk/config.toml` (`[compositor]` gaps, cursor theme/size, Game Mode, visual effects) and shortcuts without restarting the compositor.
@@ -424,6 +478,11 @@ pub enum Reply {
         /// Focused window, if any.
         window: Option<WireWindow>,
     },
+    /// Switching between windows with a held modifier (`Alt+Tab`).
+    WindowSwitching {
+        /// How far it is (`None`: not switching).
+        switching: Option<WindowSwitching>,
+    },
     /// Session-lock state.
     LockState {
         /// Whether the session is locked (blocks non-lock surfaces & input).
@@ -437,6 +496,11 @@ pub enum Reply {
         enabled: bool,
         /// Whether at least one DRM output currently has hardware VRR enabled.
         vrr_active: bool,
+    },
+    /// Active compositor-side idle inhibitors (visible `zwp_idle_inhibitor_v1` surfaces and Game Mode).
+    IdleInhibitors {
+        /// Currently active inhibitors keeping screens awake.
+        inhibitors: Vec<WireIdleInhibitor>,
     },
     /// Offscreen PNG capture completed.
     Captured {
@@ -468,6 +532,17 @@ pub enum Event {
         /// Closed window handle.
         address: String,
     },
+    /// The app of a window hangs: it has not answered since it was asked to close the window. Sent again when it is
+    /// asked again.
+    WindowNotResponding {
+        /// The window.
+        window: WireWindow,
+    },
+    /// The app of a window that did not respond does again.
+    WindowResponding {
+        /// Window handle (`WireWindow::address`).
+        address: String,
+    },
     /// A tiled window's target compositor geometry changed (split, close, seam drag, or bar resize).
     WindowGeometryChanged {
         /// Window handle (`WireWindow::address`).
@@ -491,6 +566,12 @@ pub enum Event {
         #[serde(default)]
         pid: Option<u32>,
     },
+    /// Switching between windows with a held modifier (`Alt+Tab`) started, went on to another window, or is over.
+    /// Not sent any more once the window switcher has taken over.
+    WindowSwitching {
+        /// The picked window's handle (`None`: over, because the switch was made or given up).
+        address: Option<String>,
+    },
     /// Active workspace changed.
     WorkspaceChanged {
         /// Active workspace name.
@@ -513,6 +594,8 @@ pub enum Event {
         /// True when Game Mode is active.
         enabled: bool,
     },
+    /// The set of visible compositor-side idle inhibitors (`zwp_idle_inhibit_manager_v1`) changed.
+    IdleInhibitorsChanged,
     /// Physical Escape key was pressed (used by clipboard typing to abort immediately without stealing focus).
     EscapePressed,
     /// Physical Shift modifier transitioned (used by the Top Bar slide-out menu hover+Shift alternate mode).
@@ -708,6 +791,18 @@ impl NeoDeskComp {
         self.expect_ok(&Request::InjectUnicode { codepoint })
     }
 
+    /// Query all active compositor-side idle inhibitors (visible `zwp_idle_inhibitor_v1` surfaces and Game Mode).
+    ///
+    /// # Errors
+    /// Returns [`CompositorError`] if `neodesk-comp` fails to respond.
+    pub fn idle_inhibitors(&self) -> Result<Vec<WireIdleInhibitor>, CompositorError> {
+        match self.send(&Request::IdleInhibitors)? {
+            Reply::IdleInhibitors { inhibitors } => Ok(inhibitors),
+            Reply::Error { message } => Err(CompositorError(message)),
+            other => Err(CompositorError(format!("unexpected idle_inhibitors reply: {other:?}"))),
+        }
+    }
+
     /// Send one typed [`Request`] and decode the [`Reply`].
     ///
     /// # Errors
@@ -737,6 +832,26 @@ impl NeoDeskComp {
             return Err(CompositorError("neodesk-comp closed the connection without replying".to_owned()));
         }
         serde_json::from_str(&response).map_err(|err| CompositorError(format!("unexpected neodesk-comp reply: {err}")))
+    }
+
+    /// How far the switching between windows with a held modifier (`Alt+Tab`) is; `None` when it is over.
+    ///
+    /// # Errors
+    /// Returns [`CompositorError`] if the compositor does not answer as expected.
+    pub fn window_switching(&self) -> Result<Option<WindowSwitching>, CompositorError> {
+        match self.send(&Request::WindowSwitching)? {
+            Reply::WindowSwitching { switching } => Ok(switching),
+            Reply::Error { message } => Err(CompositorError(message)),
+            other => Err(CompositorError(format!("unexpected window switching reply: {other:?}"))),
+        }
+    }
+
+    /// Say that the window switcher stays open though the held key was let go: it gets the keys pressed since then.
+    ///
+    /// # Errors
+    /// Returns [`CompositorError`] if the compositor does not answer as expected.
+    pub fn window_switcher_stays(&self) -> Result<(), CompositorError> {
+        self.expect_ok(&Request::WindowSwitcherStays)
     }
 
     fn expect_ok(&self, request: &Request) -> Result<(), CompositorError> {
@@ -911,6 +1026,7 @@ mod tests {
             initial_class: "org.neodesk.App".into(),
             title: "App".into(),
             workspace: "1".into(),
+            blocked: true,
         };
         let wwin = WireWindow::from(window.clone());
         assert_eq!(Window::from(wwin), window);
@@ -946,6 +1062,7 @@ mod tests {
             vrr: false,
             mirror_of: None,
             primary: true,
+            power: true,
         };
         let sample_wwin = WireWindow {
             address: "0x1".into(),
@@ -954,6 +1071,8 @@ mod tests {
             initial_class: "org.neodesk.Terminal".into(),
             title: "Terminal".into(),
             workspace: "1".into(),
+            blocked: false,
+            auxiliary: false,
             pid: Some(1234),
             monitor: "HEADLESS-1".into(),
             x: 0,

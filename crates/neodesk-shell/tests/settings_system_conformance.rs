@@ -237,7 +237,13 @@ fn idle_files_render_parse_and_write_natively() {
     let idle = Idle::new(scratch.path());
     assert_eq!(idle.read().unwrap(), IdleSettings::OFF);
 
-    let saved = IdleSettings { lock_minutes: 5, screen_off_minutes: 10, sleep_minutes: 30, lock_on_suspend: true };
+    let saved = IdleSettings {
+        lock_minutes: 5,
+        screen_off_minutes: 10,
+        sleep_minutes: 30,
+        lock_on_suspend: true,
+        ..IdleSettings::OFF
+    };
     idle.write(&saved).unwrap();
     assert_eq!(idle.read().unwrap(), saved);
     assert_eq!(fs::read_to_string(&idle.path).unwrap(), saved.render_toml());

@@ -162,12 +162,15 @@ fn normalize_key_name(raw: &str) -> Result<String, ShortcutError> {
 }
 
 /// What a shortcut executes when triggered.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Action {
     /// Minimise the focused window into the Dock.
     MinimiseFocused,
-    /// Close the focused window.
+    /// Close what has the keyboard: the focused window, or an overlay such as Start.
     CloseFocused,
+    /// What `Alt+F4` does on Windows: close what has the keyboard, and with nothing to close show the power menu. Windows
+    /// apps get the key themselves.
+    CloseWindow,
     /// Toggle fullscreen on the focused window.
     ToggleFullscreen,
     /// Switch active output to workspace `1..=9` or a named workspace.
@@ -180,6 +183,12 @@ pub enum Action {
     SwapDirection(Direction),
     /// Adjust the currently active window's tiled split edge in a cardinal direction.
     ResizeDirection(Direction),
+    /// Switch to the window used before this one (`back`: the one not used for longest) once the keys held with it
+    /// are let go; pressed again before that, go on to the next one (`back`: the one before it).
+    SwitchWindows {
+        /// Go through the windows the other way round.
+        back: bool,
+    },
     /// Lock the graphical session immediately.
     LockSession,
     /// Quit the compositor session cleanly.
@@ -196,7 +205,7 @@ pub enum Action {
 }
 
 /// Cardinal focus/move direction.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Direction {
     /// Focus left neighbour.
     Left,
@@ -223,6 +232,7 @@ impl Action {
             return match parts.as_slice() {
                 ["minimise-focused" | "minimize-focused"] => Ok(Self::MinimiseFocused),
                 ["close-focused"] => Ok(Self::CloseFocused),
+                ["close-window"] => Ok(Self::CloseWindow),
                 ["toggle-fullscreen"] => Ok(Self::ToggleFullscreen),
                 ["workspace", target] if !target.is_empty() => Ok(Self::SwitchWorkspace((*target).to_owned())),
                 ["move-to-workspace", target] if !target.is_empty() => Ok(Self::MoveToWorkspace((*target).to_owned())),
@@ -238,6 +248,8 @@ impl Action {
                 ["resize", "right"] => Ok(Self::ResizeDirection(Direction::Right)),
                 ["resize", "up"] => Ok(Self::ResizeDirection(Direction::Up)),
                 ["resize", "down"] => Ok(Self::ResizeDirection(Direction::Down)),
+                ["switch-windows"] => Ok(Self::SwitchWindows { back: false }),
+                ["switch-windows", "back"] => Ok(Self::SwitchWindows { back: true }),
                 ["lock-session"] => Ok(Self::LockSession),
                 ["exit-session"] => Ok(Self::ExitSession),
                 ["scratchpad", app_id, prog, rest @ ..] => {
@@ -261,6 +273,7 @@ impl Action {
         match self {
             Self::MinimiseFocused => "@minimise-focused".to_owned(),
             Self::CloseFocused => "@close-focused".to_owned(),
+            Self::CloseWindow => "@close-window".to_owned(),
             Self::ToggleFullscreen => "@toggle-fullscreen".to_owned(),
             Self::SwitchWorkspace(w) => format!("@workspace {w}"),
             Self::MoveToWorkspace(w) => format!("@move-to-workspace {w}"),
@@ -276,6 +289,8 @@ impl Action {
             Self::ResizeDirection(Direction::Right) => "@resize right".to_owned(),
             Self::ResizeDirection(Direction::Up) => "@resize up".to_owned(),
             Self::ResizeDirection(Direction::Down) => "@resize down".to_owned(),
+            Self::SwitchWindows { back: false } => "@switch-windows".to_owned(),
+            Self::SwitchWindows { back: true } => "@switch-windows back".to_owned(),
             Self::LockSession => "@lock-session".to_owned(),
             Self::ExitSession => "@exit-session".to_owned(),
             Self::Scratchpad { app_id, command } => format!("@scratchpad {app_id} {}", command.join(" ")),
@@ -363,6 +378,7 @@ impl ShortcutSet {
         push("task-manager", "Open Task Manager", "Ctrl+Alt+Delete", false, "neodesk task-manager");
         push("lock-session", "Lock Screen", "Super+l", false, "@lock-session");
         push("close-focused", "Close Focused Window", "Super+c", false, "@close-focused");
+        push("close-window", "Close Window", "Alt+F4", false, "@close-window");
         push("exit-session", "Log Out", "Super+Shift+e", false, "@exit-session");
         push(
             "menubar-toggle",
@@ -398,12 +414,25 @@ impl ShortcutSet {
         push("media-pause", "Pause Media", "XF86AudioPause", false, "neodesk osd media-play-pause");
         push("media-stop", "Stop Media", "XF86AudioStop", false, "neodesk osd media-stop");
         push("media-next", "Next Track", "XF86AudioNext", false, "neodesk osd media-next");
-        push("alt-tab", "Switch Windows", "Alt+Tab", false, "neodesk switcher");
-        push("alt-shift-tab", "Switch Windows (Reverse)", "Alt+Shift+Tab", false, "neodesk switcher");
+        // The shortcuts of Windows for what NeoDesk has under a shortcut of its own, or under none (#446).
+        push("dock-toggle-ctrl-esc", "Toggle Dock", "Ctrl+Escape", false, "neodesk dock toggle");
+        push("launcher-s", "Open Launcher", "Super+s", false, "neodesk launcher");
+        push("task-manager-ctrl-shift-esc", "Open Task Manager", "Ctrl+Shift+Escape", false, "neodesk task-manager");
+        push("settings", "Open Settings", "Super+i", false, "neodesk settings");
+        push("accessibility", "Open Accessibility Settings", "Super+u", false, "neodesk settings accessibility");
+        push("clipboard-v", "Open Clipboard History", "Super+v", false, "neodesk clipboard toggle");
+        push("emoji", "Open Emoji & Symbol Picker", "Super+period", false, "neodesk emoji");
+        push("emoji-semicolon", "Open Emoji & Symbol Picker", "Super+semicolon", false, "neodesk emoji");
+        push("color-picker", "Pick a Color from the Screen", "Super+Shift+c", false, "neodesk color-picker");
+        push("screenshot-selection-s", "Screenshot Selection", "Super+Shift+s", false, "neodesk screenshot selection");
+        push("screenshot-screen-print", "Screenshot Screen", "Super+Print", false, "neodesk screenshot screen");
+        push("screenshot-window", "Screenshot Window", "Alt+Print", false, "neodesk screenshot window");
+        push("alt-tab", "Switch Windows", "Alt+Tab", false, "@switch-windows");
+        push("alt-shift-tab", "Switch Windows (Reverse)", "Alt+Shift+Tab", false, "@switch-windows back");
         push("super-tab", "Window Overview", "Super+Tab", false, "neodesk switcher");
         push("switcher-key", "Window Switcher", "XF86LaunchA", false, "neodesk switcher");
         push("launcher-key", "App Launcher Key", "XF86LaunchB", false, "neodesk launcher");
-        push("power-menu", "Power Menu", "XF86PowerOff", false, "neodesk power-menu");
+        push("power-button", "Power Button", "XF86PowerOff", false, "neodesk power-button");
         push("focus-left", "Focus Left Window", "Super+Left", false, "@focus left");
         push("focus-right", "Focus Right Window", "Super+Right", false, "@focus right");
         push("focus-up", "Focus Upper Window", "Super+Up", false, "@focus up");
@@ -444,8 +473,8 @@ impl ShortcutSet {
     /// Load shortcuts from `path`; returns [`Self::defaults`] if the file does not exist yet.
     ///
     /// Automatically migrates legacy stock defaults (`task-manager` `Super+s` → `Ctrl+Alt+Delete`,
-    /// legacy `gba-overlay` / mGBA scratchpad → `game-mode` `Super+g`, and backfilling `game-mode`
-    /// on older stock shortcut tables when `Super+g` is unclaimed), preserving user customisations.
+    /// legacy `gba-overlay` / mGBA scratchpad → `game-mode` `Super+g`, `Alt+Tab` opening the window switcher →
+    /// switching windows, and backfilling `game-mode` on older stock shortcut tables when `Super+g` is unclaimed), preserving user customisations.
     ///
     /// # Errors
     /// Returns an error if the file exists but cannot be read or contains invalid TOML / bindings.
@@ -481,6 +510,16 @@ impl ShortcutSet {
                 if binding.id == "task-manager" && binding.combo == legacy_tm {
                     binding.combo = new_tm.clone();
                     break;
+                }
+            }
+        }
+
+        // Alt+Tab opened the window switcher, which did not switch until it was shown and had the keyboard.
+        if let Ok(open_switcher) = Action::parse("neodesk switcher") {
+            for binding in &mut self.bindings {
+                let back = binding.id == "alt-shift-tab";
+                if (back || binding.id == "alt-tab") && binding.action == open_switcher {
+                    binding.action = Action::SwitchWindows { back };
                 }
             }
         }
@@ -661,6 +700,29 @@ mod tests {
     }
 
     #[test]
+    fn the_shortcuts_of_windows_work_too() {
+        let defaults = ShortcutSet::defaults();
+        for (modifiers, key, command) in [
+            (Modifiers::CTRL | Modifiers::SHIFT, "Escape", "neodesk task-manager"),
+            (Modifiers::CTRL, "Escape", "neodesk dock toggle"),
+            (Modifiers::SUPER, "i", "neodesk settings"),
+            (Modifiers::SUPER, "u", "neodesk settings accessibility"),
+            (Modifiers::SUPER, "s", "neodesk launcher"),
+            (Modifiers::SUPER, "v", "neodesk clipboard toggle"),
+            (Modifiers::SUPER, "period", "neodesk emoji"),
+            (Modifiers::SUPER, "semicolon", "neodesk emoji"),
+            // with Shift, a letter comes as a capital
+            (Modifiers::SUPER_SHIFT, "S", "neodesk screenshot selection"),
+            (Modifiers::SUPER_SHIFT, "C", "neodesk color-picker"),
+            (Modifiers::SUPER, "Print", "neodesk screenshot screen"),
+            (Modifiers::ALT, "Print", "neodesk screenshot window"),
+        ] {
+            let found = defaults.match_input(modifiers, key, false).map(|shortcut| shortcut.action.to_spec());
+            assert_eq!(found.as_deref(), Some(command), "{modifiers:?} {key}");
+        }
+    }
+
+    #[test]
     fn defaults_follow_the_owner_key_scheme() {
         let d = ShortcutSet::defaults();
         let action = |m: Modifiers, key: &str| d.match_input(m, key, false).map(|s| s.action.to_spec());
@@ -669,9 +731,14 @@ mod tests {
         assert_eq!(action(Modifiers::SUPER, "Return").as_deref(), Some("neodesk terminal"));
         assert_eq!(action(Modifiers::SUPER, "f").as_deref(), Some("neodesk explorer"));
         assert_eq!(action(Modifiers::SUPER, "c").as_deref(), Some("@close-focused"));
+        assert_eq!(action(Modifiers::ALT, "F4").as_deref(), Some("@close-window"));
         assert_eq!(action(Modifiers::SUPER, "g").as_deref(), Some("neodesk game-mode toggle"));
         assert_eq!(action(Modifiers::CTRL | Modifiers::ALT, "Delete").as_deref(), Some("neodesk task-manager"));
-        assert!(action(Modifiers::SUPER, "s").is_none(), "Task Manager uses Ctrl+Alt+Delete");
+        assert_eq!(action(Modifiers::SUPER, "s").as_deref(), Some("neodesk launcher"), "not Task Manager anymore");
+        assert_eq!(action(Modifiers::ALT, "Tab").as_deref(), Some("@switch-windows"));
+        assert_eq!(action(Modifiers::ALT | Modifiers::SHIFT, "Tab").as_deref(), Some("@switch-windows back"));
+        assert_eq!(action(Modifiers::SUPER, "Tab").as_deref(), Some("neodesk switcher"));
+        assert_eq!(action(Modifiers::NONE, "XF86PowerOff").as_deref(), Some("neodesk power-button"));
 
         // Legacy stock `shortcuts.toml` (`task-manager` = `Super+s`) migrates cleanly to `Ctrl+Alt+Delete`.
         let tmp = tempfile::tempdir().expect("tempdir");
@@ -693,8 +760,30 @@ mod tests {
         assert_eq!(action(screen, "4").as_deref(), Some("neodesk screenshot selection"));
         assert_eq!(action(screen, "5").as_deref(), Some("neodesk screenshot toolbar"));
         assert_eq!(action(Modifiers::NONE, "Print").as_deref(), Some("neodesk screenshot toolbar"));
-        assert!(action(Modifiers::SUPER, "v").is_none(), "floating has no key");
         assert!(action(Modifiers::SUPER, "m").is_none(), "minimize has no key — use workspace parking");
+    }
+
+    #[test]
+    fn alt_tab_that_opened_the_window_switcher_switches_windows() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let path = tmp.path().join("shortcuts.toml");
+        fs::write(
+            &path,
+            concat!(
+                "[[shortcut]]\nid = \"alt-tab\"\nkeys = \"Alt+Tab\"\naction = \"neodesk switcher\"\n",
+                "[[shortcut]]\nid = \"alt-shift-tab\"\nkeys = \"Super+Shift+Tab\"\naction = \"neodesk switcher\"\n",
+                "[[shortcut]]\nid = \"super-tab\"\nkeys = \"Super+Tab\"\naction = \"neodesk switcher\"\n",
+            ),
+        )
+        .expect("write");
+        let actions = |set: &ShortcutSet| set.bindings.iter().map(|b| b.action.to_spec()).collect::<Vec<_>>();
+        let stock = ShortcutSet::load_or_default(&path).expect("load");
+        assert_eq!(actions(&stock), ["@switch-windows", "@switch-windows back", "neodesk switcher"]);
+
+        // What someone chose for the key themselves stays.
+        fs::write(&path, "[[shortcut]]\nid = \"alt-tab\"\nkeys = \"Alt+Tab\"\naction = \"neodesk overview\"\n")
+            .expect("write");
+        assert_eq!(actions(&ShortcutSet::load_or_default(&path).expect("load")), ["neodesk overview"]);
     }
 
     #[test]

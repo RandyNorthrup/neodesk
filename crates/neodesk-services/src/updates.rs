@@ -46,6 +46,7 @@ const NEODESK_PACKAGES: &[&str] = &[
     "opencl-mesa-neodesk",
     "win11-icon-theme-neodesk",
     "plangothic-fonts-neodesk",
+    "app-fonts-neodesk",
     "ost-bin",
 ];
 

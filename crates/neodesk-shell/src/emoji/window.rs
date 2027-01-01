@@ -13,6 +13,7 @@ use neodesk_services::theming;
 
 use super::catalog::{Category, RecentStore, SkinTone, find_by_glyph, render_glyph, search};
 use crate::ui::layer;
+use crate::ui::overlay::close_on_switching;
 
 const NAMESPACE: &str = "neodesk-emoji";
 const TITLE: &str = "Emoji & Symbol Picker";
@@ -408,6 +409,7 @@ impl EmojiPicker {
             Self::with(&weak, Self::hide);
             glib::Propagation::Stop
         });
+        close_on_switching(&self.inner.window);
     }
 
     fn with(weak: &Weak<Inner>, f: impl FnOnce(&Self)) {

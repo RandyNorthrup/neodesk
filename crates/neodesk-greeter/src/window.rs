@@ -24,6 +24,8 @@ use neodesk_core::biometric::{
 };
 use neodesk_core::compositor::{PrimaryCandidate, choose_primary_monitor};
 use neodesk_core::theme::model::{self as theme_model, Theme};
+use neodesk_core::theme::render::neodesk_css;
+use neodesk_pam::refusal::Proof;
 use zbus::{OwnedObjectPath, OwnedVariant};
 
 use crate::protocol::GreetdClient;
@@ -134,7 +136,7 @@ button.greeter-power-btn:hover { background-color: rgba(@ACCENT_RGB@, 0.30); col
 /// Build theme-matched CSS for the greeter from the active NeoDesk [`Theme`].
 #[must_use]
 pub fn build_css(theme: &Theme) -> String {
-    GREETER_CSS_TEMPLATE
+    let base = GREETER_CSS_TEMPLATE
         .replace("@ACCENT@", &theme.accent.hex())
         .replace("@ACCENT_RGB@", &theme.accent.triplet())
         .replace("@LIGHT@", &theme.light.hex())
@@ -145,7 +147,8 @@ pub fn build_css(theme: &Theme) -> String {
         .replace("@BG_RGB@", &theme.bg.triplet())
         .replace("@RADIUS@", &INPUT_RADIUS.to_string())
         .replace("@CAPSLOCK@", CAPSLOCK_COLOR)
-        .replace("@FAIL@", FAIL_COLOR)
+        .replace("@FAIL@", FAIL_COLOR);
+    format!("{base}\n{}", neodesk_css::render_tooltip_css(theme))
 }
 
 /// Install the active NeoDesk theme CSS on `display`, prevent small-font top-row clipping (`#159`),
@@ -858,6 +861,14 @@ impl GreeterWindow {
             format!("DESKTOP_SESSION={}", session.desktop_name),
         ];
 
+        let proof = if !password.is_empty() {
+            Proof::typed(has_pin)
+        } else if bio.can_authenticate() {
+            Proof::Finger
+        } else {
+            Proof::Nothing
+        };
+
         self.set_busy(true);
         let busy_status = if guest_passwordless && password.is_empty() {
             "Starting Guest session…"
@@ -870,7 +881,7 @@ impl GreeterWindow {
 
         let (tx, rx) = mpsc::channel::<Result<(), String>>();
         thread::spawn(move || {
-            let outcome = GreetdClient::authenticate_and_start(&socket, &username, &password, session.cmd, env);
+            let outcome = GreetdClient::authenticate_and_start(&socket, &username, &password, proof, session.cmd, env);
             let _ = tx.send(outcome);
         });
 

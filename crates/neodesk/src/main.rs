@@ -25,8 +25,9 @@ use neodesk_compat_core::rom as compat_rom;
 use neodesk_core::ipc::{self, IpcError, Request};
 use neodesk_core::migrate;
 use neodesk_core::paths::{self, XdgDirs};
+use neodesk_core::session::{self, Ending};
 use neodesk_core::theme::{apply as theme_apply, model as theme_model};
-use neodesk_core::{config, launching, pyrepr};
+use neodesk_core::{compositor, config, launching, pyrepr};
 use serde_json::Value;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -112,8 +113,6 @@ const TERMINAL: &str = "neodesk-terminal";
 const COMP: &str = "neodesk-comp";
 /// The native Windows App Installer & Game Mode runtime manager (`neodesk compat`), beside this command.
 const COMPAT: &str = "neodesk-compat";
-/// What File Explorer is asked to do: open a window on the paths (none: Home).
-const EXPLORER_OPEN: &str = "open";
 /// File Explorer's option to open a window as it starts (when it was not running yet).
 const EXPLORER_OPEN_OPTION: &str = "--open";
 
@@ -139,6 +138,8 @@ enum Native {
     /// `shortcuts`: open/close Keyboard Shortcuts & Help overlay.
     /// `game-mode [toggle|on|off|status]`: toggle or inspect NeoDesk Game Mode (`Super+G`).
     GameMode(String),
+    /// `session {log-out|restart|shut-down}`: every app closes, then the session ends.
+    Session(Ending),
     /// A key OSD action dispatched directly to the resident desktop host.
     Osd(String),
     /// `indexer ACTION [WORDS]`: the native file index runs it (the words after `indexer`).
@@ -162,6 +163,8 @@ enum Native {
     Diag(diag::DiagOptions),
     /// `explorer [PATH…]`: File Explorer opens a window on the paths (as given; made absolute when sent).
     Explorer(Vec<String>),
+    /// `open-link FILE…`: open the web pages that Internet shortcuts (`.url`, `.webloc`) lead to.
+    OpenLink(Vec<String>),
     /// `view [FILE…]`: native GTK 4 image viewer runs in this process's place.
     View(Vec<String>),
     /// `notes`: Apple Notes-style native GTK 4 Notes app runs in this process's place.
@@ -225,6 +228,9 @@ fn parse(args: &[String]) -> Option<Native> {
         }
         ["dock", action] => Native::Surface(Request::new("dock").with("action", one_of(action, DOCK_ACTIONS)?)),
         ["power-menu"] => Native::Surface(Request::new("power-menu")),
+        ["power-button"] => Native::Surface(Request::new("power-button")),
+        ["power-button", "--locked"] => Native::Surface(Request::new("power-button").with("locked", true)),
+        ["session", name] => Native::Session(Ending::named(name)?),
         ["media"] | ["media", "list"] => Native::Surface(Request::new("media").with("action", "list")),
         ["media", "eject", target] if !target.starts_with('-') => {
             Native::Surface(Request::new("media").with("action", "eject").with("target", *target))
@@ -316,6 +322,9 @@ fn parse(args: &[String]) -> Option<Native> {
         ["bar", "menubar", action] => Native::BarMenuBar(one_of(action, MENUBAR_ACTIONS)?),
         ["explorer", paths @ ..] if paths.iter().all(|w| !w.starts_with('-')) => {
             Native::Explorer(paths.iter().map(|w| (*w).to_owned()).collect())
+        }
+        ["open-link", files @ ..] if !files.is_empty() && files.iter().all(|w| !w.starts_with('-')) => {
+            Native::OpenLink(files.iter().map(|w| (*w).to_owned()).collect())
         }
         ["view", files @ ..] => Native::View(files.iter().map(|w| (*w).to_owned()).collect()),
         ["notes"] => Native::Notes,
@@ -438,28 +447,11 @@ fn surface(dirs: &XdgDirs, request: Request) -> u8 {
     }
 }
 
-/// `path` as File Explorer is sent it: a URI (`scheme:…`) or an absolute path unchanged, anything else taken from
-/// `cwd`, as a shell user means it.
-fn absolute(path: &str, cwd: &Path) -> String {
-    let scheme = path.split_once(':').is_some_and(|(scheme, _)| {
-        let mut chars = scheme.chars();
-        chars.next().is_some_and(|c| c.is_ascii_alphabetic())
-            && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
-    });
-    if scheme || path.starts_with('/') { path.to_owned() } else { cwd.join(path).display().to_string() }
-}
-
-/// File Explorer's `open` request for `paths`.
-fn explorer_request(paths: &[String], cwd: &Path) -> Request {
-    let sent: Vec<Value> = paths.iter().map(|p| Value::String(absolute(p, cwd))).collect();
-    Request::new(EXPLORER_OPEN).with("paths", Value::Array(sent))
-}
-
 /// Ask the resident File Explorer to open a window; when none is running, it starts here, in this process's place,
 /// and opens the window itself.
 fn explorer(dirs: &XdgDirs, paths: &[String]) -> u8 {
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
-    let request = explorer_request(paths, &cwd);
+    let request = ipc::open_request(paths, &cwd);
     let socket = match dirs.socket(ipc::EXPLORER_SOCKET) {
         Ok(socket) => socket,
         Err(err) => {
@@ -469,7 +461,7 @@ fn explorer(dirs: &XdgDirs, paths: &[String]) -> u8 {
     };
     match ipc::call(&socket, &with_start(request.clone()), UI_REQUEST_TIMEOUT) {
         Ok(_) => EXIT_OK,
-        Err(IpcError::Io(err)) if not_running(&err) => {
+        Err(err) if err.is_not_running() => {
             let sent = request.args.get("paths").and_then(Value::as_array).cloned().unwrap_or_default();
             let words: Vec<String> = std::iter::once(EXPLORER_OPEN_OPTION.to_owned())
                 .chain(sent.iter().filter_map(Value::as_str).map(str::to_owned))
@@ -491,17 +483,13 @@ fn timed_out(err: &io::Error) -> bool {
     matches!(err.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut)
 }
 
-fn not_running(err: &io::Error) -> bool {
-    matches!(err.kind(), io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused)
-}
-
 /// Toggle, enable, disable, or inspect NeoDesk Game Mode (`Super+G`).
 ///
 /// Routes through `neodesk-warm` so the frosted-glass Game Mode OSD pill appears alongside updating
 /// `[compositor] game_mode` and live compositor state; falls back to updating config and `neodesk-comp` directly
 /// when the resident warm host is not running.
 fn game_mode_command(dirs: &XdgDirs, action: &str) -> u8 {
-    use neodesk_core::compositor::neodesk::{NeoDeskComp, Reply as CompReply, Request as CompRequest};
+    use compositor::neodesk::{NeoDeskComp, Reply as CompReply, Request as CompRequest};
 
     let Ok(socket) = warm_socket(dirs) else { return EXIT_FAILED };
     match ipc::call(&socket, &with_start(Request::new("game-mode").with("action", action)), ipc::DEFAULT_TIMEOUT) {
@@ -511,7 +499,7 @@ fn game_mode_command(dirs: &XdgDirs, action: &str) -> u8 {
             }
             return EXIT_OK;
         }
-        Err(IpcError::Io(err)) if not_running(&err) => {}
+        Err(err) if err.is_not_running() => {}
         Err(IpcError::Io(err)) if timed_out(&err) => {
             complain("the warm host did not answer in time");
             return EXIT_FAILED;
@@ -562,7 +550,7 @@ fn osd(dirs: &XdgDirs, action: &str) -> u8 {
     match ipc::call(&socket, &with_start(Request::new("osd").with("action", action)), ipc::DEFAULT_TIMEOUT) {
         Ok(_) => EXIT_OK,
         // no desktop process: the native one makes the change itself, without a card
-        Err(IpcError::Io(err)) if not_running(&err) => beside(SHELL, &["osd".to_owned(), action.to_owned()]),
+        Err(err) if err.is_not_running() => beside(SHELL, &["osd".to_owned(), action.to_owned()]),
         Err(IpcError::Io(err)) if timed_out(&err) => {
             complain("the warm host did not answer in time");
             EXIT_FAILED
@@ -708,7 +696,7 @@ fn theme_command(dirs: &XdgDirs, action: &str, name: Option<&str>) -> u8 {
                 return EXIT_FAILED;
             }
         }
-        if let Some(comp) = neodesk_core::compositor::neodesk::NeoDeskComp::from_env() {
+        if let Some(comp) = compositor::neodesk::NeoDeskComp::from_env() {
             let _ = comp.reload_config();
         }
         let _ = neodesk_compat_core::prefix::sync_installed_app_palettes(dirs, &theme);
@@ -869,6 +857,20 @@ fn resolve_drive_args(args: &[String]) -> Vec<String> {
             }
         })
         .collect()
+}
+
+/// Open the web page that each of `files` leads to. It is started by a click on such a file, so what goes wrong is
+/// also said in a notice.
+fn open_links(files: &[String]) -> u8 {
+    let mut code = EXIT_OK;
+    for file in files {
+        if let Err(err) = launching::open_shortcut(file, &mut launching::spawn_here) {
+            complain(&err.to_string());
+            launching::tell_not_opened(&err);
+            code = EXIT_FAILED;
+        }
+    }
+    code
 }
 
 fn drives_command(dirs: &XdgDirs, rest: &[String]) -> u8 {
@@ -2324,7 +2326,7 @@ fn comp_command(rest: &[String]) -> u8 {
             Err(code) => return code,
         };
         let res = if words[0] == "reload-shortcuts" {
-            comp.send(&neodesk_core::compositor::neodesk::Request::ReloadShortcuts).map(|_| ())
+            comp.send(&compositor::neodesk::Request::ReloadShortcuts).map(|_| ())
         } else {
             comp.reload_config()
         };
@@ -2337,6 +2339,30 @@ fn comp_command(rest: &[String]) -> u8 {
         };
     }
     beside(COMP, rest)
+}
+
+/// `neodesk session ENDING`: the desktop process does it. Without one that answers, nobody is left to ask the apps.
+fn end_session(ending: Ending) -> u8 {
+    if session::ask_desktop(ending) {
+        return EXIT_OK;
+    }
+    let ended = match ending {
+        Ending::LogOut => compositor::active_backend().exit_session().map_err(|err| err.to_string()),
+        Ending::Restart => systemctl("reboot"),
+        Ending::ShutDown => systemctl("poweroff"),
+    };
+    match ended {
+        Ok(()) => EXIT_OK,
+        Err(why) => {
+            complain(&format!("the session could not be ended: {why}"));
+            EXIT_FAILED
+        }
+    }
+}
+
+fn systemctl(verb: &str) -> Result<(), String> {
+    let status = Command::new("systemctl").arg(verb).status().map_err(|err| err.to_string())?;
+    if status.success() { Ok(()) } else { Err(format!("systemctl {verb}: {status}")) }
 }
 
 fn run(args: &[String]) -> u8 {
@@ -2358,7 +2384,9 @@ fn run(args: &[String]) -> u8 {
         Native::Warm => return beside(SHELL, &[]),
         Native::Bar => return beside(BAR, &[]),
         Native::BarMenuBar(action) => return bar_menubar_command(action),
+        Native::Session(ending) => return end_session(*ending),
         Native::DevicesList { include_hidden, json } => return devices_list_command(*include_hidden, *json),
+        Native::OpenLink(files) => return open_links(&resolve_drive_args(files)),
         Native::View(files) => return beside(VIEW, &resolve_drive_args(files)),
         Native::Notes => return beside(NOTES, &[]),
         Native::Calculator => return beside(CALCULATOR, &[]),
@@ -2400,7 +2428,9 @@ fn run(args: &[String]) -> u8 {
         | Native::Warm
         | Native::Bar
         | Native::BarMenuBar(_)
+        | Native::Session(_)
         | Native::DevicesList { .. }
+        | Native::OpenLink(_)
         | Native::View(_)
         | Native::Notes
         | Native::Calculator
@@ -2521,8 +2551,8 @@ fn resolve_output_path(raw: &str) -> PathBuf {
     }
 }
 
-fn connect_native_compositor() -> Result<neodesk_core::compositor::neodesk::NeoDeskComp, u8> {
-    neodesk_core::compositor::neodesk::NeoDeskComp::from_env().ok_or_else(|| {
+fn connect_native_compositor() -> Result<compositor::neodesk::NeoDeskComp, u8> {
+    compositor::neodesk::NeoDeskComp::from_env().ok_or_else(|| {
         complain("neodesk-comp socket not found (is neodesk-comp running?)");
         EXIT_NOT_RUNNING
     })
@@ -2530,7 +2560,7 @@ fn connect_native_compositor() -> Result<neodesk_core::compositor::neodesk::NeoD
 
 #[allow(clippy::too_many_lines)] // dispatches window list/capture/click/key/type subcommands
 fn window_command(args: &[String]) -> u8 {
-    use neodesk_core::compositor::neodesk::{Reply, Request as CompRequest};
+    use compositor::neodesk::{Reply, Request as CompRequest};
 
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     let comp = match connect_native_compositor() {
@@ -2846,6 +2876,15 @@ mod tests {
     }
 
     #[test]
+    fn the_ends_of_a_session_are_parsed_natively() {
+        for ending in Ending::ALL {
+            assert_eq!(parse(&words(&format!("session {}", ending.name()))), Some(Native::Session(ending)));
+        }
+        assert_eq!(parse(&words("session")), None);
+        assert_eq!(parse(&words("session sleep")), None);
+    }
+
+    #[test]
     fn game_mode_subcommands_are_parsed_natively() {
         assert_eq!(parse(&words("game-mode")), Some(Native::GameMode("toggle".to_owned())));
         for action in ["toggle", "on", "off", "status"] {
@@ -2901,7 +2940,8 @@ mod tests {
     fn help_is_handled_natively() {
         assert_eq!(parse(&words("--help")), Some(Native::Help(None)));
         assert_eq!(parse(&words("-h")), Some(Native::Help(None)));
-        for cmd in ["theme", "settings", "view", "warm", "bar", "explorer", "screenshot", "store", "snap"] {
+        for cmd in ["theme", "settings", "view", "open-link", "warm", "bar", "explorer", "screenshot", "store", "snap"]
+        {
             assert_eq!(parse(&words(&format!("{cmd} --help"))), Some(Native::Help(Some(cmd.to_owned()))));
             assert_eq!(parse(&words(&format!("{cmd} -h"))), Some(Native::Help(Some(cmd.to_owned()))));
         }
@@ -2924,6 +2964,8 @@ mod tests {
             "theme apply --unknown",
             "migrate --bar --desktop",
             "migrate --unknown",
+            "open-link",
+            "open-link -x",
             "indexer",
             "indexer nope",
             "indexer search -x",
@@ -2938,25 +2980,6 @@ mod tests {
         ] {
             assert_eq!(parse(&words(line)), None, "{line:?}");
         }
-    }
-
-    #[test]
-    fn explorer_paths_are_sent_absolute_and_uris_as_given() {
-        let cwd = Path::new("/home/me/work");
-        assert_eq!(absolute("Documents", cwd), "/home/me/work/Documents");
-        assert_eq!(absolute("./a b/c", cwd), "/home/me/work/./a b/c");
-        assert_eq!(absolute("/etc", cwd), "/etc");
-        assert_eq!(absolute("file:///tmp/x", cwd), "file:///tmp/x");
-        assert_eq!(absolute("trash:///", cwd), "trash:///");
-        assert_eq!(absolute("sftp://host/srv", cwd), "sftp://host/srv");
-        assert_eq!(absolute(r"C:\home\me", cwd), r"C:\home\me", "File Explorer reads drive letters itself");
-        assert_eq!(absolute("1:2", cwd), "/home/me/work/1:2", "a scheme starts with a letter");
-        assert_eq!(absolute("a b:c", cwd), "/home/me/work/a b:c", "a scheme has no spaces");
-        assert_eq!(
-            explorer_request(&words("Pictures trash:///"), cwd),
-            Request::new("open").with("paths", serde_json::json!(["/home/me/work/Pictures", "trash:///"]))
-        );
-        assert_eq!(explorer_request(&[], cwd), Request::new("open").with("paths", serde_json::json!([])));
     }
 
     #[test]

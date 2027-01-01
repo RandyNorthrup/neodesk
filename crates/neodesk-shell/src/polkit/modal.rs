@@ -69,6 +69,11 @@ impl PolkitModal {
             glib::Propagation::Proceed
         });
         modal.window.add_controller(keys);
+        let on_cancel = Rc::clone(&modal.callbacks.on_cancel);
+        modal.window.connect_close_request(move |_| {
+            on_cancel(); // closed with the keyboard, like any window: the surface itself stays for the next request
+            glib::Propagation::Stop
+        });
         let focus_widgets = Rc::clone(&modal.widgets);
         modal.window.connect_is_active_notify(move |win| {
             if win.is_active()
@@ -226,24 +231,32 @@ impl PolkitModal {
                 w.status_label.set_text(err);
                 w.status_label.set_visible(true);
             }
-            HelperEvent::Failure => {
-                w.status_label.add_css_class("error");
-                if w.status_label.text().is_empty() {
-                    w.status_label.set_text("Authentication failed — try again.");
-                }
-                w.status_label.set_visible(true);
-                w.secret_entry.set_text("");
-                w.plain_entry.set_text("");
-                w.secret_entry.set_sensitive(true);
-                w.plain_entry.set_sensitive(true);
-                w.confirm.set_sensitive(true);
-                if w.echo_on.get() {
-                    w.plain_entry.grab_focus();
-                } else {
-                    w.secret_entry.grab_focus();
-                }
-            }
-            HelperEvent::Success => {}
+            HelperEvent::Failure | HelperEvent::Success => {}
+        }
+    }
+
+    /// Another attempt starts: what the last one said is over.
+    pub fn clear_error(&self) {
+        if let Some(w) = self.widgets.borrow().as_ref() {
+            w.status_label.set_text("");
+            w.status_label.set_visible(false);
+        }
+    }
+
+    /// The attempt was refused because of `why`: an empty field for the next one.
+    pub fn refuse(&self, why: &str) {
+        self.show_error(why);
+        let borrow = self.widgets.borrow();
+        let Some(w) = borrow.as_ref() else { return };
+        w.secret_entry.set_text("");
+        w.plain_entry.set_text("");
+        w.secret_entry.set_sensitive(true);
+        w.plain_entry.set_sensitive(true);
+        w.confirm.set_sensitive(true);
+        if w.echo_on.get() {
+            w.plain_entry.grab_focus();
+        } else {
+            w.secret_entry.grab_focus();
         }
     }
 

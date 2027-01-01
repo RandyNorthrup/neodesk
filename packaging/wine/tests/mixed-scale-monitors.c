@@ -28,8 +28,14 @@ static BOOL CALLBACK collect_monitor(HMONITOR monitor, HDC dc, LPRECT clip, LPAR
     (void)dc;
     (void)clip;
     if (list->count < 4 && GetMonitorInfoW(monitor, &info)) {
-        list->handle[list->count] = monitor;
-        list->rect[list->count] = info.rcMonitor;
+        int slot = list->count;
+        if ((info.dwFlags & MONITORINFOF_PRIMARY) && slot > 0) {
+            memmove(&list->handle[1], &list->handle[0], (size_t)slot * sizeof(list->handle[0]));
+            memmove(&list->rect[1], &list->rect[0], (size_t)slot * sizeof(list->rect[0]));
+            slot = 0;
+        }
+        list->handle[slot] = monitor;
+        list->rect[slot] = info.rcMonitor;
         list->count++;
     }
     return list->count < 4;
@@ -124,11 +130,11 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    w1 = CreateWindowExW(WS_EX_NOACTIVATE, wc.lpszClassName, L"w1", WS_POPUP, pm.rect[1].left + 100,
+    w1 = CreateWindowExW(WS_EX_NOACTIVATE, wc.lpszClassName, L"w1", WS_POPUP | WS_VISIBLE, pm.rect[1].left + 100,
                          pm.rect[1].top + 50, 300, 240, NULL, NULL, wc.hInstance, NULL);
-    w2 = CreateWindowExW(WS_EX_NOACTIVATE, wc.lpszClassName, L"w2", WS_POPUP, pm.rect[1].left + 700,
+    w2 = CreateWindowExW(WS_EX_NOACTIVATE, wc.lpszClassName, L"w2", WS_POPUP | WS_VISIBLE, pm.rect[1].left + 700,
                          pm.rect[1].top + 350, 300, 240, NULL, NULL, wc.hInstance, NULL);
-    w3 = CreateWindowExW(WS_EX_NOACTIVATE, wc.lpszClassName, L"w3", WS_POPUP, pm.rect[1].left - 100,
+    w3 = CreateWindowExW(WS_EX_NOACTIVATE, wc.lpszClassName, L"w3", WS_POPUP | WS_VISIBLE, pm.rect[1].left - 100,
                          pm.rect[1].top + 50, 600, 240, NULL, NULL, wc.hInstance, NULL);
 
     set_thread((DPI_AWARENESS_CONTEXT)-1);
@@ -167,8 +173,9 @@ int main(int argc, char **argv)
            r.bottom - r.top, origin.x, origin.y, monitor_number(&unaware, m_win));
     check_other_process(w3, "child-straddle");
 
-    made = CreateWindowExW(WS_EX_NOACTIVATE, wc.lpszClassName, L"made", WS_POPUP, unaware.rect[1].left + 40,
-                           unaware.rect[1].top + 30, 200, 100, NULL, NULL, wc.hInstance, NULL);
+    made = CreateWindowExW(WS_EX_NOACTIVATE, wc.lpszClassName, L"made", WS_POPUP | WS_VISIBLE,
+                           unaware.rect[1].left + 40, unaware.rect[1].top + 30, 200, 100, NULL, NULL, wc.hInstance,
+                           NULL);
     GetWindowRect(made, &r);
     printf("made on second: %ld,%ld %ldx%ld", r.left, r.top, r.right - r.left, r.bottom - r.top);
     set_thread((DPI_AWARENESS_CONTEXT)-4);

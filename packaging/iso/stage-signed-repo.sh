@@ -55,6 +55,7 @@ want = {
     "win11-icon-theme-neodesk",
     "powershell-neodesk",
     "plangothic-fonts-neodesk",
+    "app-fonts-neodesk",
 }
 if flavor == "full":
     want.update({
@@ -64,6 +65,9 @@ if flavor == "full":
         "opencl-mesa-neodesk",
         "wine-neodesk",
     })
+
+# Arch packages that NeoDesk builds itself: build-iso.sh takes them when they are newer than Arch's.
+own_builds = {"gtk4"}
 
 raw = subprocess.check_output(["zstd", "-dc", db_path])
 found = {}
@@ -86,7 +90,7 @@ with tarfile.open(fileobj=io.BytesIO(raw), mode="r:") as tf:
         name = (d.get("NAME") or [""])[0]
         fn = (d.get("FILENAME") or [""])[0]
         ver = (d.get("VERSION") or [""])[0]
-        if name in want and fn:
+        if (name in want or name in own_builds) and fn:
             found[name] = fn
             versions[name] = ver
 

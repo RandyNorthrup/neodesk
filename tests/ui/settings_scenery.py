@@ -177,6 +177,7 @@ DROP_INS = (
     "/etc/firewalld",
     "/etc/neodesk",
     "/usr/share/backgrounds/neodesk",
+    "/sys/class/power_supply",
 )
 LOCALE = "en_US.UTF-8"  # the owner's: a 12-hour clock
 # Settings lists the generated locales with `localectl list-locales`, which refuses to run where systemd is not process
@@ -338,6 +339,25 @@ class Scenery:
     def mock(self, name: str, path: str) -> Any:  # noqa: ANN401 - dbus-python is untyped
         """A mocked service's control interface."""
         return _object(self.bus, name, path)
+
+    def add_access_point(self, ap_name: str, ssid: str, strength: int) -> None:
+        """Add a Wi-Fi access point to the mocked adapter so NetworkManager emits AccessPointAdded."""
+        nm = _object(self.bus, NM_BUS, NM_PATH)
+        wifi = f"{NM_PATH}/Devices/wlan0"
+        nm.AddAccessPoint(wifi, ap_name, ssid, "02:00:00:00:00:09", INFRASTRUCTURE, 2437, 54000, strength, 0)
+
+    def add_vpn(self, name: str, uuid: str) -> None:
+        """Add a VPN profile to the mocked NetworkManager Settings service."""
+        settings = _object(self.bus, NM_BUS, f"{NM_PATH}/Settings", "org.freedesktop.NetworkManager.Settings")
+        settings.AddConnection(
+            dbus.Dictionary(
+                {
+                    "connection": dbus.Dictionary({"id": name, "uuid": uuid, "type": "vpn"}, signature="sv"),
+                    "vpn": dbus.Dictionary({"service-type": "org.freedesktop.NetworkManager.openvpn"}, signature="sv"),
+                },
+                signature="sa{sv}",
+            )
+        )
 
 
 def _hyprland_answer(request: str, monitors: Path) -> bytes:

@@ -317,6 +317,7 @@ impl MaintenanceBackend for RealMaintenanceBackend {
         let root = onedrive::load_config(&self.dirs).resolved_root(&self.dirs);
         let _ = std::fs::create_dir_all(&root);
         std::process::Command::new("neodesk-explorer")
+            .arg("--open")
             .arg(&root)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
