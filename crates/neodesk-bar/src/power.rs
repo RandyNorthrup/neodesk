@@ -182,6 +182,39 @@ fn combined_state(batteries: &[&Props], display: Option<&Props>) -> i64 {
     states.into_iter().find(|&s| s != 0).unwrap_or(0)
 }
 
+fn net_power_flow(list: &[&Props], state: i64, valid_display: Option<&Props>) -> (i64, f64) {
+    let has_charging = list.iter().any(|p| state_of(p) == UPOWER_STATE_CHARGING);
+    let has_discharging = list.iter().any(|p| state_of(p) == UPOWER_STATE_DISCHARGING);
+    if has_charging && has_discharging {
+        // Opposing flows: compute net signed power flow (+charging, -discharging) or defer to DisplayDevice.
+        let charging_w: f64 =
+            list.iter().filter(|p| state_of(p) == UPOWER_STATE_CHARGING).filter_map(|p| pos_f64(p, "EnergyRate")).sum();
+        let discharging_w: f64 = list
+            .iter()
+            .filter(|p| state_of(p) == UPOWER_STATE_DISCHARGING)
+            .filter_map(|p| pos_f64(p, "EnergyRate"))
+            .sum();
+        if charging_w > 0.0 || discharging_w > 0.0 {
+            let net = charging_w - discharging_w;
+            if net > 0.0 {
+                return (UPOWER_STATE_CHARGING, net);
+            }
+            if net < 0.0 {
+                return (UPOWER_STATE_DISCHARGING, -net);
+            }
+            return (state, 0.0);
+        }
+        return valid_display.map_or((state, 0.0), |d| (state_of(d), pos_f64(d, "EnergyRate").unwrap_or(0.0)));
+    }
+    let mut rate: f64 = list.iter().filter_map(|p| pos_f64(p, "EnergyRate")).sum();
+    if rate == 0.0
+        && let Some(disp_rate) = valid_display.and_then(|d| pos_f64(d, "EnergyRate"))
+    {
+        rate = disp_rate;
+    }
+    (state, rate)
+}
+
 fn combine_energy_and_times(list: &[&Props], state: i64, valid_display: Option<&Props>, out: &mut Props) {
     let all_have_full = list.iter().all(|p| pos_f64(p, "EnergyFull").is_some());
     let mut total_energy = 0.0;
@@ -216,35 +249,33 @@ fn combine_energy_and_times(list: &[&Props], state: i64, valid_display: Option<&
         }
     }
 
-    let mut total_rate: f64 = list.iter().filter_map(|p| pos_f64(p, "EnergyRate")).sum();
-    if total_rate == 0.0
-        && let Some(disp_rate) = valid_display.and_then(|d| pos_f64(d, "EnergyRate"))
-    {
-        total_rate = disp_rate;
-    }
+    let (effective_state, total_rate) = net_power_flow(list, state, valid_display);
+    out.insert("State".into(), OwnedVariant::from(u32::try_from(effective_state).unwrap_or(0)));
     if total_rate > 0.0 {
         out.insert("EnergyRate".into(), owned(&Variant::F64(total_rate)));
     }
 
+    // Derive combined duration only from total energy & net rate (or valid DisplayDevice); never add
+    // independent batteries' lifetimes, since concurrent packs discharge/charge in parallel.
     #[allow(clippy::cast_possible_truncation)]
-    if state == UPOWER_STATE_DISCHARGING {
+    if effective_state == UPOWER_STATE_DISCHARGING {
         let tte = if total_energy_full > 0.0 && total_rate > 0.0 {
             (total_energy / total_rate * SECONDS_PER_HOUR).round() as i64
         } else if let Some(disp_tte) = valid_display.and_then(|d| pos_f64(d, "TimeToEmpty")) {
             disp_tte.round() as i64
         } else {
-            list.iter().filter_map(|p| pos_f64(p, "TimeToEmpty")).sum::<f64>().round() as i64
+            0
         };
         if tte > 0 {
             out.insert("TimeToEmpty".into(), OwnedVariant::from(tte));
         }
-    } else if state == UPOWER_STATE_CHARGING {
+    } else if effective_state == UPOWER_STATE_CHARGING {
         let ttf = if total_energy_full > 0.0 && total_rate > 0.0 && total_energy_full > total_energy {
             ((total_energy_full - total_energy) / total_rate * SECONDS_PER_HOUR).round() as i64
         } else if let Some(disp_ttf) = valid_display.and_then(|d| pos_f64(d, "TimeToFull")) {
             disp_ttf.round() as i64
         } else {
-            list.iter().filter_map(|p| pos_f64(p, "TimeToFull")).sum::<f64>().round() as i64
+            0
         };
         if ttf > 0 {
             out.insert("TimeToFull".into(), OwnedVariant::from(ttf));
@@ -327,6 +358,8 @@ pub struct Power {
     pub listeners: Listeners,
     subscriptions: RefCell<Vec<Subscription>>,
     battery_subscriptions: RefCell<BTreeMap<String, Subscription>>,
+    /// Per-battery monotonic update versions so async `scan_devices` never overwrites fresher `PropertiesChanged` reads.
+    device_gens: RefCell<BTreeMap<String, u64>>,
     scan_gen: Cell<u64>,
 }
 
@@ -345,6 +378,7 @@ impl Power {
             listeners: Listeners::default(),
             subscriptions: RefCell::new(Vec::new()),
             battery_subscriptions: RefCell::new(BTreeMap::new()),
+            device_gens: RefCell::new(BTreeMap::new()),
             scan_gen: Cell::new(0),
         });
         let Some(bus) = bus else { return power };
@@ -404,6 +438,7 @@ impl Power {
         let Some(bus) = self.bus.clone() else { return };
         let generation = self.scan_gen.get().wrapping_add(1);
         self.scan_gen.set(generation);
+        let start_device_gens = self.device_gens.borrow().clone();
         let weak = Rc::downgrade(self);
         dbus::spawn(async move {
             let reply: Result<(Vec<OwnedObjectPath>,), _> =
@@ -440,7 +475,22 @@ impl Power {
                 return;
             }
             power.sync_battery_subscriptions(&bus, &watched_paths);
-            power.system_batteries.replace(sys_bats);
+            {
+                let mut current_gens = power.device_gens.borrow_mut();
+                current_gens.retain(|path, _| watched_paths.contains(path));
+                let mut current_bats = power.system_batteries.borrow_mut();
+                current_bats.retain(|path, _| watched_paths.contains(path));
+                for path in &watched_paths {
+                    // Only apply the scan snapshot if no signal-driven read updated `path` while the scan was in flight.
+                    if current_gens.get(path) == start_device_gens.get(path) {
+                        if let Some(props) = sys_bats.remove(path) {
+                            current_bats.insert(path.clone(), props);
+                        } else {
+                            current_bats.remove(path);
+                        }
+                    }
+                }
+            }
             power.peripherals.replace(found_peripherals);
             power.recompute_battery();
             power.listeners.notify();
@@ -478,6 +528,12 @@ impl Power {
 
     fn read_battery_device(self: &Rc<Self>, path: String) {
         let Some(bus) = self.bus.clone() else { return };
+        let req_gen = {
+            let mut gens = self.device_gens.borrow_mut();
+            let next = gens.get(&path).copied().unwrap_or(0).wrapping_add(1);
+            gens.insert(path.clone(), next);
+            next
+        };
         let weak = Rc::downgrade(self);
         dbus::spawn(async move {
             let reply: Result<(Props,), _> = dbus::call_for(
@@ -489,6 +545,9 @@ impl Power {
             .await;
             let Some(power) = weak.upgrade() else { return };
             if !power.battery_subscriptions.borrow().contains_key(&path) {
+                return;
+            }
+            if power.device_gens.borrow().get(&path).copied() != Some(req_gen) {
                 return;
             }
             match reply {
@@ -694,5 +753,58 @@ mod tests {
             .unwrap()
             .insert("State".into(), OwnedVariant::from(4_u32));
         assert_eq!(state_of(&aggregate_system_batteries(&two, None)), UPOWER_STATE_FULL);
+    }
+
+    #[test]
+    fn opposing_charge_flows_and_missing_rate_do_not_double_times() {
+        // Opposing charge flows (BAT0 charging at 5 W while BAT1 discharges at 10 W) -> net discharging at 5 W.
+        let mut opposing = BTreeMap::new();
+        opposing.insert(
+            "/org/freedesktop/UPower/devices/battery_BAT0".to_owned(),
+            sys_bat_props(BatSpec {
+                pct: 50.0,
+                state: 1,
+                energy: 25.0,
+                full: 50.0,
+                design: 50.0,
+                rate: 5.0,
+                tte: 0,
+                cycles: 10,
+            }),
+        );
+        opposing.insert(
+            "/org/freedesktop/UPower/devices/battery_BAT1".to_owned(),
+            sys_bat_props(BatSpec {
+                pct: 50.0,
+                state: 2,
+                energy: 25.0,
+                full: 50.0,
+                design: 50.0,
+                rate: 10.0,
+                tte: 9000,
+                cycles: 10,
+            }),
+        );
+        let net = aggregate_system_batteries(&opposing, None);
+        assert_eq!(state_of(&net), UPOWER_STATE_DISCHARGING);
+        assert!((nonneg_f64(&net, "EnergyRate").unwrap() - 5.0).abs() < 1e-6);
+        assert_eq!(dbus::integer(&net, "TimeToEmpty"), Some(36_000));
+        assert!(!net.contains_key("TimeToFull"));
+
+        // Without energy/rate or valid DisplayDevice, never sum concurrent batteries' individual lifetimes.
+        let mut no_rate = BTreeMap::new();
+        for path in ["/org/freedesktop/UPower/devices/battery_BAT0", "/org/freedesktop/UPower/devices/battery_BAT1"] {
+            let mut p = Props::new();
+            p.insert("PowerSupply".into(), OwnedVariant::from(true));
+            p.insert("IsPresent".into(), OwnedVariant::from(true));
+            p.insert("Type".into(), OwnedVariant::from(2_u32));
+            p.insert("Percentage".into(), Variant::F64(50.0).try_to_owned().unwrap());
+            p.insert("State".into(), OwnedVariant::from(2_u32));
+            p.insert("TimeToEmpty".into(), OwnedVariant::from(7200_i64));
+            no_rate.insert(path.to_owned(), p);
+        }
+        let no_rate_combined = aggregate_system_batteries(&no_rate, None);
+        assert_eq!(nonneg_f64(&no_rate_combined, "Percentage"), Some(50.0));
+        assert!(!no_rate_combined.contains_key("TimeToEmpty"));
     }
 }
