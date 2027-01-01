@@ -170,7 +170,7 @@ window.neodesk-terminal selection {
   background: rgba(183, 110, 121, 0.42);
   color: #f8ebe8;
 }
-window.neodesk-terminal *:focus-visible {
+window.neodesk-terminal button:focus:focus-visible {
   outline: 2px solid rgba(183, 110, 121, 0.70);
   outline-offset: 1px;
 }

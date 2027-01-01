@@ -422,6 +422,11 @@ window.{APP_CHROME_CLASS} button.destructive-action {{
 }}
 window.{APP_CHROME_CLASS} button:disabled,
 window.{APP_CHROME_CLASS} button.toggle:disabled {{ opacity: 0.45; }}
+window.{APP_CHROME_CLASS} .question-title {{
+  color: {hi};
+  font-size: 15px;
+  font-weight: 700;
+}}
 
 /* 3. Switches (theme accent, zero Adwaita blue) */
 window.{APP_CHROME_CLASS} switch {{
@@ -557,7 +562,26 @@ window.{APP_CHROME_CLASS} scrollbar slider {{
 window.{APP_CHROME_CLASS} scrollbar slider:hover {{ background: {light_44}; }}
 window.{APP_CHROME_CLASS} separator {{ background: {light_18}; }}
 window.{APP_CHROME_CLASS} selection {{ background: {accent_42}; color: {hi}; }}
-window.{APP_CHROME_CLASS} *:focus-visible {{ outline: 2px solid {accent_70}; outline-offset: 1px; }}
+/* GTK sets :focus-visible on what has the keyboard and on every box it is in; :focus is that control alone. A text
+   field shows its focus on its own border (6.), a text page with its caret. */
+window.{APP_CHROME_CLASS} button:focus:focus-visible,
+window.{APP_CHROME_CLASS} switch:focus:focus-visible,
+window.{APP_CHROME_CLASS} checkbutton:focus:focus-visible,
+window.{APP_CHROME_CLASS} scale:focus:focus-visible,
+window.{APP_CHROME_CLASS} tab:focus:focus-visible,
+window.{APP_CHROME_CLASS} label:focus:focus-visible,
+window.{APP_CHROME_CLASS} expander-widget:focus:focus-visible > box > title,
+window.{APP_CHROME_CLASS} row:focus:focus-visible,
+window.{APP_CHROME_CLASS} flowboxchild:focus:focus-visible,
+window.{APP_CHROME_CLASS} gridview > child:focus:focus-visible {{
+  outline: 2px solid {accent_70};
+  outline-offset: 1px;
+}}
+window.{APP_CHROME_CLASS} expander-widget:focus:focus-visible {{ outline: none; }}
+/* A list cuts off what its rows and tiles draw outside of themselves. */
+window.{APP_CHROME_CLASS} row:focus:focus-visible,
+window.{APP_CHROME_CLASS} flowboxchild:focus:focus-visible,
+window.{APP_CHROME_CLASS} gridview > child:focus:focus-visible {{ outline-offset: -2px; }}
 window.{APP_CHROME_CLASS} .nd-surface {{ background: {base}; border: 1px solid {light_18}; border-radius: 12px; }}
 
 {tooltip_css}"
@@ -629,6 +653,17 @@ mod tests {
         assert!(glass.contains(".neodesk-glass"), "glass CSS must remain intact for conformance");
         assert!(!glass.contains("searchentry"), "glass CSS must not contain non-GTK4 searchentry");
         assert!(!glass.contains("passwordentry"), "glass CSS must not contain non-GTK4 passwordentry");
+    }
+
+    #[test]
+    fn the_focus_frame_is_only_around_the_control_with_the_keyboard() {
+        let css = render_app_chrome(&model::builtin("sand").expect("sand theme"));
+        let framed: Vec<&str> =
+            css.lines().filter(|l| l.starts_with("window.") && l.contains(":focus-visible")).collect();
+        assert!(framed.iter().any(|l| l.contains(" button:")), "buttons show the keyboard's place: {framed:?}");
+        for line in framed {
+            assert!(line.contains(":focus:focus-visible"), "also matches every box around the control: {line}");
+        }
     }
 
     #[test]
