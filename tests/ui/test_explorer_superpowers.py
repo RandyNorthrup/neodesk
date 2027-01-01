@@ -3,6 +3,7 @@
 
 """File Explorer superpowers: Spacebar Quick Look (text & image) and Dual-Pane Split View (Ctrl+Shift+E)."""
 
+import shutil
 import struct
 import zlib
 from pathlib import Path
@@ -12,6 +13,7 @@ import pytest
 from tests.ui import explorer_driver
 from tests.ui.explorer_driver import explorer_built, running
 from tests.ui.test_explorer import DIALOG_TIMEOUT_S, row, select, wait_title
+from tests.ui.test_explorer_operations import COPY_TIMEOUT_S, status_center_says
 from tests.ui.test_explorer_views import click, name_box
 
 pytestmark = [pytest.mark.ui, pytest.mark.usefixtures("explorer_built")]
@@ -148,3 +150,151 @@ def test_split_pane_commands_and_chrome_follow_active_pane(tmp_path: Path) -> No
         explorer.key("e", "ctrl-shift")
         assert explorer.wait(lambda: not explorer.has("Close split pane")), "Split pane did not close"
         wait_title(explorer, "Documents")
+
+
+def _write_repeated_deflate_zip(path: Path, count: int, entry_mb: int) -> None:
+    """Write a valid PKZIP containing `count` entries of `entry_mb` MiB zeroes by compressing once (~0.8s)."""
+    chunk = b"\x00" * (4 * 1024 * 1024)
+    comp = zlib.compressobj(1, zlib.DEFLATED, -15)
+    crc = 0
+    payload = bytearray()
+    for _ in range(entry_mb // 4):
+        crc = zlib.crc32(chunk, crc)
+        payload.extend(comp.compress(chunk))
+    payload.extend(comp.flush())
+    crc &= 0xFFFFFFFF
+    uncomp_size = entry_mb * 1024 * 1024
+    comp_size = len(payload)
+    central = bytearray()
+    with path.open("wb") as out:
+        for i in range(count):
+            name = f"part-{i:02d}.bin".encode()
+            offset = out.tell()
+            out.write(
+                struct.pack("<IHHHHHIIIHH", 0x04034B50, 20, 0, 8, 0, 0, crc, comp_size, uncomp_size, len(name), 0)
+            )
+            out.write(name)
+            out.write(payload)
+            central.extend(
+                struct.pack(
+                    "<IHHHHHHIIIHHHHHII",
+                    0x02014B50,
+                    20,
+                    20,
+                    0,
+                    8,
+                    0,
+                    0,
+                    crc,
+                    comp_size,
+                    uncomp_size,
+                    len(name),
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    offset,
+                )
+            )
+            central.extend(name)
+        cd_offset = out.tell()
+        out.write(central)
+        out.write(struct.pack("<IHHHHIIH", 0x06054B50, 0, 0, count, count, len(central), cd_offset, 0))
+
+
+def _prepare_archive_cancel_fixture(home: Path) -> None:
+    """Create a 2 GiB sparse file (0 disk blocks) and a small compressed ZIP that expands to 6 GiB."""
+    docs = home / "Documents"
+    docs.mkdir(parents=True, exist_ok=True)
+    (docs / "note.txt").write_text("archive status center check\n", encoding="utf-8")
+    big = docs / "huge-payload.bin"
+    with big.open("wb") as fh:
+        fh.truncate(2 * 1024 * 1024 * 1024)
+    # 24 x 256 MiB (~27 MiB compressed, ~0.8s to build) keeps 7z busy long enough to observe & cancel cleanly
+    # even on fast CI tmpfs runners; Cancel kills 7z within ~1s and deletes the staging folder immediately.
+    _write_repeated_deflate_zip(docs / "huge.zip", count=24, entry_mb=256)
+
+
+def test_archive_compress_and_extract_report_status_center_progress_and_cancel(tmp_path: Path) -> None:
+    """Archive compress & extract report live Status Center cards and cancel cleanly without leftovers (#233)."""
+    with running(tmp_path, prepare=_prepare_archive_cancel_fixture) as explorer:
+        docs = explorer.home / "Documents"
+        explorer.go(docs)
+        wait_title(explorer, "Documents")
+        assert explorer.wait(lambda: row(explorer, "note.txt") is not None)
+        assert explorer.wait(lambda: row(explorer, "huge-payload.bin") is not None)
+        assert explorer.wait(lambda: row(explorer, "huge.zip") is not None)
+
+        try:
+            # 1. Compress small file -> completion card appears in Status Center and ZIP is created.
+            select(explorer, "note")
+            explorer.key("F10", "shift")
+            assert explorer.wait(lambda: explorer.has("Compress", "menu item"))
+            assert explorer.act("Compress", "menu item")
+            assert explorer.wait(lambda: explorer.has("Compress to ZIP", "menu item"))
+            assert explorer.act("Compress to ZIP", "menu item")
+            assert explorer.wait(
+                lambda: status_center_says(explorer, 'Compressed 1 item to "Documents"'), COPY_TIMEOUT_S
+            )
+            assert (docs / "note.zip").is_file()
+            assert explorer.act("Status center")
+            assert explorer.wait(lambda: not explorer.has("Clear completed"))
+
+            # 2. Extract small archive -> completion card appears in Status Center and file is extracted.
+            # Return focus from the Status Center button to the file list by clicking an unselected row first
+            # (note.zip was already auto-selected by select_made, and clicking an already-selected name starts rename).
+            assert explorer.wait(lambda: row(explorer, "note.zip") is not None)
+            click(explorer, name_box(explorer, "report.txt"))
+            select(explorer, "note.zip")
+            explorer.key("F10", "shift")
+            assert explorer.wait(lambda: explorer.has("Extract Here", "menu item"))
+            assert explorer.act("Extract Here", "menu item")
+            assert explorer.wait(
+                lambda: status_center_says(explorer, 'Extracted "note.zip" to "Documents"'), COPY_TIMEOUT_S
+            )
+            assert (docs / "note" / "note.txt").read_text(encoding="utf-8") == "archive status center check\n"
+            assert explorer.act("Clear completed")
+            assert explorer.act("Status center")
+            assert explorer.wait(lambda: not explorer.has("Clear completed"))
+
+            # 3. Compress 1 GiB sparse file -> live card appears -> Cancel terminates bsdtar & leaves no archive/temp.
+            click(explorer, name_box(explorer, "huge-payload.bin"))
+            explorer.key("F10", "shift")
+            assert explorer.wait(lambda: explorer.has("Compress", "menu item"))
+            assert explorer.act("Compress", "menu item")
+            assert explorer.wait(lambda: explorer.has("Compress to ZIP", "menu item"))
+            assert explorer.act("Compress to ZIP", "menu item")
+            assert explorer.wait(
+                lambda: status_center_says(explorer, 'Compressing 1 item to "Documents"'), COPY_TIMEOUT_S
+            )
+            assert explorer.act("More options...")
+            assert explorer.wait(lambda: explorer.act("Cancel", "menu item"))
+            assert explorer.wait(
+                lambda: status_center_says(explorer, 'Canceled compressing 1 items to "Documents"'), COPY_TIMEOUT_S
+            )
+            assert not (docs / "huge-payload.zip").exists(), "partial ZIP archive left behind after cancel"
+            assert not list(docs.glob(".neodesk-compress-*.tmp")), "temp archive file left behind after cancel"
+            assert explorer.act("Clear completed")
+            assert explorer.act("Status center")
+            assert explorer.wait(lambda: not explorer.has("Clear completed"))
+
+            # 4. Extract 6 GiB-uncompressed ZIP -> live card appears -> Cancel terminates 7z & deletes partial folder.
+            click(explorer, name_box(explorer, "huge.zip"))
+            explorer.key("F10", "shift")
+            assert explorer.wait(lambda: explorer.has("Extract Here", "menu item"))
+            assert explorer.act("Extract Here", "menu item")
+            assert explorer.wait(
+                lambda: status_center_says(explorer, 'Extracting "huge.zip" to "Documents"'), COPY_TIMEOUT_S
+            )
+            assert explorer.act("More options...")
+            assert explorer.wait(lambda: explorer.act("Cancel", "menu item"))
+            assert explorer.wait(
+                lambda: status_center_says(explorer, 'Canceled extracting "huge.zip" to "Documents"'), COPY_TIMEOUT_S
+            )
+            assert not (docs / "huge").exists(), "partial extraction folder left behind after cancel"
+        finally:
+            if (docs / "huge").exists():
+                shutil.rmtree(docs / "huge", ignore_errors=True)
+            for leftover in (docs / "huge-payload.zip", *docs.glob(".neodesk-compress-*.tmp")):
+                leftover.unlink(missing_ok=True)

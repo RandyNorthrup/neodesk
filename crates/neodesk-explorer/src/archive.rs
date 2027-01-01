@@ -15,11 +15,20 @@ use std::io::Write as _;
 use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc;
+use std::time::Duration;
 
+use neodesk_explorer_core::operations::{Cancel, Progress};
 use neodesk_explorer_core::zip;
 
 use crate::strings;
+
+/// How often a running archive child is polled for cancellation while idle on stdout/stderr.
+const CANCEL_POLL: Duration = Duration::from_millis(50);
+/// Monotonic counter for sibling temporary archive names during compression.
+static TEMP_ARCHIVE_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// System `bsdtar` binary (`libarchive`).
 pub const BSDTAR: &str = "/usr/bin/bsdtar";
@@ -61,13 +70,15 @@ const ARCHIVE_SUFFIXES: &[&str] =
 /// The ones `7z` reads.
 const SEVEN_ZIP_SUFFIXES: &[&str] = &[".zip", ".7z", ".rar"];
 
-/// Why an archive could not be listed or extracted.
+/// Why an archive could not be listed, extracted, or compressed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ArchiveError {
     /// A password protects it, and none was given.
     PasswordNeeded,
     /// The password given is not the right one.
     WrongPassword,
+    /// The user canceled the operation from the Status Center.
+    Cancelled,
     /// Anything else, in words for the user.
     Failed(String),
 }
@@ -214,11 +225,142 @@ fn is_for_seven_zip(archive: &Path) -> bool {
     SEVEN_ZIP_SUFFIXES.iter().any(|suffix| name.ends_with(suffix))
 }
 
+enum ChildChunk {
+    Stdout(Vec<u8>),
+    Stderr(Vec<u8>),
+    StdoutEof,
+    StderrEof,
+}
+
+struct ChildOutput {
+    status: ExitStatus,
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+}
+
+/// Spawn a reader thread that drains `pipe` into `tx` so a child never blocks on a full OS pipe.
+fn spawn_pipe_reader<R: std::io::Read + Send + 'static>(
+    mut pipe: R,
+    tx: mpsc::Sender<ChildChunk>,
+    is_stdout: bool,
+) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        let mut buf = [0_u8; 4096];
+        loop {
+            match pipe.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    let chunk = buf[..n].to_vec();
+                    let msg = if is_stdout { ChildChunk::Stdout(chunk) } else { ChildChunk::Stderr(chunk) };
+                    if tx.send(msg).is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+        let _ = tx.send(if is_stdout { ChildChunk::StdoutEof } else { ChildChunk::StderrEof });
+    })
+}
+
+/// Maximum trailing stderr/stdout bytes retained in memory for error diagnostics on large archives.
+const DIAGNOSTIC_TAIL_LIMIT: usize = 64 * 1024;
+
+fn append_tail(buf: &mut Vec<u8>, chunk: &[u8]) {
+    if chunk.len() >= DIAGNOSTIC_TAIL_LIMIT {
+        buf.clear();
+        buf.extend_from_slice(&chunk[chunk.len() - DIAGNOSTIC_TAIL_LIMIT..]);
+        return;
+    }
+    let excess = buf.len().saturating_add(chunk.len()).saturating_sub(DIAGNOSTIC_TAIL_LIMIT);
+    if excess > 0 {
+        buf.drain(..excess);
+    }
+    buf.extend_from_slice(chunk);
+}
+
+/// Run an already-spawned `child`, streaming stdout/stderr chunks to callers while polling `cancel` every 50 ms.
+///
+/// If `cancel` fires, `child` is terminated (`kill` + `wait`) and `Err(ArchiveError::Cancelled)` is returned.
+/// When `collect_full_stdout` is false, only the last [`DIAGNOSTIC_TAIL_LIMIT`] bytes of stdout/stderr are kept so
+/// multi-million-file archives stay bounded in memory.
+fn run_child_streaming(
+    mut child: Child,
+    stdin_line: Option<&str>,
+    cancel: &Cancel,
+    collect_full_stdout: bool,
+    mut on_stdout: impl FnMut(&[u8]),
+    mut on_stderr: impl FnMut(&[u8]),
+) -> Result<ChildOutput, ArchiveError> {
+    if let Some(mut input) = child.stdin.take()
+        && let Some(line) = stdin_line
+    {
+        let _ = writeln!(input, "{line}"); // it ends early when the archive is damaged, and says so itself
+    }
+    let (tx, rx) = mpsc::channel();
+    let out_handle = child.stdout.take().map(|out| spawn_pipe_reader(out, tx.clone(), true));
+    let err_handle = child.stderr.take().map(|err| spawn_pipe_reader(err, tx.clone(), false));
+    drop(tx);
+
+    let mut open_pipes = usize::from(out_handle.is_some()) + usize::from(err_handle.is_some());
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    let mut cancelled = false;
+
+    while open_pipes > 0 {
+        if cancel.is_cancelled() {
+            cancelled = true;
+            let _ = child.kill();
+            break;
+        }
+        match rx.recv_timeout(CANCEL_POLL) {
+            Ok(ChildChunk::Stdout(chunk)) => {
+                on_stdout(&chunk);
+                if collect_full_stdout {
+                    stdout.extend_from_slice(&chunk);
+                } else {
+                    append_tail(&mut stdout, &chunk);
+                }
+            }
+            Ok(ChildChunk::Stderr(chunk)) => {
+                on_stderr(&chunk);
+                append_tail(&mut stderr, &chunk);
+            }
+            Ok(ChildChunk::StdoutEof | ChildChunk::StderrEof) => open_pipes = open_pipes.saturating_sub(1),
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+    }
+
+    let status = child.wait().map_err(|err| ArchiveError::Failed(format!("failed waiting on archive tool: {err}")))?;
+    drop(rx);
+    if let Some(h) = out_handle {
+        let _ = h.join();
+    }
+    if let Some(h) = err_handle {
+        let _ = h.join();
+    }
+    if cancelled || cancel.is_cancelled() {
+        return Err(ArchiveError::Cancelled);
+    }
+    Ok(ChildOutput { status, stdout, stderr })
+}
+
 /// Run `7z` with `arguments` on `archive`. It asks for a password on its input, where no other program can see it;
 /// without one it finds the end of the input there instead of waiting.
-fn seven_zip(arguments: &[&OsStr], archive: &Path, password: Option<&str>) -> Result<Output, ArchiveError> {
+fn seven_zip_streaming(
+    arguments: &[&OsStr],
+    archive: &Path,
+    password: Option<&str>,
+    cancel: &Cancel,
+    collect_stdout: bool,
+    on_stdout: impl FnMut(&[u8]),
+    on_stderr: impl FnMut(&[u8]),
+) -> Result<ChildOutput, ArchiveError> {
+    if cancel.is_cancelled() {
+        return Err(ArchiveError::Cancelled);
+    }
     let could_not_run = |err: std::io::Error| ArchiveError::Failed(format!("could not run 7z: {err}"));
-    let mut child = Command::new(SEVEN_ZIP)
+    let child = Command::new(SEVEN_ZIP)
         .args(arguments)
         .arg("--")
         .arg(archive)
@@ -228,14 +370,11 @@ fn seven_zip(arguments: &[&OsStr], archive: &Path, password: Option<&str>) -> Re
         .stderr(Stdio::piped())
         .spawn()
         .map_err(could_not_run)?;
-    if let (Some(mut input), Some(password)) = (child.stdin.take(), password) {
-        let _ = writeln!(input, "{password}"); // it ends early when the archive is damaged, and says so itself
-    }
-    child.wait_with_output().map_err(could_not_run)
+    run_child_streaming(child, password, cancel, collect_stdout, on_stdout, on_stderr)
 }
 
 /// What `7z` complained about, in words for the user.
-fn seven_zip_error(out: &Output, archive: &Path, password: Option<&str>) -> ArchiveError {
+fn seven_zip_error(out: &ChildOutput, archive: &Path, password: Option<&str>) -> ArchiveError {
     /// "Break signaled": the input ended where it wanted a password.
     const STOPPED: i32 = 255;
     let said = format!("{}\n{}", String::from_utf8_lossy(&out.stderr), String::from_utf8_lossy(&out.stdout));
@@ -295,7 +434,10 @@ struct Contents {
     raw_names: Vec<Vec<u8>>,
 }
 
-fn contents(archive: &Path, password: Option<&str>) -> Result<Contents, ArchiveError> {
+fn contents(archive: &Path, password: Option<&str>, cancel: &Cancel) -> Result<Contents, ArchiveError> {
+    if cancel.is_cancelled() {
+        return Err(ArchiveError::Cancelled);
+    }
     let found = if is_for_seven_zip(archive) {
         let language = glib::language_names().first().map_or_default(ToString::to_string);
         // the ZIP's own table: `7z` cannot tell the code page of a name
@@ -309,7 +451,15 @@ fn contents(archive: &Path, password: Option<&str>) -> Result<Contents, ArchiveE
                     .collect(),
             }
         } else {
-            let out = seven_zip(&["l", "-slt", "-ba", "-sccUTF-8", "-spd"].map(OsStr::new), archive, password)?;
+            let out = seven_zip_streaming(
+                &["l", "-slt", "-ba", "-sccUTF-8", "-spd"].map(OsStr::new),
+                archive,
+                password,
+                cancel,
+                true,
+                |_| {},
+                |_| {},
+            )?;
             if !out.status.success() {
                 return Err(seven_zip_error(&out, archive, password));
             }
@@ -318,12 +468,16 @@ fn contents(archive: &Path, password: Option<&str>) -> Result<Contents, ArchiveE
             Contents { entries, encrypted: encrypted.contains(&true), raw_names: Vec::new() }
         }
     } else {
-        let out = Command::new(BSDTAR)
+        let child = Command::new(BSDTAR)
             .arg("-tvf")
             .arg(archive)
             .env("LC_ALL", "C.UTF-8")
-            .output()
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
             .map_err(|err| ArchiveError::Failed(format!("could not run bsdtar: {err}")))?;
+        let out = run_child_streaming(child, None, cancel, true, |_| {}, |_| {})?;
         if !out.status.success() {
             return Err(ArchiveError::Failed(explain(&String::from_utf8_lossy(&out.stderr), archive)));
         }
@@ -331,9 +485,160 @@ fn contents(archive: &Path, password: Option<&str>) -> Result<Contents, ArchiveE
         Contents { entries, ..Contents::default() }
     };
     for entry in &found.entries {
+        if cancel.is_cancelled() {
+            return Err(ArchiveError::Cancelled);
+        }
         validate_member_path(&entry.path).map_err(ArchiveError::Failed)?;
     }
     Ok(found)
+}
+
+/// Normalize an archive-relative path for progress lookup (`./dir/file/` -> `dir/file`).
+fn normalize_member_key(path: &str) -> String {
+    let normalized = path.trim().replace('\\', "/");
+    normalized.trim_start_matches("./").trim_end_matches('/').to_owned()
+}
+
+/// Basename for Status Center's expanded "Name:" row.
+fn member_display_name(member: &str) -> Option<String> {
+    let key = normalize_member_key(member);
+    if key.is_empty() {
+        return None;
+    }
+    Some(key.rsplit('/').next().unwrap_or(&key).to_owned())
+}
+
+/// Incremental parser for `7z x -bsp1 -bb1 -bse2` stdout (`\x08`-delimited percentages and `- <member>` lines).
+struct SevenZipProgress {
+    buf: Vec<u8>,
+    file_sizes: HashMap<String, u64>,
+    file_bytes: u64,
+    progress: Progress,
+}
+
+impl SevenZipProgress {
+    fn new(entries: &[ArchiveEntry]) -> Self {
+        let mut file_sizes = HashMap::new();
+        let mut total_items = 0_u64;
+        let mut total_bytes = 0_u64;
+        for entry in entries {
+            if !entry.is_dir {
+                total_items += 1;
+                total_bytes = total_bytes.saturating_add(entry.size);
+                file_sizes.insert(normalize_member_key(&entry.path), entry.size);
+            }
+        }
+        Self {
+            buf: Vec::new(),
+            file_sizes,
+            file_bytes: 0,
+            progress: Progress { done_bytes: 0, total_bytes, done_items: 0, total_items, current: None },
+        }
+    }
+
+    fn feed(&mut self, chunk: &[u8], on_progress: &mut dyn FnMut(&Progress)) {
+        for &byte in chunk {
+            if matches!(byte, b'\x08' | b'\r' | b'\n') {
+                if !self.buf.is_empty() {
+                    let token = String::from_utf8_lossy(&self.buf).into_owned();
+                    self.buf.clear();
+                    self.handle_token(&token, on_progress);
+                }
+            } else {
+                self.buf.push(byte);
+            }
+        }
+    }
+
+    fn finish(&mut self, on_progress: &mut dyn FnMut(&Progress)) {
+        if !self.buf.is_empty() {
+            let token = String::from_utf8_lossy(&self.buf).into_owned();
+            self.buf.clear();
+            self.handle_token(&token, on_progress);
+        }
+    }
+
+    fn handle_token(&mut self, raw: &str, on_progress: &mut dyn FnMut(&Progress)) {
+        let token = raw.trim();
+        if token.is_empty() {
+            return;
+        }
+        if let Some(member) = token.strip_prefix("- ") {
+            let key = normalize_member_key(member);
+            if let Some(&size) = self.file_sizes.get(&key) {
+                self.progress.done_items = self.progress.done_items.saturating_add(1).min(self.progress.total_items);
+                self.file_bytes = self.file_bytes.saturating_add(size).min(self.progress.total_bytes);
+                self.progress.done_bytes = self.progress.done_bytes.max(self.file_bytes);
+            }
+            if let Some(name) = member_display_name(member) {
+                self.progress.current = Some(name);
+            }
+            on_progress(&self.progress);
+            return;
+        }
+        if let Some((pct_part, _)) = token.split_once('%')
+            && let Ok(pct) = pct_part.trim().parse::<u64>()
+        {
+            let clamped = pct.min(100);
+            let pct_bytes = self.progress.total_bytes.saturating_mul(clamped) / 100;
+            self.progress.done_bytes = self.progress.done_bytes.max(pct_bytes).min(self.progress.total_bytes);
+            on_progress(&self.progress);
+        }
+    }
+}
+
+/// Incremental parser for `bsdtar -xvf` (`x <member>`) and `bsdtar -cvf` (`a <member>`) stderr lines.
+struct BsdtarProgress {
+    prefix: &'static str,
+    buf: Vec<u8>,
+    file_sizes: HashMap<String, u64>,
+    progress: Progress,
+}
+
+impl BsdtarProgress {
+    fn new(prefix: &'static str, file_sizes: HashMap<String, u64>, total_items: u64, total_bytes: u64) -> Self {
+        Self {
+            prefix,
+            buf: Vec::new(),
+            file_sizes,
+            progress: Progress { done_bytes: 0, total_bytes, done_items: 0, total_items, current: None },
+        }
+    }
+
+    fn feed(&mut self, chunk: &[u8], on_progress: &mut dyn FnMut(&Progress)) {
+        for &byte in chunk {
+            if matches!(byte, b'\r' | b'\n') {
+                if !self.buf.is_empty() {
+                    let line = String::from_utf8_lossy(&self.buf).into_owned();
+                    self.buf.clear();
+                    self.handle_line(&line, on_progress);
+                }
+            } else {
+                self.buf.push(byte);
+            }
+        }
+    }
+
+    fn finish(&mut self, on_progress: &mut dyn FnMut(&Progress)) {
+        if !self.buf.is_empty() {
+            let line = String::from_utf8_lossy(&self.buf).into_owned();
+            self.buf.clear();
+            self.handle_line(&line, on_progress);
+        }
+    }
+
+    fn handle_line(&mut self, raw: &str, on_progress: &mut dyn FnMut(&Progress)) {
+        let Some(member) = raw.strip_prefix(self.prefix) else { return };
+        let key = normalize_member_key(member);
+        if let Some(&size) = self.file_sizes.get(&key) {
+            self.progress.done_items = self.progress.done_items.saturating_add(1).min(self.progress.total_items);
+            self.progress.done_bytes = self.progress.done_bytes.saturating_add(size).min(self.progress.total_bytes);
+        }
+        if let Some(name) = member_display_name(member) {
+            self.progress.current = Some(name);
+        }
+        on_progress(&self.progress);
+    }
 }
 
 /// What is in `archive`, without extracting it.
@@ -341,55 +646,125 @@ fn contents(archive: &Path, password: Option<&str>) -> Result<Contents, ArchiveE
 /// # Errors
 /// The archive cannot be read, needs a password for its list of files, or a member path is unsafe.
 pub fn list_entries(archive: &Path, password: Option<&str>) -> Result<Vec<ArchiveEntry>, ArchiveError> {
-    contents(archive, password).map(|found| found.entries)
+    contents(archive, password, &Cancel::new()).map(|found| found.entries)
 }
 
 /// Safely extract `archive` into a new conflict-free subfolder inside `dest_dir`; nothing stays behind when it fails.
 ///
 /// # Errors
 /// The archive is damaged, needs a password, has an unsafe member path, or the folder cannot be written to.
+#[cfg(test)]
 pub fn extract_archive(archive: &Path, dest_dir: &Path, password: Option<&str>) -> Result<PathBuf, ArchiveError> {
-    let found = contents(archive, password)?;
+    extract_archive_with_progress(archive, dest_dir, password, &Cancel::new(), &mut |_| {})
+}
+
+/// Safely extract `archive` into a new conflict-free subfolder inside `dest_dir`, streaming live [`Progress`] updates
+/// and supporting clean mid-flight cancellation via `cancel` with complete partial-output cleanup.
+///
+/// # Errors
+/// The archive is damaged, needs a password, was canceled, has an unsafe member path, or the folder cannot be written.
+pub fn extract_archive_with_progress(
+    archive: &Path,
+    dest_dir: &Path,
+    password: Option<&str>,
+    cancel: &Cancel,
+    on_progress: &mut dyn FnMut(&Progress),
+) -> Result<PathBuf, ArchiveError> {
+    let found = contents(archive, password, cancel)?;
     if found.encrypted && password.is_none() {
         return Err(ArchiveError::PasswordNeeded);
     }
+    if cancel.is_cancelled() {
+        return Err(ArchiveError::Cancelled);
+    }
     let target = unique_target(dest_dir, &archive_stem(archive), "");
     fs::create_dir_all(&target).map_err(|err| ArchiveError::Failed(explain_io(&err, archive)))?;
-    let extracted = extract_into(&target, archive, password, &found);
+    let extracted = extract_into(&target, archive, password, &found, cancel, on_progress);
     if extracted.is_err() {
         remove_tree(&target);
     }
     extracted.map(|()| target)
 }
 
-fn extract_into(target: &Path, archive: &Path, password: Option<&str>, found: &Contents) -> Result<(), ArchiveError> {
+fn extract_into(
+    target: &Path,
+    archive: &Path,
+    password: Option<&str>,
+    found: &Contents,
+    cancel: &Cancel,
+    on_progress: &mut dyn FnMut(&Progress),
+) -> Result<(), ArchiveError> {
     if is_for_seven_zip(archive) {
         /// "Warning": everything was extracted, but something about the archive is unusual.
         const WARNING: i32 = 1;
+        let mut tracker = SevenZipProgress::new(&found.entries);
+        on_progress(&tracker.progress);
         let mut into = std::ffi::OsString::from("-o");
         into.push(target);
-        let out = seven_zip(
-            &[OsStr::new("x"), OsStr::new("-y"), OsStr::new("-bso0"), OsStr::new("-bsp0"), OsStr::new("-spd"), &into],
+        let out = seven_zip_streaming(
+            &[
+                OsStr::new("x"),
+                OsStr::new("-y"),
+                OsStr::new("-bsp1"),
+                OsStr::new("-bb1"),
+                OsStr::new("-bse2"),
+                OsStr::new("-spd"),
+                &into,
+            ],
             archive,
             password,
+            cancel,
+            false,
+            |chunk| tracker.feed(chunk, on_progress),
+            |_| {},
         )?;
+        tracker.finish(on_progress);
         if !matches!(out.status.code(), Some(0 | WARNING)) {
             return Err(seven_zip_error(&out, archive, password));
         }
+        if cancel.is_cancelled() {
+            return Err(ArchiveError::Cancelled);
+        }
         give_names(target, found);
+        if cancel.is_cancelled() {
+            return Err(ArchiveError::Cancelled);
+        }
+        tracker.progress.done_items = tracker.progress.total_items;
+        tracker.progress.done_bytes = tracker.progress.total_bytes;
+        on_progress(&tracker.progress);
         return Ok(());
     }
-    let out = Command::new(BSDTAR)
-        .arg("-xf")
+    let mut file_sizes = HashMap::new();
+    let mut total_items = 0_u64;
+    let mut total_bytes = 0_u64;
+    for entry in &found.entries {
+        if !entry.is_dir {
+            total_items += 1;
+            total_bytes = total_bytes.saturating_add(entry.size);
+            file_sizes.insert(normalize_member_key(&entry.path), entry.size);
+        }
+    }
+    let mut tracker = BsdtarProgress::new("x ", file_sizes, total_items, total_bytes);
+    on_progress(&tracker.progress);
+    let child = Command::new(BSDTAR)
+        .arg("-xvf")
         .arg(archive)
         .arg("-C")
         .arg(target)
         .arg("--no-same-owner")
         .arg("--no-same-permissions")
         .env("LC_ALL", "C.UTF-8")
-        .output()
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .map_err(|err| ArchiveError::Failed(format!("could not run bsdtar: {err}")))?;
+    let out = run_child_streaming(child, None, cancel, false, |_| {}, |chunk| tracker.feed(chunk, on_progress))?;
+    tracker.finish(on_progress);
     if out.status.success() {
+        tracker.progress.done_items = tracker.progress.total_items;
+        tracker.progress.done_bytes = tracker.progress.total_bytes;
+        on_progress(&tracker.progress);
         Ok(())
     } else {
         Err(ArchiveError::Failed(explain(&String::from_utf8_lossy(&out.stderr), archive)))
@@ -498,18 +873,96 @@ fn remove_tree(folder: &Path) {
     let _ = fs::remove_dir_all(folder);
 }
 
+/// Walk `sources` under `output_dir` to measure total file count, byte size, and per-member sizes for compression.
+fn measure_compress_sources(
+    sources: &[PathBuf],
+    output_dir: &Path,
+    cancel: &Cancel,
+) -> Result<(HashMap<String, u64>, u64, u64), ArchiveError> {
+    let mut file_sizes = HashMap::new();
+    let mut total_items = 0_u64;
+    let mut total_bytes = 0_u64;
+    let mut stack: Vec<PathBuf> = sources.to_vec();
+    while let Some(path) = stack.pop() {
+        if cancel.is_cancelled() {
+            return Err(ArchiveError::Cancelled);
+        }
+        let Ok(meta) = fs::symlink_metadata(&path) else { continue };
+        if meta.file_type().is_dir() {
+            for entry in fs::read_dir(&path).into_iter().flatten().flatten() {
+                stack.push(entry.path());
+            }
+        } else {
+            let size = meta.len();
+            total_items += 1;
+            total_bytes = total_bytes.saturating_add(size);
+            if let Ok(rel) = path.strip_prefix(output_dir) {
+                file_sizes.insert(normalize_member_key(&rel.to_string_lossy()), size);
+            }
+        }
+    }
+    Ok((file_sizes, total_items, total_bytes))
+}
+
+/// Move a finished temporary archive at `temp_path` into a conflict-free destination in `output_dir`.
+fn publish_temp_archive(temp_path: &Path, output_dir: &Path, base: &str, suffix: &str) -> Result<PathBuf, String> {
+    for _ in 0..8 {
+        let dest = unique_target(output_dir, base, suffix);
+        match fs::hard_link(temp_path, &dest) {
+            Ok(()) => {
+                let _ = fs::remove_file(temp_path);
+                return Ok(dest);
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(_) => {
+                // FAT32/exFAT and some network mounts do not support hard links: fall back to rename.
+                fs::rename(temp_path, &dest).map_err(|rename_err| format!("could not save archive: {rename_err}"))?;
+                return Ok(dest);
+            }
+        }
+    }
+    let dest = unique_target(output_dir, base, suffix);
+    fs::rename(temp_path, &dest).map_err(|err| format!("could not save archive: {err}"))?;
+    Ok(dest)
+}
+
 /// Compress `sources` (sharing `output_dir` as parent) into a conflict-free archive of `format`.
 ///
 /// # Errors
 /// No sources provided, paths are outside `output_dir`, or `bsdtar` failed.
+#[cfg(test)]
 pub fn compress_paths(sources: &[PathBuf], output_dir: &Path, format: ArchiveFormat) -> Result<PathBuf, String> {
+    compress_paths_with_progress(sources, output_dir, format, &Cancel::new(), &mut |_| {}).map_err(|err| match err {
+        ArchiveError::Failed(msg) => msg,
+        ArchiveError::Cancelled => "compression canceled".to_owned(),
+        ArchiveError::PasswordNeeded | ArchiveError::WrongPassword => "compression failed".to_owned(),
+    })
+}
+
+/// Compress `sources` (sharing `output_dir` as parent) into a conflict-free archive of `format`, streaming live
+/// [`Progress`] updates and cleanly deleting any partial temporary file if `cancel` fires or `bsdtar` fails.
+///
+/// # Errors
+/// No sources provided, canceled by user, or `bsdtar` failed.
+pub fn compress_paths_with_progress(
+    sources: &[PathBuf],
+    output_dir: &Path,
+    format: ArchiveFormat,
+    cancel: &Cancel,
+    on_progress: &mut dyn FnMut(&Progress),
+) -> Result<PathBuf, ArchiveError> {
     if sources.is_empty() {
-        return Err("no files selected to compress".to_owned());
+        return Err(ArchiveError::Failed("no files selected to compress".to_owned()));
+    }
+    if cancel.is_cancelled() {
+        return Err(ArchiveError::Cancelled);
     }
     let mut rel_names = Vec::with_capacity(sources.len());
     for src in sources {
-        let name =
-            src.file_name().and_then(|n| n.to_str()).ok_or_else(|| format!("invalid file name: {}", src.display()))?;
+        let name = src
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| ArchiveError::Failed(format!("invalid file name: {}", src.display())))?;
         rel_names.push(name.to_owned());
     }
     let base = if sources.len() == 1 {
@@ -517,23 +970,66 @@ pub fn compress_paths(sources: &[PathBuf], output_dir: &Path, format: ArchiveFor
     } else {
         "Archive".to_owned()
     };
-    let archive_path = unique_target(output_dir, &base, format.extension());
+    let (file_sizes, total_items, total_bytes) = measure_compress_sources(sources, output_dir, cancel)?;
+    let mut tracker = BsdtarProgress::new("a ", file_sizes, total_items, total_bytes);
+    on_progress(&tracker.progress);
+
+    let seq = TEMP_ARCHIVE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let temp_base = format!(".neodesk-compress-{}-{seq}", std::process::id());
+    let temp_path = unique_target(output_dir, &temp_base, ".tmp");
+
     let mut cmd = Command::new(BSDTAR);
     match format {
         ArchiveFormat::Zip => {
-            cmd.args(["-a", "-cf"]);
+            cmd.args(["--format", "zip", "-cvf"]);
         }
         ArchiveFormat::TarZst => {
-            cmd.args(["--zstd", "-cf"]);
+            cmd.args(["--zstd", "-cvf"]);
         }
     }
-    cmd.arg(&archive_path).arg("-C").arg(output_dir).arg("--").args(&rel_names);
-    let out = cmd.output().map_err(|err| format!("could not run bsdtar: {err}"))?;
+    let child = cmd
+        .arg(&temp_path)
+        .arg("-C")
+        .arg(output_dir)
+        .arg("--")
+        .args(&rel_names)
+        .env("LC_ALL", "C.UTF-8")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|err| ArchiveError::Failed(format!("could not run bsdtar: {err}")))?;
+
+    let out = match run_child_streaming(child, None, cancel, false, |_| {}, |chunk| tracker.feed(chunk, on_progress)) {
+        Ok(out) => out,
+        Err(err) => {
+            let _ = fs::remove_file(&temp_path);
+            return Err(err);
+        }
+    };
+    tracker.finish(on_progress);
     if !out.status.success() {
-        let _ = fs::remove_file(&archive_path);
-        let msg = String::from_utf8_lossy(&out.stderr).trim().to_owned();
-        return Err(if msg.is_empty() { "compression failed".to_owned() } else { msg });
+        let _ = fs::remove_file(&temp_path);
+        let raw_err = String::from_utf8_lossy(&out.stderr);
+        let filtered: Vec<&str> =
+            raw_err.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with("a ")).collect();
+        let msg = if filtered.is_empty() { raw_err.trim().to_owned() } else { filtered.join("\n") };
+        return Err(ArchiveError::Failed(if msg.is_empty() { "compression failed".to_owned() } else { msg }));
     }
+    if cancel.is_cancelled() {
+        let _ = fs::remove_file(&temp_path);
+        return Err(ArchiveError::Cancelled);
+    }
+    let archive_path = match publish_temp_archive(&temp_path, output_dir, &base, format.extension()) {
+        Ok(path) => path,
+        Err(msg) => {
+            let _ = fs::remove_file(&temp_path);
+            return Err(ArchiveError::Failed(msg));
+        }
+    };
+    tracker.progress.done_items = tracker.progress.total_items;
+    tracker.progress.done_bytes = tracker.progress.total_bytes;
+    on_progress(&tracker.progress);
     Ok(archive_path)
 }
 
@@ -741,7 +1237,7 @@ lrwxrwxrwx  0 alex   alex        0 Dec  6 10:01 project/latest -> my report.pdf
             encrypted: false,
             raw_names: vec![raw.to_vec()],
         };
-        extract_into(&target, &zip, None, &found).expect("extract");
+        extract_into(&target, &zip, None, &found, &Cancel::new(), &mut |_| {}).expect("extract");
         let names: Vec<String> = tree(&target).into_iter().map(|(name, _, _)| name).collect();
         assert_eq!(names, ["ソフト", "ソフト/予定表.txt"]);
     }
@@ -851,5 +1347,122 @@ lrwxrwxrwx  0 alex   alex        0 Dec  6 10:01 project/latest -> my report.pdf
         let made = extract_archive(&zip, &out, None).expect("extract").join("app");
         assert_eq!(made.join("run.sh").metadata().expect("metadata").permissions().mode() & 0o777, 0o755);
         assert_eq!(fs::read_link(made.join("latest")).expect("link"), Path::new("run.sh"));
+    }
+
+    #[test]
+    fn seven_zip_and_bsdtar_progress_parsers_track_bytes_items_and_names() {
+        let entries = vec![
+            ArchiveEntry { path: "src/".to_owned(), is_dir: true, size: 0 },
+            ArchiveEntry { path: "src/a.bin".to_owned(), is_dir: false, size: 400 },
+            ArchiveEntry { path: "src/sub/b.bin".to_owned(), is_dir: false, size: 600 },
+        ];
+        let mut sz = SevenZipProgress::new(&entries);
+        let mut seen = Vec::new();
+        sz.feed(
+            b"  0%\x08\x08\x08\x08- src/\n 25% 1\x08\x08\x08\x08- src/a.bin\n 50% 2\x08\x08\x08\x08- src/sub/b.bin\n",
+            &mut |p| seen.push(p.clone()),
+        );
+        sz.finish(&mut |p| seen.push(p.clone()));
+        assert!(seen.iter().any(|p| p.done_bytes == 250 && p.total_bytes == 1000));
+        assert!(seen.iter().any(|p| p.current.as_deref() == Some("a.bin") && p.done_items == 1));
+        let last = seen.last().expect("progress emitted");
+        assert_eq!(last.done_items, 2);
+        assert_eq!(last.done_bytes, 1000);
+        assert_eq!(last.current.as_deref(), Some("b.bin"));
+
+        let mut sizes = HashMap::new();
+        sizes.insert("src/a.bin".to_owned(), 400);
+        sizes.insert("src/sub/b.bin".to_owned(), 600);
+        let mut tar = BsdtarProgress::new("a ", sizes, 2, 1000);
+        let mut tar_seen = Vec::new();
+        tar.feed(b"a src\na src/a.bin\na src/sub/b.bin\n", &mut |p| tar_seen.push(p.clone()));
+        tar.finish(&mut |p| tar_seen.push(p.clone()));
+        let tar_last = tar_seen.last().expect("tar progress emitted");
+        assert_eq!(tar_last.done_items, 2);
+        assert_eq!(tar_last.done_bytes, 1000);
+        assert_eq!(tar_last.current.as_deref(), Some("b.bin"));
+    }
+
+    #[test]
+    fn compress_and_extract_stream_progress_and_clean_up_on_cancel() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        let src = root.join("bundle");
+        fs::create_dir_all(&src).expect("mkdir");
+        let payload = vec![0x5A_u8; 64 * 1024];
+        for i in 0..16 {
+            fs::write(src.join(format!("part-{i:02}.bin")), &payload).expect("write");
+        }
+
+        // Compression streams progress to completion for both ZIP and TAR.ZST.
+        for fmt in [ArchiveFormat::Zip, ArchiveFormat::TarZst] {
+            let mut updates = Vec::new();
+            let archive =
+                compress_paths_with_progress(std::slice::from_ref(&src), root, fmt, &Cancel::new(), &mut |p| {
+                    updates.push(p.clone());
+                })
+                .expect("compress with progress");
+            assert!(updates.len() >= 2, "expected multiple compress progress updates for {fmt:?}");
+            let last = updates.last().expect("last compress update");
+            assert_eq!(last.total_items, 16);
+            assert_eq!(last.done_items, 16);
+            assert_eq!(last.done_bytes, last.total_bytes);
+
+            // Extraction streams progress to completion for both 7z (.zip) and bsdtar (.tar.zst).
+            let out_dir = root.join(format!("out-{}", fmt.label()));
+            fs::create_dir_all(&out_dir).expect("mkdir out");
+            let mut ext_updates = Vec::new();
+            let extracted = extract_archive_with_progress(&archive, &out_dir, None, &Cancel::new(), &mut |p| {
+                ext_updates.push(p.clone());
+            })
+            .expect("extract with progress");
+            assert!(ext_updates.len() >= 2, "expected multiple extract progress updates for {fmt:?}");
+            let ext_last = ext_updates.last().expect("last extract update");
+            assert_eq!(ext_last.total_items, 16);
+            assert_eq!(ext_last.done_items, 16);
+            assert_eq!(ext_last.done_bytes, ext_last.total_bytes);
+            assert!(extracted.join("bundle/part-15.bin").is_file());
+
+            // Mid-flight cancel during extraction kills the subprocess and leaves nothing in dest_dir.
+            let cancel_dir = root.join(format!("cancel-ext-{}", fmt.label()));
+            fs::create_dir_all(&cancel_dir).expect("mkdir cancel");
+            let cancel = Cancel::new();
+            let trigger = cancel.clone();
+            let err = extract_archive_with_progress(&archive, &cancel_dir, None, &cancel, &mut |p| {
+                if p.done_items >= 1 {
+                    trigger.cancel();
+                }
+            })
+            .expect_err("canceled extract should return Cancelled");
+            assert_eq!(err, ArchiveError::Cancelled);
+            assert!(
+                fs::read_dir(&cancel_dir).expect("readdir").next().is_none(),
+                "partial extracted directory must be deleted on cancel ({fmt:?})"
+            );
+        }
+
+        // Mid-flight cancel during compression kills bsdtar and deletes the partial temp archive.
+        let cancel_comp_dir = root.join("cancel-comp");
+        fs::create_dir_all(&cancel_comp_dir).expect("mkdir cancel-comp");
+        let comp_src = cancel_comp_dir.join("files");
+        fs::create_dir_all(&comp_src).expect("mkdir comp_src");
+        for i in 0..16 {
+            fs::write(comp_src.join(format!("item-{i:02}.bin")), &payload).expect("write");
+        }
+        let cancel = Cancel::new();
+        let trigger = cancel.clone();
+        let err = compress_paths_with_progress(&[comp_src], &cancel_comp_dir, ArchiveFormat::Zip, &cancel, &mut |p| {
+            if p.done_items >= 1 {
+                trigger.cancel();
+            }
+        })
+        .expect_err("canceled compress should return Cancelled");
+        assert_eq!(err, ArchiveError::Cancelled);
+        let leftovers: Vec<String> = fs::read_dir(&cancel_comp_dir)
+            .expect("readdir")
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(leftovers, vec!["files".to_owned()], "no partial archive or .tmp file left behind");
     }
 }

@@ -55,8 +55,7 @@ use crate::tab::{self, Layout, Tab};
 const COPIED_FILES: &str = "x-special/gnome-copied-files";
 const URI_LIST: &str = "text/uri-list";
 const CLIPBOARD_LIMIT: usize = 4 * 1024 * 1024;
-/// How often the window polls an archive worker thread for its result.
-const ARCHIVE_POLL: std::time::Duration = std::time::Duration::from_millis(60);
+use futures_util::StreamExt as _;
 const TAB_KEYS: u32 = 9;
 const DEFAULT_WIDTH: i32 = 1100;
 const DEFAULT_HEIGHT: i32 = 700;
@@ -2818,30 +2817,31 @@ impl Window {
         let Some(output_dir) = sources.first().and_then(|p| p.parent()).map(std::path::Path::to_path_buf) else {
             return;
         };
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let _ = tx.send(archive::compress_paths(&sources, &output_dir, format));
-        });
         let weak = self.me.borrow().clone();
         let target_tab = Rc::downgrade(&tab);
-        glib::timeout_add_local(ARCHIVE_POLL, move || {
-            let Ok(result) = rx.try_recv() else { return glib::ControlFlow::Continue };
-            if let Some(window) = weak.upgrade() {
-                match result {
-                    Ok(created) => {
-                        if let Some(tab) = target_tab.upgrade() {
-                            let uri = gio::File::for_path(&created).uri().to_string();
-                            tab.select_made(&uri);
-                        }
-                        window.services.refresh_drives();
-                        window.refresh_home_drives();
+        jobs::run_compress(&self.center, &self.services, sources, output_dir, format, move |result| {
+            let Some(window) = weak.upgrade() else { return };
+            match result {
+                Ok(created) => {
+                    if let Some(tab) = target_tab.upgrade() {
+                        let uri = gio::File::for_path(&created).uri().to_string();
+                        tab.select_made(&uri);
                     }
-                    Err(err) => {
-                        dialogs::tell(window.window.upcast_ref(), &format!("Compress to {}", format.label()), &err);
-                    }
+                    window.services.refresh_drives();
+                    window.refresh_home_drives();
+                }
+                Err(ArchiveError::Cancelled) => {}
+                Err(ArchiveError::Failed(err)) => {
+                    dialogs::tell(window.window.upcast_ref(), &format!("Compress to {}", format.label()), &err);
+                }
+                Err(ArchiveError::PasswordNeeded | ArchiveError::WrongPassword) => {
+                    dialogs::tell(
+                        window.window.upcast_ref(),
+                        &format!("Compress to {}", format.label()),
+                        "compression failed",
+                    );
                 }
             }
-            glib::ControlFlow::Break
         });
     }
 
@@ -2862,6 +2862,7 @@ impl Window {
         then: impl Fn(&Window, String) + 'static,
     ) {
         let question = match error {
+            ArchiveError::Cancelled => return,
             ArchiveError::PasswordNeeded => strings::ARCHIVE_PASSWORD,
             ArchiveError::WrongPassword => strings::ARCHIVE_PASSWORD_WRONG,
             ArchiveError::Failed(why) => return dialogs::tell(self.window.upcast_ref(), title, why),
@@ -2877,36 +2878,29 @@ impl Window {
 
     fn extract_archive_path(&self, archive_path: std::path::PathBuf, password: Option<String>) {
         let Some(dest_dir) = archive_path.parent().map(std::path::Path::to_path_buf) else { return };
-        let (tx, rx) = std::sync::mpsc::channel();
-        let archive = archive_path.clone();
-        std::thread::spawn(move || {
-            let _ = tx.send(archive::extract_archive(&archive, &dest_dir, password.as_deref()));
-        });
         let weak = self.me.borrow().clone();
         let target_tab = self.tab().map(|t| Rc::downgrade(&t));
-        glib::timeout_add_local(ARCHIVE_POLL, move || {
-            let Ok(result) = rx.try_recv() else { return glib::ControlFlow::Continue };
-            if let Some(window) = weak.upgrade() {
-                match result {
-                    Ok(extracted_dir) => {
-                        let uri = gio::File::for_path(&extracted_dir).uri().to_string();
-                        if let Some(tab) = target_tab.as_ref().and_then(Weak::upgrade) {
-                            tab.select_made(&uri);
-                        } else if let Some(tab) = window.left_tab() {
-                            tab.navigate(Place::Folder(uri));
-                        }
-                        window.services.refresh_drives();
-                        window.refresh_home_drives();
+        let path_for_cb = archive_path.clone();
+        jobs::run_extract(&self.center, &self.services, archive_path, dest_dir, password, move |result| {
+            let Some(window) = weak.upgrade() else { return };
+            match result {
+                Ok(extracted_dir) => {
+                    let uri = gio::File::for_path(&extracted_dir).uri().to_string();
+                    if let Some(tab) = target_tab.as_ref().and_then(Weak::upgrade) {
+                        tab.select_made(&uri);
+                    } else if let Some(tab) = window.left_tab() {
+                        tab.navigate(Place::Folder(uri));
                     }
-                    Err(err) => {
-                        let again = archive_path.clone();
-                        window.archive_failed("Extract archive", &archive_path, &err, move |window, password| {
-                            window.extract_archive_path(again.clone(), Some(password));
-                        });
-                    }
+                    window.services.refresh_drives();
+                    window.refresh_home_drives();
+                }
+                Err(err) => {
+                    let again = path_for_cb.clone();
+                    window.archive_failed("Extract archive", &path_for_cb, &err, move |window, password| {
+                        window.extract_archive_path(again.clone(), Some(password));
+                    });
                 }
             }
-            glib::ControlFlow::Break
         });
     }
 
@@ -2921,13 +2915,13 @@ impl Window {
         let title = format!("Archive contents — {display_name}");
         let path_for_thread = archive_path.clone();
         let for_thread = password.clone();
-        let (tx, rx) = std::sync::mpsc::channel();
+        let (tx, mut rx) = futures_channel::mpsc::unbounded();
         std::thread::spawn(move || {
-            let _ = tx.send(archive::list_entries(&path_for_thread, for_thread.as_deref()));
+            let _ = tx.unbounded_send(archive::list_entries(&path_for_thread, for_thread.as_deref()));
         });
         let weak = self.me.borrow().clone();
-        glib::timeout_add_local(ARCHIVE_POLL, move || {
-            let Ok(result) = rx.try_recv() else { return glib::ControlFlow::Continue };
+        glib::spawn_future_local(async move {
+            let Some(result) = rx.next().await else { return };
             if let Some(window) = weak.upgrade() {
                 match result {
                     Ok(entries) => {
@@ -2973,7 +2967,6 @@ impl Window {
                     }
                 }
             }
-            glib::ControlFlow::Break
         });
     }
 
