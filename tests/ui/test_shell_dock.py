@@ -185,8 +185,9 @@ def test_a_tile_starts_its_app_and_the_dock_folds(tmp_path: Path) -> None:
         assert wait_for(probe.is_file), "Enter on a tile starts its app"
         assert probe.read_text(encoding="utf-8").strip() == "ran"
         started = shell.launches()[-1]
-        assert started[:6] == ["--user", "--scope", "--slice=app.slice", "--collect", "--quiet", "--"]
-        assert started[6:8] == ["gio", "launch"], "in its own systemd scope, through gio launch"
+        assert started[:5] == ["--user", "--scope", "--slice=app.slice", "--collect", "--quiet"]
+        assert re.fullmatch(r"--unit=app-neodesk-launch\\x2dprobe-[0-9a-f]{12}\.scope", started[5]), started
+        assert started[6:9] == ["--", "gio", "launch"], "in its own named systemd scope, through gio launch"
         assert wait_for(lambda: on_screen(shell, "Launch Probe") is None), "and the dock folds back into the orb"
         shell.request("dock", action="toggle")
         assert wait_for(lambda: on_screen(shell, "Calculator") is not None)

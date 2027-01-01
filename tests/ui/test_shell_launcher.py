@@ -8,6 +8,7 @@ AC-LAUNCH-1, 4 and 6, the browsers' history read off the main loop, AC-A11Y-1 fo
 """
 
 import json
+import re
 import sqlite3
 import subprocess
 import time
@@ -103,6 +104,10 @@ def test_the_launcher_finds_selects_opens_and_closes(tmp_path: Path) -> None:
         assert wait_for(lambda: rows(shell)[:1] == ["Test Browser, Application"]), rows(shell)
         shell.key("Return")
         assert wait_for(lambda: any("test-browser.desktop" in a[-1] for a in shell.launches())), "an app starts"
+        browser_launch = next(a for a in shell.launches() if "test-browser.desktop" in a[-1])
+        assert any(
+            re.fullmatch(r"--unit=app-neodesk-test\\x2dbrowser-[0-9a-f]{12}\.scope", arg) for arg in browser_launch
+        ), browser_launch
         shell.request("launcher", query="2*21")
         assert wait_for(lambda: "42, Calculator" in rows(shell)), "the calculator answers"
         shell.key("Return")
