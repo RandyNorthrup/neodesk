@@ -103,6 +103,8 @@ pub const SCCACHE_RUNTIME_DIR: &str = "/run/neodesk-sccache";
 const NEODESK_HELPER_BIN: &str = "/usr/lib/neodesk/neodesk-helper";
 const PKEXEC_BIN: &str = "/usr/bin/pkexec";
 const MAX_CHUNK_BYTES: usize = 256 * 1024 * 1024; // 256 MiB per media chunk safety cap
+/// How long to wait for the answer of a peer that didn't take the whole payload. It was sent before the connection ended.
+const ANSWER_AFTER_FAILED_SEND: Duration = Duration::from_secs(1);
 const BEACON_VERSION: u8 = 2;
 const MAX_BEACON_BYTES: usize = 4096;
 const MIN_SECRET_LEN: usize = 16;
@@ -5679,8 +5681,7 @@ fn handle_worker_conn(
 
             let resp =
                 RpcResponse::Encoded { chunk_index, worker_hostname: hostname, elapsed_ms, payload_len: encoded.len() };
-            let line = serde_json::to_string(&resp).map_err(|e| e.to_string())?;
-            writeln!(writer, "{line}").map_err(|e| e.to_string())?;
+            write_rpc_response(&mut writer, &resp)?;
             writer.write_all(&encoded).map_err(|e| e.to_string())?;
             writer.flush().map_err(|e| e.to_string())
         }
@@ -5861,10 +5862,12 @@ fn mint_worker_build_credentials(worker_ip: &str) -> Result<BuildPoolCredentials
     parse_worker_build_creds_output(&stdout, &format!("http://{}", status.scheduler))
 }
 
+/// Answer in one write. When the connection is closed with unread bytes, as after a refused payload, the kernel drops what
+/// it hasn't sent yet: that was the end of the line, when the line was written in two parts (#470).
 fn write_rpc_response(writer: &mut TcpStream, resp: &RpcResponse) -> Result<(), String> {
-    let line = serde_json::to_string(resp).map_err(|e| e.to_string())?;
-    writeln!(writer, "{line}").map_err(|e| e.to_string())?;
-    writer.flush().map_err(|e| e.to_string())
+    let mut line = serde_json::to_string(resp).map_err(|e| e.to_string())?;
+    line.push('\n');
+    writer.write_all(line.as_bytes()).map_err(|e| e.to_string())
 }
 
 fn send_error(writer: &mut TcpStream, msg: &str) -> Result<(), String> {
@@ -6115,6 +6118,25 @@ pub fn distributed_encode_with_tokens(
     })
 }
 
+/// Send `payload` after its header, and return the line that the peer answers, with the reader for what follows it.
+///
+/// A peer that refuses the payload answers at once and closes the connection, so the rest of it can't be sent. The error
+/// of that write only says that the connection was reset; the answer has arrived by then, and says why.
+pub(crate) fn send_payload(
+    mut stream: TcpStream,
+    payload: &[u8],
+    timeout: Duration,
+) -> Result<(String, BufReader<TcpStream>), String> {
+    let sent = stream.write_all(payload);
+    let timeout = if sent.is_ok() { timeout } else { ANSWER_AFTER_FAILED_SEND };
+    let mut reader = BufReader::new(stream);
+    match (read_bounded_line_with_deadline(&mut reader, MAX_RPC_LINE_BYTES, timeout), sent) {
+        (Ok(line), _) => Ok((line, reader)),
+        (Err(_), Err(err)) => Err(format!("send payload: {err}")),
+        (Err(err), Ok(())) => Err(format!("read answer: {err}")),
+    }
+}
+
 fn send_chunk_to_peer(
     endpoint: &str,
     secret: &str,
@@ -6142,12 +6164,8 @@ fn send_chunk_to_peer(
     };
     let line = serde_json::to_string(&req).map_err(|e| e.to_string())?;
     writeln!(stream, "{line}").map_err(|e| format!("send header to {endpoint}: {e}"))?;
-    stream.write_all(payload).map_err(|e| format!("send chunk bytes to {endpoint}: {e}"))?;
-    stream.flush().map_err(|e| e.to_string())?;
-
-    let mut reader = BufReader::new(stream);
-    let resp_line = read_bounded_line_with_deadline(&mut reader, MAX_RPC_LINE_BYTES, Duration::from_secs(300))
-        .map_err(|e| format!("read encode response from {endpoint}: {e}"))?;
+    let (resp_line, mut reader) =
+        send_payload(stream, payload, Duration::from_secs(300)).map_err(|e| format!("encode on {endpoint}: {e}"))?;
     match serde_json::from_str::<RpcResponse>(resp_line.trim()).map_err(|e| e.to_string())? {
         RpcResponse::Encoded { worker_hostname, elapsed_ms, payload_len, .. } => {
             if payload_len > MAX_CHUNK_BYTES {
@@ -7871,6 +7889,9 @@ Available devices:
                     let mut br = BufReader::new(stream.try_clone().unwrap());
                     let mut line = String::new();
                     let _ = br.read_line(&mut line);
+                    if let Ok(RpcRequest::EncodeChunk { payload_len, .. }) = serde_json::from_str(&line) {
+                        let _ = br.read_exact(&mut vec![0; payload_len]); // as a worker does before it answers
+                    }
                     let _ = writeln!(stream, "{}", serde_json::to_string(&resp).unwrap());
                     let _ = stream.write_all(trailing);
                     let _ = stream.flush();
@@ -8924,6 +8945,46 @@ Available devices:
 
         stop_timeout.store(true, Ordering::Relaxed);
         handle2.join().unwrap();
+    }
+
+    #[test]
+    fn the_answer_of_a_peer_that_reads_nothing_is_heard() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (mut peer, _) = listener.accept().unwrap();
+        send_error(&mut peer, "not paired").unwrap();
+        let closes = std::thread::spawn(move || {
+            peer.peek(&mut [0]).unwrap(); // the first bytes are there
+            drop(peer);
+        });
+        let (answer, _) = send_payload(stream, &vec![0; 1 << 24], Duration::from_secs(5)).unwrap();
+        assert!(answer.contains("not paired"), "{answer}");
+        closes.join().unwrap();
+    }
+
+    #[test]
+    fn a_refused_chunk_says_why_even_when_it_was_not_sent_completely() {
+        let (ready, bound) = std::sync::mpsc::channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_bg = Arc::clone(&stop);
+        let cfg = ClusterConfig {
+            role: ClusterRole::Worker,
+            shared_secret: "GoodSecret12345678901234".to_owned(),
+            ..ClusterConfig::default()
+        };
+        let state = Arc::new(ClusterRuntimeState::from_config(&cfg, None, None));
+        let worker = std::thread::spawn(move || {
+            let _ = run_worker_daemon_with_notify("127.0.0.1", 0, None, &state, &stop_bg, Some(ready));
+        });
+        let peer = bound.recv_timeout(Duration::from_secs(5)).unwrap().unwrap().to_string();
+
+        let chunk = vec![7_u8; 1 << 20]; // more than the connection holds by itself
+        for _ in 0..8 {
+            let refused = send_chunk_to_peer(&peer, "WrongSecret", 0, "mp4", ClusterCodec::Flac, &chunk).unwrap_err();
+            assert_eq!(refused, format!("peer {peer}: {}", auth_rejection_message(RpcAuthDecision::Unauthorized)));
+        }
+        stop.store(true, Ordering::Relaxed);
+        worker.join().unwrap();
     }
 
     #[test]

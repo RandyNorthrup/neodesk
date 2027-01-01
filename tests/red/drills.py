@@ -708,6 +708,15 @@ DRILLS = [
         r"'launcher-results': Difference",
     ),
     Drill(
+        "cluster-a-refused-chunk-says-why",
+        "the sender of a media chunk hears why a peer refused it before it had all of it (#470)",
+        "crates/neodesk-core/src/cluster.rs",
+        "        (Ok(line), _) => Ok((line, reader)),\n        (Err(_), Err(err)) =>",
+        "        (Ok(line), Ok(())) => Ok((line, reader)),\n        (_, Err(err)) =>",
+        (CARGO, "test", "-p", "neodesk-core", "--locked", "--lib", "cluster::tests::the_answer_of_a_peer"),
+        r"the_answer_of_a_peer_that_reads_nothing_is_heard .*FAILED",
+    ),
+    Drill(
         "shell-prompt-escape-cancels",
         "AC-NETWORK-1: Escape cancels the native agent prompt's question",
         "crates/neodesk-shell/src/ui/prompt.rs",
