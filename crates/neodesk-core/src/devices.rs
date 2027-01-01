@@ -1430,10 +1430,17 @@ fn collect_block_devices(sys_root: &Path, root_disk: Option<&str>, kernel: &str,
         let serial = read_trim(&p.join("device/serial")).unwrap_or_default();
         let removable = read_trim(&p.join("removable")).is_some_and(|v| v == "1");
         let rotational = read_trim(&p.join("queue/rotational")).is_some_and(|v| v == "1");
+        let is_optical = name.starts_with("sr") || read_trim(&p.join("device/type")).as_deref() == Some("5");
         let driver = read_driver_name(&p.join("device")).or_else(|| read_driver_name(&p.join("device/device")));
         let is_root = root_disk.is_some_and(|r| r == name);
         let mut caps = vec![format_bytes(bytes)];
-        caps.push(if name.starts_with("nvme") {
+        caps.push(if is_optical {
+            "Optical drive".to_owned()
+        } else if name.starts_with("zram") {
+            "Compressed RAM".to_owned()
+        } else if name.starts_with("loop") {
+            "Loop image".to_owned()
+        } else if name.starts_with("nvme") {
             "NVMe SSD".to_owned()
         } else if rotational {
             "HDD".to_owned()

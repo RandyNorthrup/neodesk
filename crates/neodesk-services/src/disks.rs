@@ -43,8 +43,46 @@ pub struct BlockDevice {
     pub removable: bool,
     /// Whether the device is rotational (`true` for HDD, `false` for SSD/`NVMe`).
     pub rotational: bool,
+    /// Kernel block device type reported by `lsblk` (`disk`, `part`, `rom`, `loop`, `zram`, ...).
+    pub device_type: Option<String>,
     /// Child partitions or mapped devices.
     pub children: Vec<Self>,
+}
+
+impl BlockDevice {
+    /// Whether this block device is an optical (CD/DVD/Blu-ray) drive.
+    #[must_use]
+    pub fn is_optical(&self) -> bool {
+        self.device_type.as_deref().is_some_and(|t| t.eq_ignore_ascii_case("rom")) || self.name.starts_with("sr")
+    }
+
+    /// Whether this block device is a compressed-RAM (`zram`) device.
+    #[must_use]
+    pub fn is_zram(&self) -> bool {
+        self.device_type.as_deref().is_some_and(|t| t.eq_ignore_ascii_case("zram")) || self.name.starts_with("zram")
+    }
+
+    /// Whether this block device is a loopback image device.
+    #[must_use]
+    pub fn is_loop(&self) -> bool {
+        self.device_type.as_deref().is_some_and(|t| t.eq_ignore_ascii_case("loop")) || self.name.starts_with("loop")
+    }
+
+    /// Human-readable media classification for UI displays.
+    #[must_use]
+    pub fn media_label(&self) -> &'static str {
+        if self.is_optical() {
+            "Optical drive"
+        } else if self.is_zram() {
+            "Compressed RAM"
+        } else if self.is_loop() {
+            "Loop image"
+        } else if self.rotational {
+            "HDD"
+        } else {
+            "SSD / NVMe"
+        }
+    }
 }
 
 /// SMART health summary for a physical disk.
@@ -117,6 +155,8 @@ struct LsblkNode {
     rm: bool,
     #[serde(default)]
     rota: bool,
+    #[serde(default, rename = "type")]
+    device_type: Option<String>,
     #[serde(default)]
     children: Vec<Self>,
 }
@@ -136,6 +176,7 @@ impl LsblkNode {
             mountpoint: self.mountpoint.filter(|s| !s.is_empty()),
             removable: self.rm,
             rotational: self.rota,
+            device_type: self.device_type.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()),
             children: self.children.into_iter().map(Self::into_device).collect(),
         }
     }
@@ -294,7 +335,7 @@ pub fn parse_btrfs_snapshots(stdout: &str) -> Vec<SnapshotInfo> {
 /// `lsblk` could not be executed, exited non-zero, or produced invalid JSON.
 pub fn list_block_devices() -> Result<Vec<BlockDevice>, String> {
     let out = Command::new(LSBLK)
-        .args(["--json", "--bytes", "-o", "NAME,PATH,MODEL,SIZE,FSTYPE,LABEL,PARTLABEL,MOUNTPOINT,RM,ROTA"])
+        .args(["--json", "--bytes", "-o", "NAME,PATH,MODEL,SIZE,FSTYPE,LABEL,PARTLABEL,MOUNTPOINT,RM,ROTA,TYPE"])
         .output()
         .map_err(|err| format!("could not run lsblk: {err}"))?;
     if !out.status.success() {
@@ -484,6 +525,30 @@ mod tests {
         assert_eq!(devs[0].children.len(), 2);
         assert_eq!(devs[0].children[0].mountpoint.as_deref(), Some("/boot"));
         assert_eq!(devs[0].children[1].fstype.as_deref(), Some("crypto_LUKS"));
+        assert_eq!(devs[0].media_label(), "SSD / NVMe");
+    }
+
+    #[test]
+    fn classifies_optical_hdd_ssd_loop_and_zram_media_accurately() {
+        let sample = r#"{
+            "blockdevices": [
+                {"name": "sr0", "path": "/dev/sr0", "model": "QEMU DVD-ROM", "size": 1073741312, "rm": true, "rota": true, "type": "rom"},
+                {"name": "sda", "path": "/dev/sda", "model": "WDC WD20EZBX", "size": 2000398934016, "rm": false, "rota": true, "type": "disk"},
+                {"name": "nvme0n1", "path": "/dev/nvme0n1", "model": "Samsung 990 PRO", "size": 1000204886016, "rm": false, "rota": false, "type": "disk"},
+                {"name": "loop0", "path": "/dev/loop0", "size": 1048576, "rm": false, "rota": false, "type": "loop"},
+                {"name": "zram0", "path": "/dev/zram0", "size": 8589934592, "rm": false, "rota": false, "type": "disk"}
+            ]
+        }"#;
+        let devs = parse_lsblk_json(sample).expect("parse lsblk");
+        assert!(devs[0].is_optical());
+        assert_eq!(devs[0].media_label(), "Optical drive");
+        assert!(!devs[1].is_optical());
+        assert_eq!(devs[1].media_label(), "HDD");
+        assert_eq!(devs[2].media_label(), "SSD / NVMe");
+        assert!(devs[3].is_loop());
+        assert_eq!(devs[3].media_label(), "Loop image");
+        assert!(devs[4].is_zram());
+        assert_eq!(devs[4].media_label(), "Compressed RAM");
     }
 
     #[test]
