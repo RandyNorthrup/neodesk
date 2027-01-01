@@ -33,7 +33,7 @@ index 9e66fcf..d9a852d 100644
  
  
 diff --git a/dlls/ntdll/tests/file.c b/dlls/ntdll/tests/file.c
-index 9cd9044..9fd5aeb 100644
+index 4551a0c..157189a 100644
 --- a/dlls/ntdll/tests/file.c
 +++ b/dlls/ntdll/tests/file.c
 @@ -1560,7 +1560,7 @@ static void test_file_basic_information(void)
@@ -958,7 +958,7 @@ index 9cd9044..9fd5aeb 100644
          "got attributes %#x\n", ret );
  
      ret = GetFileAttributesW( path2 );
-@@ -7461,6 +8331,21 @@ START_TEST(file)
+@@ -8786,6 +9656,21 @@ START_TEST(file)
  {
      HMODULE hkernel32 = GetModuleHandleA("kernel32.dll");
      HMODULE hntdll = GetModuleHandleA("ntdll.dll");
@@ -980,7 +980,7 @@ index 9cd9044..9fd5aeb 100644
      if (!hntdll)
      {
          skip("not running on NT, skipping test\n");
-@@ -7529,6 +8414,7 @@ START_TEST(file)
+@@ -8854,6 +9739,7 @@ START_TEST(file)
      test_file_stat_information();
      test_dotfile_file_attributes();
      test_readonly_file_attributes();
@@ -989,7 +989,7 @@ index 9cd9044..9fd5aeb 100644
      test_file_readonly_access();
      test_query_volume_information_file();
 diff --git a/dlls/ntdll/unix/file.c b/dlls/ntdll/unix/file.c
-index a818b15..0fdb750 100644
+index ae6a9dc..d5e53ab 100644
 --- a/dlls/ntdll/unix/file.c
 +++ b/dlls/ntdll/unix/file.c
 @@ -183,6 +183,7 @@ typedef struct
@@ -1046,7 +1046,7 @@ index a818b15..0fdb750 100644
      }
      else
      {
-@@ -1735,120 +1761,906 @@ static int fd_get_file_info( HANDLE handle, int fd, unsigned int options,
+@@ -1857,120 +1883,906 @@ static int fd_get_file_info( HANDLE handle, int fd, unsigned int options,
  
      attr_len = xattr_fget( fd, SAMBA_XATTR_DOS_ATTRIB, attr_data, sizeof(attr_data)-1 );
      if (attr_len != -1)
@@ -1227,9 +1227,7 @@ index a818b15..0fdb750 100644
 +    return -1;
 +#endif
 +}
- 
--/* set the stat info and file attributes for a file (by file descriptor) */
--static NTSTATUS fd_set_file_info( int fd, UINT attr, BOOL force_set_xattr )
++
 +static int xattr_lset( const char *path, const char *name, const void *value, size_t size )
 +{
 +#ifdef HAVE_SYS_XATTR_H
@@ -1247,7 +1245,7 @@ index a818b15..0fdb750 100644
 +}
 +
 +static int xattr_lremove( const char *path, const char *name )
- {
++{
 +#ifdef HAVE_SYS_XATTR_H
 +# ifdef XATTR_ADDITIONAL_OPTIONS
 +    return removexattr( path, name, XATTR_NOFOLLOW );
@@ -1261,9 +1259,11 @@ index a818b15..0fdb750 100644
 +    return -1;
 +#endif
 +}
-+
+ 
+-/* set the stat info and file attributes for a file (by file descriptor) */
+-static NTSTATUS fd_set_file_info( int fd, UINT attr, BOOL force_set_xattr )
 +static void path_clear_noarchive_exact( const char *path )
-+{
+ {
 +    char data[96];
 +    int len;
      struct stat st;
@@ -1821,16 +1821,16 @@ index a818b15..0fdb750 100644
 +
 +    parse_samba_dos_attrib_data( data, len, FALSE, &st, &clear_archive );
 +    if (!clear_archive || (size_t)len >= sizeof(proof->old_xattr))
-     {
--        if (S_ISDIR( st.st_mode))
--            WARN("FILE_ATTRIBUTE_READONLY ignored for directory.\n");
++    {
 +        server_clear_fd_noarchive_xattr( handle );
 +        server_set_fd_noarchive( handle, FALSE );
 +        return;
 +    }
 +
 +    if (append_write)
-+    {
+     {
+-        if (S_ISDIR( st.st_mode))
+-            WARN("FILE_ATTRIBUTE_READONLY ignored for directory.\n");
 +        write_off = st.st_size;
 +    }
 +    else if (offset && offset->QuadPart != FILE_USE_FILE_POINTER_POSITION)
@@ -2005,7 +2005,7 @@ index a818b15..0fdb750 100644
  }
  
  
-@@ -1903,21 +2715,28 @@ static int get_file_info( const char *path, struct stat *st, ULONG *attr, ULONG
+@@ -2102,21 +2914,28 @@ static int get_file_info( const char *path, struct stat *st, ULONG *attr, ULONG
  
      attr_len = xattr_get( path, SAMBA_XATTR_DOS_ATTRIB, attr_data, sizeof(attr_data)-1 );
      if (attr_len != -1)
@@ -2040,7 +2040,7 @@ index a818b15..0fdb750 100644
      return ret;
  }
  
-@@ -5534,18 +6353,40 @@ NTSTATUS WINAPI NtCreateFile( HANDLE *handle, ACCESS_MASK access, OBJECT_ATTRIBU
+@@ -6562,18 +7381,40 @@ NTSTATUS WINAPI NtCreateFile( HANDLE *handle, ACCESS_MASK access, OBJECT_ATTRIBU
              break;
          }
  
@@ -2084,7 +2084,7 @@ index a818b15..0fdb750 100644
      }
      else if (status == STATUS_TOO_MANY_OPENED_FILES)
      {
-@@ -6100,12 +6941,27 @@ NTSTATUS WINAPI NtSetInformationFile( HANDLE handle, IO_STATUS_BLOCK *io,
+@@ -7150,12 +7991,27 @@ NTSTATUS WINAPI NtSetInformationFile( HANDLE handle, IO_STATUS_BLOCK *io,
              atime.QuadPart = info->LastAccessTime.QuadPart == -1 ? 0 : info->LastAccessTime.QuadPart;
  
              if (atime.QuadPart || mtime.QuadPart)
@@ -2113,7 +2113,7 @@ index a818b15..0fdb750 100644
  
              if (needs_close) close( fd );
              free( unix_name );
-@@ -7225,6 +8081,7 @@ NTSTATUS WINAPI NtWriteFile( HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, v
+@@ -8275,6 +9131,7 @@ NTSTATUS WINAPI NtWriteFile( HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, v
      ULONG_PTR cvalue = apc ? 0 : (ULONG_PTR)apc_user;
      BOOL send_completion = FALSE, async_write, append_write = FALSE, timeout_init_done = FALSE;
      LARGE_INTEGER offset_eof;
@@ -2121,7 +2121,7 @@ index a818b15..0fdb750 100644
  
      TRACE( "(%p,%p,%p,%p,%p,%p,0x%08x,%p,%p)\n",
             handle, event, apc, apc_user, io, buffer, length, offset, key );
-@@ -7253,6 +8110,7 @@ NTSTATUS WINAPI NtWriteFile( HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, v
+@@ -8303,6 +9160,7 @@ NTSTATUS WINAPI NtWriteFile( HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, v
  
      if (type == FD_TYPE_FILE)
      {
@@ -2129,7 +2129,7 @@ index a818b15..0fdb750 100644
          if (async_write &&
              (!offset || (offset->QuadPart < 0 && offset->QuadPart != FILE_WRITE_TO_END_OF_FILE)))
          {
-@@ -7409,6 +8267,8 @@ done:
+@@ -8459,6 +9317,8 @@ done:
      send_completion = cvalue != 0;
  
  err:
@@ -2138,7 +2138,7 @@ index a818b15..0fdb750 100644
      if (needs_close) close( unix_handle );
  
      if (type == FD_TYPE_SERIAL && (status == STATUS_SUCCESS || status == STATUS_PENDING))
-@@ -7497,6 +8357,8 @@ NTSTATUS WINAPI NtWriteFileGather( HANDLE file, HANDLE event, PIO_APC_ROUTINE ap
+@@ -8547,6 +9407,8 @@ NTSTATUS WINAPI NtWriteFileGather( HANDLE file, HANDLE event, PIO_APC_ROUTINE ap
      }
  
   done:
@@ -2148,10 +2148,10 @@ index a818b15..0fdb750 100644
      if (status == STATUS_SUCCESS)
      {
 diff --git a/dlls/ntdll/unix/server.c b/dlls/ntdll/unix/server.c
-index 9ec876f..91840d3 100644
+index 6e54727..9abb262 100644
 --- a/dlls/ntdll/unix/server.c
 +++ b/dlls/ntdll/unix/server.c
-@@ -1958,19 +1958,329 @@ NTSTATUS WINAPI NtAllocateReserveObject( HANDLE *handle, const OBJECT_ATTRIBUTES
+@@ -1973,19 +1973,329 @@ NTSTATUS WINAPI NtAllocateReserveObject( HANDLE *handle, const OBJECT_ATTRIBUTES
  }
  
  
@@ -2483,7 +2483,7 @@ index 9ec876f..91840d3 100644
      {
          union apc_call call;
          union apc_result result;
-@@ -1997,6 +2307,19 @@ NTSTATUS WINAPI NtDuplicateObject( HANDLE source_process, HANDLE source, HANDLE
+@@ -2012,6 +2322,19 @@ NTSTATUS WINAPI NtDuplicateObject( HANDLE source_process, HANDLE source, HANDLE
  
      /* always remove the cached fd; if the server request fails we'll just
       * retrieve it again */
@@ -2503,7 +2503,7 @@ index 9ec876f..91840d3 100644
      if (options & DUPLICATE_CLOSE_SOURCE)
      {
          fd = remove_fd_from_cache( source );
-@@ -2018,6 +2341,9 @@ NTSTATUS WINAPI NtDuplicateObject( HANDLE source_process, HANDLE source, HANDLE
+@@ -2033,6 +2356,9 @@ NTSTATUS WINAPI NtDuplicateObject( HANDLE source_process, HANDLE source, HANDLE
      }
      SERVER_END_REQ;
  
@@ -2513,7 +2513,7 @@ index 9ec876f..91840d3 100644
      server_leave_uninterrupted_section( &fd_cache_mutex, &sigset );
  
      if (fd != -1) close( fd );
-@@ -2061,7 +2387,7 @@ NTSTATUS WINAPI NtClose( HANDLE handle )
+@@ -2076,7 +2402,7 @@ NTSTATUS WINAPI NtClose( HANDLE handle )
  {
      sigset_t sigset;
      HANDLE port;
@@ -2522,7 +2522,7 @@ index 9ec876f..91840d3 100644
      int fd;
  
      if (HandleToLong( handle ) >= ~5 && HandleToLong( handle ) <= ~0)
-@@ -2073,6 +2399,7 @@ NTSTATUS WINAPI NtClose( HANDLE handle )
+@@ -2088,6 +2414,7 @@ NTSTATUS WINAPI NtClose( HANDLE handle )
  
      /* always remove the cached fd; if the server request fails we'll just
       * retrieve it again */
@@ -2530,7 +2530,7 @@ index 9ec876f..91840d3 100644
      fd = remove_fd_from_cache( handle );
      close_inproc_sync( handle );
  
-@@ -2083,6 +2410,9 @@ NTSTATUS WINAPI NtClose( HANDLE handle )
+@@ -2098,6 +2425,9 @@ NTSTATUS WINAPI NtClose( HANDLE handle )
      }
      SERVER_END_REQ;
  
@@ -2540,11 +2540,77 @@ index 9ec876f..91840d3 100644
      server_leave_uninterrupted_section( &fd_cache_mutex, &sigset );
  
      if (fd != -1) close( fd );
+diff --git a/dlls/ntdll/unix/server.c.orig b/dlls/ntdll/unix/server.c.orig
+index b9f7ed1..6e54727 100644
+--- a/dlls/ntdll/unix/server.c.orig
++++ b/dlls/ntdll/unix/server.c.orig
+@@ -1210,6 +1210,21 @@ static int remove_fd_from_cache( HANDLE handle )
+ }
+ 
+ 
++/***********************************************************************
++ *           server_invalidate_fd_cache
++ */
++void server_invalidate_fd_cache( HANDLE handle )
++{
++    sigset_t sigset;
++    int fd;
++
++    server_enter_uninterrupted_section( &fd_cache_mutex, &sigset );
++    fd = remove_fd_from_cache( handle );
++    server_leave_uninterrupted_section( &fd_cache_mutex, &sigset );
++    if (fd != -1) close( fd );
++}
++
++
+ /***********************************************************************
+  *           server_get_unix_fd
+  *
+@@ -1560,6 +1575,24 @@ static int server_connect(void)
+ }
+ 
+ 
++/***********************************************************************
++ *           server_accepted_connection
++ *
++ * Wait for the first message on a new connection to the server socket.
++ * A server that is exiting closes its socket without accepting the
++ * connections that are still queued on it, and those are reset.
++ */
++static BOOL server_accepted_connection( int fd )
++{
++    char dummy;
++    ssize_t ret;
++
++    while ((ret = recv( fd, &dummy, 1, MSG_PEEK )) == -1 && errno == EINTR);
++    if (!ret) return FALSE;
++    return ret > 0 || errno != ECONNRESET;
++}
++
++
+ #ifdef __APPLE__
+ #include <mach/mach.h>
+ #include <mach/mach_error.h>
+@@ -1721,7 +1754,13 @@ size_t server_init_process(void)
+         if (arch && strcmp( arch, "win32" ) && strcmp( arch, "win64" ) && strcmp( arch, "wow64" ))
+             fatal_error( "WINEARCH set to invalid value '%s', it must be win32, win64, or wow64.\n", arch );
+ 
+-        fd_socket = server_connect();
++        for (i = 0; ; i++)
++        {
++            fd_socket = server_connect();
++            /* the server exited without accepting us, the next connection starts a new one */
++            if (server_accepted_connection( fd_socket ) || i == 5) break;
++            close( fd_socket );
++        }
+     }
+ 
+     /* setup the signal mask */
 diff --git a/dlls/ntdll/unix/unix_private.h b/dlls/ntdll/unix/unix_private.h
-index 3c61802..fa77f09 100644
+index ba62403..4fa2140 100644
 --- a/dlls/ntdll/unix/unix_private.h
 +++ b/dlls/ntdll/unix/unix_private.h
-@@ -745,6 +745,20 @@ static inline int is_gdt_sel( WORD sel )
+@@ -748,6 +748,20 @@ static inline int is_gdt_sel( WORD sel )
  
  #endif  /* defined(__i386__) || defined(__x86_64__) */
  
@@ -2565,19 +2631,63 @@ index 3c61802..fa77f09 100644
  BOOL WINAPI __wine_needs_override_large_address_aware(void);
  
  #endif /* __NTDLL_UNIX_PRIVATE_H */
+diff --git a/dlls/ntdll/unix/unix_private.h.orig b/dlls/ntdll/unix/unix_private.h.orig
+index ef1d9ef..ba62403 100644
+--- a/dlls/ntdll/unix/unix_private.h.orig
++++ b/dlls/ntdll/unix/unix_private.h.orig
+@@ -231,6 +231,9 @@ extern void *create_startup_info( const UNICODE_STRING *nt_image, ULONG process_
+                                   const struct pe_image_info *pe_info, DWORD *info_size );
+ extern char *get_alternate_wineloader( WORD machine );
+ extern NTSTATUS exec_wineloader( char **argv, int socketfd, const struct pe_image_info *pe_info );
++#define NEUTRON_ACTIVATION_VALUE_SIZE 256  /* NEUTRON activation-token */
++extern BOOL neutron_unix_activation_env( const char * const *names, char (*values)[NEUTRON_ACTIVATION_VALUE_SIZE],
++                                         UINT count );
+ extern NTSTATUS load_builtin( struct pe_mapping_info *pe_mapping, USHORT machine,
+                               SECTION_IMAGE_INFORMATION *info, void **module, SIZE_T *size,
+                               ULONG_PTR limit_low, ULONG_PTR limit_high, off_t offset );
+@@ -251,6 +254,9 @@ extern unsigned int server_wait( const union select_op *select_op, data_size_t s
+ extern unsigned int server_wait_for_object( HANDLE handle, BOOL alertable, const LARGE_INTEGER *timeout );
+ extern unsigned int server_queue_process_apc( HANDLE process, const union apc_call *call,
+                                               union apc_result *result );
++extern void server_invalidate_fd_cache( HANDLE handle );
++extern NTSTATUS file_set_symlink_sd( HANDLE handle, unsigned int security_info,
++                                       const void *sd, unsigned int sd_len, BOOL *handled );
+ extern int server_get_unix_fd( HANDLE handle, unsigned int wanted_access, int *unix_fd,
+                                int *needs_close, enum server_fd_type *type, unsigned int *options );
+ extern int wine_server_receive_fd( obj_handle_t *handle );
+@@ -314,8 +320,12 @@ extern NTSTATUS virtual_alloc_teb( struct thread_data *data );
+ struct thread_data *virtual_alloc_thread_data(void);
+ extern void virtual_free_thread_data( struct thread_data *data );
+ extern NTSTATUS virtual_clear_tls_index( ULONG index );
++extern NTSTATUS virtual_tls_cell_barrier( void *args );
++extern NTSTATUS virtual_set_tls_info( PROCESS_TLS_INFORMATION *info, ULONG size );
+ extern NTSTATUS virtual_alloc_thread_stack( INITIAL_TEB *stack, ULONG_PTR limit_low, ULONG_PTR limit_high,
+                                             SIZE_T reserve_size, SIZE_T commit_size, BOOL guard_page );
++extern NTSTATUS virtual_alloc_thread_stack_min( INITIAL_TEB *stack, ULONG_PTR limit_low, ULONG_PTR limit_high,
++                                                SIZE_T reserve_size, SIZE_T commit_size, BOOL guard_page, SIZE_T min_size );
+ extern void virtual_map_user_shared_data(void);
+ extern void virtual_init_user_shared_data(void);
+ extern NTSTATUS virtual_handle_fault( struct thread_data *data, EXCEPTION_RECORD *rec, void *stack );
+@@ -738,4 +748,6 @@ static inline int is_gdt_sel( WORD sel )
+ 
+ #endif  /* defined(__i386__) || defined(__x86_64__) */
+ 
++BOOL WINAPI __wine_needs_override_large_address_aware(void);
++
+ #endif /* __NTDLL_UNIX_PRIVATE_H */
 diff --git a/server/fd.c b/server/fd.c
-index b9e8bac..0596f2e 100644
+index 49cddcb..e28ad92 100644
 --- a/server/fd.c
 +++ b/server/fd.c
-@@ -154,6 +154,7 @@ struct fd
-     unsigned int         no_fd_status;/* status to return when unix_fd is -1 */
+@@ -156,6 +156,7 @@ struct fd
      unsigned int         cacheable :1;/* can the fd be cached on the client side? */
      unsigned int         fs_locks :1; /* can we use filesystem locks for this fd? */
+     unsigned int         has_explicit_sd :1; /* explicit Windows SD was written to this object */
 +    unsigned int         archive_keep_cleared :1; /* keep Archive cleared on writes via this open file object */
      int                  poll_index;  /* index of fd in poll array */
      struct async_queue   read_q;      /* async readers of this fd */
      struct async_queue   write_q;     /* async writers of this fd */
-@@ -1106,6 +1107,12 @@ static void device_destroy( struct object *obj )
+@@ -1108,6 +1109,12 @@ static void device_destroy( struct object *obj )
  /****************************************************************/
  /* inode functions */
  
@@ -2590,24 +2700,32 @@ index b9e8bac..0596f2e 100644
  /* the links in dosdevices are drives ("c:") and their devices ("c::") */
  static int is_drive_name( const char *name )
  {
-@@ -1219,7 +1226,7 @@ static void unlink_closed_fd( struct inode *inode, struct closed_fd *fd )
+@@ -1297,7 +1304,7 @@ static void unlink_closed_fd( struct inode *inode, struct closed_fd *fd )
      if (!stat( fd->unix_name, &st ) && st.st_dev == inode->device->dev && st.st_ino == inode->ino)
      {
          if (S_ISDIR(st.st_mode) && !is_link_name( fd->unix_name )) rmdir( fd->unix_name );
 -        else unlink( fd->unix_name );
 +        else if (!unlink( fd->unix_name )) ads_clear_base_noarchive( fd->unix_name );
      }
- }
- 
-@@ -1850,6 +1857,7 @@ static struct fd *alloc_fd_object(void)
-     fd->nt_namelen = 0;
+     else if (is_link_name( fd->unix_name ) && !lstat( fd->unix_name, &st ) &&
+              st.st_dev == inode->device->dev && st.st_ino == inode->ino)
+@@ -1947,6 +1954,7 @@ static struct fd *alloc_fd_object(void)
      fd->cacheable  = 0;
      fd->fs_locks   = 1;
+     fd->has_explicit_sd = 0;
 +    fd->archive_keep_cleared = 0;
      fd->poll_index = -1;
      fd->completion = NULL;
      fd->comp_flags = 0;
-@@ -2212,9 +2220,10 @@ skip_open_fail:
+@@ -1990,6 +1998,7 @@ struct fd *alloc_pseudo_fd( const struct fd_ops *fd_user_ops, struct object *use
+     fd->cacheable  = 0;
+     fd->fs_locks   = 0;
+     fd->has_explicit_sd = 0;
++    fd->archive_keep_cleared = 0;
+     fd->poll_index = -1;
+     fd->completion = NULL;
+     fd->comp_flags = 0;
+@@ -2355,9 +2364,10 @@ skip_open_fail:
              goto error;
          }
  
@@ -2621,7 +2739,7 @@ index b9e8bac..0596f2e 100644
          {
              set_error( STATUS_CANNOT_DELETE );
              goto error;
-@@ -2229,7 +2238,8 @@ skip_open_fail:
+@@ -2372,7 +2382,8 @@ skip_open_fail:
                  set_error( STATUS_OBJECT_NAME_COLLISION );
                  goto error;
              }
@@ -2631,7 +2749,7 @@ index b9e8bac..0596f2e 100644
          }
      }
      else  /* special file */
-@@ -2942,6 +2952,222 @@ static struct fd *get_handle_fd_obj( struct process *process, obj_handle_t handl
+@@ -3274,6 +3285,222 @@ static struct fd *get_handle_fd_obj( struct process *process, obj_handle_t handl
  }
  
  /* set disposition for the fd */
@@ -2854,7 +2972,7 @@ index b9e8bac..0596f2e 100644
  static void set_fd_disposition( struct fd *fd, unsigned int flags )
  {
      struct stat st;
-@@ -2985,8 +3211,14 @@ static void set_fd_disposition( struct fd *fd, unsigned int flags )
+@@ -3317,8 +3544,14 @@ static void set_fd_disposition( struct fd *fd, unsigned int flags )
                  return;
              }
          }
@@ -2870,7 +2988,7 @@ index b9e8bac..0596f2e 100644
              switch (is_dir_empty( fd->unix_fd ))
              {
              case -1:
-@@ -3132,6 +3364,7 @@ static void set_fd_name( struct fd *fd, struct fd *root, const char *nameptr, da
+@@ -3464,6 +3697,7 @@ static void set_fd_name( struct fd *fd, struct fd *root, const char *nameptr, da
                  file_set_error();
                  goto failed;
              }
@@ -2878,7 +2996,7 @@ index b9e8bac..0596f2e 100644
          }
      }
      else if (is_link && !replace)  /* it leads nowhere, but it is there */
-@@ -3144,6 +3377,11 @@ static void set_fd_name( struct fd *fd, struct fd *root, const char *nameptr, da
+@@ -3476,6 +3710,11 @@ static void set_fd_name( struct fd *fd, struct fd *root, const char *nameptr, da
      {
          if (link( fd->unix_name, name ))
              file_set_error();
@@ -2890,7 +3008,7 @@ index b9e8bac..0596f2e 100644
          free( name );
          return;
      }
-@@ -3155,6 +3393,11 @@ static void set_fd_name( struct fd *fd, struct fd *root, const char *nameptr, da
+@@ -3487,6 +3726,11 @@ static void set_fd_name( struct fd *fd, struct fd *root, const char *nameptr, da
      }
  
      is_link = is_link_name( name );
@@ -2902,7 +3020,7 @@ index b9e8bac..0596f2e 100644
      if (!is_link && is_file_executable( fd->unix_name ) != is_file_executable( name ) && !fstat( fd->unix_fd, &st ))
      {
          if (is_file_executable( name ))
-@@ -3210,8 +3453,13 @@ static void set_fd_eof( struct fd *fd, file_pos_t eof )
+@@ -3542,8 +3786,13 @@ static void set_fd_eof( struct fd *fd, file_pos_t eof )
              }
          }
          if (ftruncate( fd->unix_fd, eof ) == -1) file_set_error();
@@ -2917,7 +3035,7 @@ index b9e8bac..0596f2e 100644
  }
  
  struct completion *fd_get_completion( struct fd *fd, apc_param_t *p_key )
-@@ -3523,3 +3771,159 @@ DECL_HANDLER(set_fd_eof_info)
+@@ -4382,3 +4631,159 @@ DECL_HANDLER(set_fd_eof_info)
          release_object( fd );
      }
  }
@@ -3078,10 +3196,10 @@ index b9e8bac..0596f2e 100644
 +    set_error( STATUS_INVALID_PARAMETER );
 +}
 diff --git a/server/file.c b/server/file.c
-index d1bdc71..088d552 100644
+index 0489515..d972fa6 100644
 --- a/server/file.c
 +++ b/server/file.c
-@@ -351,7 +351,7 @@ static struct object *create_file( struct fd *root, const char *nameptr, data_si
+@@ -352,7 +352,7 @@ static struct object *create_file( struct fd *root, const char *nameptr, data_si
          mode = sd_to_mode( sd, owner );
      }
      else if (options & FILE_DIRECTORY_FILE)
@@ -3091,10 +3209,10 @@ index d1bdc71..088d552 100644
          mode = (attrs & FILE_ATTRIBUTE_READONLY) ? 0444 : 0666;
  
 diff --git a/server/protocol.def b/server/protocol.def
-index 164805d..66c1472 100644
+index 992a38b..23fe06e 100644
 --- a/server/protocol.def
 +++ b/server/protocol.def
-@@ -4379,3 +4379,32 @@ enum inproc_sync_type
+@@ -4389,3 +4389,32 @@ enum inproc_sync_type
  @REQ(release_kept_inproc_sync)
      unsigned int serial;        /* serial given to keep_inproc_sync */
  @END
@@ -3126,4 +3244,45 @@ index 164805d..66c1472 100644
 +    timeout_t    post_ctime_sec;      /* ctime seconds immediately after xattr publication */
 +    int          post_ctime_nsec;     /* ctime nanoseconds immediately after xattr publication */
 +    int          err;                 /* errno on xattr failure, else 0 */
++@END
+diff --git a/server/protocol.def.orig b/server/protocol.def.orig
+index 99d1469..992a38b 100644
+--- a/server/protocol.def.orig
++++ b/server/protocol.def.orig
+@@ -4027,6 +4027,16 @@ struct handle_info
+ @END
+ 
+ 
++/* replace a file or empty directory with a unix symbolic link (or atomically materialize + set_sd) */
++@REQ(set_fd_symlink)
++    obj_handle_t handle;          /* handle to a file or directory */
++    unsigned int flags;           /* 0 = create symlink, bit 31 = atomic materialize + set_sd */
++    unsigned int security_info;   /* SECURITY_INFORMATION when bit 31 is set */
++    data_size_t  reparse_len;     /* byte length of REPARSE_DATA_BUFFER prefix when bit 31 is set */
++    VARARG(target,bytes);         /* unix symlink target OR (REPARSE_DATA_BUFFER || security_descriptor) */
++@END
++
++
+ /* set fd eof information */
+ @REQ(set_fd_eof_info)
+     obj_handle_t handle;        /* handle to a file or directory */
+@@ -4363,3 +4373,19 @@ enum inproc_sync_type
+ @REPLY
+     unsigned int dpi_context;      /* process DPI awareness context */
+ @END
++
++
++/* The next two requests are appended after every other one so that existing request numbers stay the same. */
++
++/* Keep the in-process sync of a mutex whose handle is about to be closed while another thread of the process
++ * is still using it, until release_kept_inproc_sync with the same serial or the death of the process */
++@REQ(keep_inproc_sync)
++    obj_handle_t handle;        /* handle that is about to be closed */
++    unsigned int serial;        /* id chosen by the client, unique within the process */
++@END
++
++
++/* Stop keeping an in-process sync that keep_inproc_sync kept: its last user is done */
++@REQ(release_kept_inproc_sync)
++    unsigned int serial;        /* serial given to keep_inproc_sync */
 +@END
