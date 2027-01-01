@@ -324,6 +324,116 @@ def test_the_open_power_flyout_follows_its_sources(
     assert not failed, "; ".join(failed)
 
 
+def test_power_flyout_works_with_non_bat0_and_multiple_batteries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Power flyout shows charge, status, draw, and health for non-BAT0 and dual batteries (#433)."""
+    monkeypatch.delenv("DBUS_SYSTEM_BUS_ADDRESS", raising=False)
+    monkeypatch.delenv("DBUS_SESSION_BUS_ADDRESS", raising=False)
+    DBusTestCase.start_system_bus()
+    DBusTestCase.start_session_bus()
+    env = {
+        "DBUS_SYSTEM_BUS_ADDRESS": os.environ["DBUS_SYSTEM_BUS_ADDRESS"],
+        "DBUS_SESSION_BUS_ADDRESS": os.environ["DBUS_SESSION_BUS_ADDRESS"],
+    }
+    servers = [
+        DBusTestCase.spawn_server_template("upower", {"OnBattery": True}, stdout=subprocess.DEVNULL)[0],
+        DBusTestCase.spawn_server_template("upower_power_profiles_daemon", {}, stdout=subprocess.DEVNULL)[0],
+        DBusTestCase.spawn_server_template("systemd", {}, stdout=subprocess.DEVNULL, system_bus=False)[0],
+    ]
+    try:
+        upower = dbus.Interface(
+            bus("DBUS_SYSTEM_BUS_ADDRESS").get_object("org.freedesktop.UPower", "/org/freedesktop/UPower"),
+            "org.freedesktop.DBus.Mock",
+        )
+        bat1 = upower.AddDischargingBattery("battery_BAT1", "Internal Battery", 50.0, 7200)
+        upower.SetDeviceProperties(
+            bat1,
+            dbus.Dictionary({"Energy": dbus.Double(25.0), "EnergyFull": dbus.Double(50.0)}, signature="sv"),
+        )
+        bat1_mock = dbus.Interface(
+            bus("DBUS_SYSTEM_BUS_ADDRESS").get_object("org.freedesktop.UPower", bat1),
+            "org.freedesktop.DBus.Mock",
+        )
+        bat1_mock.AddProperties(
+            "org.freedesktop.UPower.Device",
+            dbus.Dictionary(
+                {
+                    "EnergyFullDesign": dbus.Double(55.0),
+                    "EnergyRate": dbus.Double(8.5),
+                    "Capacity": dbus.Double(92.0),
+                    "ChargeCycles": dbus.Int32(40),
+                },
+                signature="sv",
+            ),
+        )
+        systemd = dbus.Interface(
+            bus("DBUS_SESSION_BUS_ADDRESS").get_object("org.freedesktop.systemd1", "/org/freedesktop/systemd1"), MOCK
+        )
+        systemd.AddMockUnit(KEEP_AWAKE_UNIT)
+
+        # Sysfs has ONLY BAT1 + AC1 (no BAT0 directory at all).
+        supply = tmp_path / "power_supply"
+        bat_dir = supply / "BAT1"
+        bat_dir.mkdir(parents=True)
+        for name, val in [
+            ("type", "Battery"),
+            ("uevent", "POWER_SUPPLY_NAME=BAT1\nPOWER_SUPPLY_TYPE=Battery\n"),
+            ("status", "Discharging"),
+            ("capacity", "50"),
+            ("energy_now", "25000000"),
+            ("energy_full", "50000000"),
+            ("power_now", "8500000"),
+        ]:
+            (bat_dir / name).write_text(f"{val}\n", encoding="utf-8")
+        ac_dir = supply / "AC1"
+        ac_dir.mkdir(parents=True)
+        (ac_dir / "type").write_text("Mains\n", encoding="utf-8")
+        (ac_dir / "online").write_text("0\n", encoding="utf-8")
+
+        with running_bar("native", tmp_path, env=env, power_supply=supply) as drive:
+            assert wait(lambda: drive.item("On") is not None)
+            reopen(drive, "On")
+            assert wait(lambda: "50%" in flyout_text(drive)), flyout_text(drive)
+            text = flyout_text(drive)
+            assert "unknown" not in text.lower(), text
+            assert "On battery, 2 h 0 min left" in text, text
+            assert "8.5 W" in text, text
+            assert "92% of original capacity, 40 cycles" in text, text
+
+            # Hot-add a second system battery while the flyout is open: combined charge updates live.
+            bat2 = upower.AddDischargingBattery("battery_BAT2", "External Battery", 100.0, 10800)
+            bat2_mock = dbus.Interface(
+                bus("DBUS_SYSTEM_BUS_ADDRESS").get_object("org.freedesktop.UPower", bat2),
+                "org.freedesktop.DBus.Mock",
+            )
+            bat2_mock.AddProperties(
+                "org.freedesktop.UPower.Device",
+                dbus.Dictionary(
+                    {
+                        "EnergyFullDesign": dbus.Double(150.0),
+                        "EnergyRate": dbus.Double(6.5),
+                        "Capacity": dbus.Double(100.0),
+                    },
+                    signature="sv",
+                ),
+            )
+            upower.SetDeviceProperties(
+                bat2,
+                dbus.Dictionary(
+                    {"Energy": dbus.Double(150.0), "EnergyFull": dbus.Double(150.0), "Percentage": dbus.Double(100.0)},
+                    signature="sv",
+                ),
+            )
+            assert wait(lambda: "87%" in flyout_text(drive)), flyout_text(drive)
+            assert wait(lambda: "15.0 W" in flyout_text(drive)), flyout_text(drive)
+    finally:
+        for server in servers:
+            server.terminate()
+            server.wait()
+        DBusTestCase.tearDownClass()
+
+
 __all__ = ["centre", "uuid"]
 
 
