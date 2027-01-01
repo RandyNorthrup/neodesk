@@ -221,6 +221,25 @@ pub fn current_process_in_app_scope(desktop_entry_or_id: &str) -> bool {
     current_cgroup_unit().is_some_and(|unit| unit_matches_desktop_id(&unit, desktop_entry_or_id))
 }
 
+/// True when a systemd user manager is reachable for `systemd-run --user --scope` in `env`
+/// (or the current process environment when `None`): `$XDG_RUNTIME_DIR/systemd/private` exists
+/// and `DBUS_SESSION_BUS_ADDRESS` is non-empty.
+#[must_use]
+pub fn user_systemd_available_in<S: BuildHasher>(env: Option<&HashMap<String, String, S>>) -> bool {
+    let (runtime_dir, bus) = match env {
+        Some(map) => (map.get("XDG_RUNTIME_DIR").cloned(), map.get("DBUS_SESSION_BUS_ADDRESS").cloned()),
+        None => (std::env::var("XDG_RUNTIME_DIR").ok(), std::env::var("DBUS_SESSION_BUS_ADDRESS").ok()),
+    };
+    bus.is_some_and(|v| !v.is_empty())
+        && runtime_dir.filter(|v| !v.is_empty()).is_some_and(|dir| Path::new(&dir).join("systemd/private").exists())
+}
+
+/// True when a systemd user manager is reachable for `systemd-run --user --scope` in this process.
+#[must_use]
+pub fn user_systemd_available() -> bool {
+    user_systemd_available_in::<std::hash::RandomState>(None)
+}
+
 /// Parse an RFC 3986 URI scheme (`scheme:...`) without relying on GLib feature gates.
 fn uri_scheme(target: &str) -> Option<&str> {
     let (scheme, _) = target.split_once(':')?;
@@ -236,21 +255,20 @@ fn uri_scheme(target: &str) -> Option<&str> {
 /// matching what `gio open` launches.
 #[must_use]
 pub fn default_app_id_for_target(target: &str) -> Option<String> {
-    let trimmed = target.trim();
-    if trimmed.is_empty() {
+    if target.is_empty() {
         return None;
     }
-    let app = if let Some(scheme) = uri_scheme(trimmed)
+    let app = if let Some(scheme) = uri_scheme(target)
         && !scheme.eq_ignore_ascii_case("file")
     {
         gio::AppInfo::default_for_uri_scheme(scheme)
     } else {
-        let file = gio::File::for_commandline_arg(trimmed);
+        let file = gio::File::for_commandline_arg(target);
         file.query_default_handler(gio::Cancellable::NONE).ok().or_else(|| {
             if file.path().is_some_and(|p| p.is_dir()) {
                 gio::AppInfo::default_for_type("inode/directory", false)
             } else {
-                let (content_type, _) = gio::content_type_guess(Some(trimmed), None::<&[u8]>);
+                let (content_type, _) = gio::content_type_guess(Some(target), None::<&[u8]>);
                 gio::AppInfo::default_for_type(&content_type, false)
             }
         })
@@ -789,6 +807,76 @@ fn default_app(target: &str) -> io::Result<()> {
     Err(io::Error::new(io::ErrorKind::Unsupported, format!("No installed app can open “{what}”.")))
 }
 
+fn normalize_lexical_path(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::Prefix(p) => out.push(p.as_os_str()),
+            Component::RootDir => out.push(comp.as_os_str()),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                let _ = out.pop();
+            }
+            Component::Normal(part) => out.push(part),
+        }
+    }
+    out
+}
+
+/// Refuse an absolute local path when the raw, lexically normalized (`..`), or canonical path is blocked by `policy`.
+fn check_path_policy(policy: &crate::restrictions::AccountRestrictions, path: &Path) -> io::Result<()> {
+    if !policy.enabled || !path.is_absolute() {
+        return Ok(());
+    }
+    let normalized = normalize_lexical_path(path);
+    let allowed = policy.is_path_allowed(path)
+        && policy.is_path_allowed(&normalized)
+        && std::fs::canonicalize(path).map_or(true, |canon| policy.is_path_allowed(&canon));
+    if !allowed {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("Access to '{}' is restricted by your administrator.", path.display()),
+        ));
+    }
+    Ok(())
+}
+
+/// Resolve a `file://` URI or local path string to a [`PathBuf`] (percent-decoding `file://` URIs via GLib).
+fn local_path_for_target(target: &str) -> PathBuf {
+    if uri_scheme(target).is_some_and(|s| s.eq_ignore_ascii_case("file")) {
+        gio::File::for_uri(target)
+            .path()
+            .unwrap_or_else(|| PathBuf::from(target.strip_prefix("file://").unwrap_or(target)))
+    } else {
+        PathBuf::from(target)
+    }
+}
+
+/// Check whether `target` (local path, `file://` URI, web shortcut, or web URL) is permitted under `policy`.
+fn check_open_target_policy_with(policy: &crate::restrictions::AccountRestrictions, target: &str) -> io::Result<()> {
+    if !policy.enabled {
+        return Ok(());
+    }
+    check_site(policy, target)?;
+    let local_path = local_path_for_target(target);
+    check_path_policy(policy, &local_path)?;
+    if web_shortcut::is_shortcut(&local_path)
+        && let Ok(address) = web_shortcut::address(&local_path)
+    {
+        check_site(policy, &address)?;
+    }
+    Ok(())
+}
+
+/// Check whether `target` (path or URL) is permitted under the current user's account restrictions.
+///
+/// # Errors
+/// Returns [`io::ErrorKind::PermissionDenied`] when blocked by account restrictions.
+pub fn check_open_target_policy(target: &str) -> io::Result<()> {
+    let policy = crate::restrictions::AccountRestrictions::load_current_user();
+    check_open_target_policy_with(&policy, target)
+}
+
 /// Open a path or URL with its default application; a shortcut to a web page opens the page.
 ///
 /// # Errors
@@ -814,12 +902,7 @@ fn open_shortcut_with_policy(
     lookup: Lookup<'_>,
     run: Spawner<'_>,
 ) -> io::Result<()> {
-    if policy.enabled && !policy.is_path_allowed(file) {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            format!("Access to '{}' is restricted by your administrator.", file.display()),
-        ));
-    }
+    check_path_policy(policy, file)?;
     let address = web_shortcut::address(file)?;
     check_site(policy, &address)?;
     lookup(&address)?;
@@ -854,22 +937,54 @@ fn open_target_with_policy(
     lookup: Lookup<'_>,
     run: Spawner<'_>,
 ) -> io::Result<()> {
-    if policy.enabled {
-        let local_path = target.strip_prefix("file://").unwrap_or(target);
-        let p = Path::new(local_path);
-        if p.is_absolute() && !policy.is_path_allowed(p) {
-            return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                format!("Access to '{local_path}' is restricted by your administrator."),
-            ));
-        }
-    }
+    let local_path = local_path_for_target(target);
+    check_path_policy(policy, &local_path)?;
     if let Some(path) = gio::File::for_commandline_arg(target).path().filter(|path| web_shortcut::is_shortcut(path)) {
         return open_shortcut_with_policy(policy, &path, lookup, run);
     }
     check_site(policy, target)?;
     lookup(target)?;
     run(&strings(&["gio", "open", target]))
+}
+
+/// Open `target` in its own named systemd scope when a systemd user manager is reachable, or invoke
+/// `fallback` when user systemd is unavailable or spawning `systemd-run` fails.
+///
+/// Account restriction denials ([`io::ErrorKind::PermissionDenied`]) are always enforced before any
+/// launch attempt and never fall back to `fallback`.
+///
+/// # Errors
+/// Returns [`io::ErrorKind::PermissionDenied`] when blocked by account restrictions, or whatever
+/// `fallback` reports if the scoped launch cannot run.
+pub fn open_target_or_fallback(target: &str, fallback: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
+    let policy = crate::restrictions::AccountRestrictions::load_current_user();
+    open_target_or_fallback_with_policy(
+        &policy,
+        user_systemd_available(),
+        target,
+        &default_app,
+        &mut spawn_here,
+        fallback,
+    )
+}
+
+fn open_target_or_fallback_with_policy(
+    policy: &crate::restrictions::AccountRestrictions,
+    systemd_available: bool,
+    target: &str,
+    lookup: Lookup<'_>,
+    run: Spawner<'_>,
+    fallback: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
+    check_open_target_policy_with(policy, target)?;
+    if systemd_available {
+        match open_target_with_policy(policy, target, lookup, run) {
+            Ok(()) => return Ok(()),
+            Err(err) if err.kind() == io::ErrorKind::PermissionDenied => return Err(err),
+            Err(_) => {}
+        }
+    }
+    fallback()
 }
 
 /// Say in a notice why something could not be opened, where no window can. It waits for the answer of the notices'
@@ -1059,6 +1174,17 @@ mod tests {
         assert_eq!(uri_scheme("file:///tmp/a.txt"), Some("file"));
         assert_eq!(uri_scheme("/tmp/a:b.txt"), None);
         assert_eq!(uri_scheme("1bad://x"), None);
+
+        let sd_dir = tempfile::tempdir().expect("tempdir");
+        let mut sd_env = HashMap::new();
+        sd_env.insert("XDG_RUNTIME_DIR".to_owned(), sd_dir.path().to_string_lossy().into_owned());
+        sd_env.insert("DBUS_SESSION_BUS_ADDRESS".to_owned(), "unix:path=/tmp/bus".to_owned());
+        assert!(!user_systemd_available_in(Some(&sd_env)));
+        std::fs::create_dir_all(sd_dir.path().join("systemd")).expect("mkdir systemd");
+        std::fs::write(sd_dir.path().join("systemd/private"), b"").expect("write private");
+        assert!(user_systemd_available_in(Some(&sd_env)));
+        sd_env.insert("DBUS_SESSION_BUS_ADDRESS".to_owned(), String::new());
+        assert!(!user_systemd_available_in(Some(&sd_env)));
     }
 
     #[test]
@@ -1436,7 +1562,12 @@ mod tests {
         let any = |_: &str| Ok(());
         let err = open_target_with_policy(&restricted, "file:///srv/private/doc.txt", &any, &mut record).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+        let err =
+            open_target_with_policy(&restricted, "file:///srv/private/doc%201.txt", &any, &mut record).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
         let err = open_target_with_policy(&restricted, "/run/media/guest/usb/file.txt", &any, &mut record).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+        let err = open_target_with_policy(&restricted, "/tmp/../srv/private/doc.txt", &any, &mut record).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
         let shortcut = Path::new("/srv/private/page.url");
         let err = open_shortcut_with_policy(&restricted, shortcut, &any, &mut record).unwrap_err();
@@ -1479,5 +1610,113 @@ mod tests {
         let err =
             copy_with("hello", &[], Some(bin_dir.path().as_os_str().to_owned()), Duration::from_secs(1)).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::NotFound);
+    }
+
+    #[test]
+    fn open_target_enforces_web_restrictions_and_never_falls_back_on_denied() {
+        use crate::restrictions::{AccountRestrictions, FileRestrictions, WebRestrictionMode};
+
+        let web_blocklist = AccountRestrictions {
+            enabled: true,
+            web_mode: WebRestrictionMode::Blocklist,
+            blocked_domains: vec!["blocked.example".to_owned()],
+            files: FileRestrictions { blocked_paths: vec!["/srv/private".to_owned()], ..Default::default() },
+            ..Default::default()
+        }
+        .sanitized();
+        let any = |_: &str| Ok(());
+
+        for systemd_avail in [true, false] {
+            for denied in [
+                "https://blocked.example/page",
+                "http://sub.blocked.example:8080/x",
+                r"https:\\blocked.example/",
+                r"https://blocked.example\@allowed.example/",
+                "https://1.2.3.4/ip",
+                "file:///srv/private/secret.txt",
+            ] {
+                let mut fallback_ran = false;
+                let mut spawn_ran = false;
+                let mut run_denied = |_: &[String]| {
+                    spawn_ran = true;
+                    Ok(())
+                };
+                let err = open_target_or_fallback_with_policy(
+                    &web_blocklist,
+                    systemd_avail,
+                    denied,
+                    &any,
+                    &mut run_denied,
+                    || {
+                        fallback_ran = true;
+                        Ok(())
+                    },
+                )
+                .unwrap_err();
+                assert_eq!(err.kind(), io::ErrorKind::PermissionDenied, "denied={denied} systemd={systemd_avail}");
+                assert!(!spawn_ran, "must not spawn for denied target {denied}");
+                assert!(!fallback_ran, "must never fall back for denied target {denied}");
+            }
+        }
+
+        let mut recorded: Vec<Vec<String>> = Vec::new();
+        let fb_count = std::cell::Cell::new(0_u32);
+        let mut run_ok = |argv: &[String]| {
+            recorded.push(argv.to_vec());
+            Ok(())
+        };
+        let inc = || {
+            fb_count.set(fb_count.get() + 1);
+            Ok(())
+        };
+        open_target_or_fallback_with_policy(&web_blocklist, true, "http://[::1]:8080/cb", &any, &mut run_ok, inc)
+            .expect("loopback ipv6 allowed");
+        assert_eq!(fb_count.get(), 0);
+        open_target_or_fallback_with_policy(&web_blocklist, false, "https://allowed.example/", &any, &mut run_ok, inc)
+            .expect("fallback runs when user systemd unavailable");
+        assert_eq!((fb_count.get(), recorded.len()), (1, 1));
+
+        let mut run_missing = |_: &[String]| Err(io::Error::new(io::ErrorKind::NotFound, "no systemd-run"));
+        open_target_or_fallback_with_policy(
+            &web_blocklist,
+            true,
+            "https://allowed.example/",
+            &any,
+            &mut run_missing,
+            inc,
+        )
+        .expect("fallback runs when systemd-run missing");
+        let mut run_denied = |_: &[String]| Err(io::Error::new(io::ErrorKind::PermissionDenied, "denied"));
+        let err = open_target_or_fallback_with_policy(
+            &web_blocklist,
+            true,
+            "https://allowed.example/",
+            &any,
+            &mut run_denied,
+            inc,
+        )
+        .unwrap_err();
+        assert_eq!((err.kind(), fb_count.get()), (io::ErrorKind::PermissionDenied, 2));
+
+        let block_all =
+            AccountRestrictions { enabled: true, web_mode: WebRestrictionMode::BlockAll, ..Default::default() };
+        assert_eq!(
+            check_open_target_policy_with(&block_all, "https://allowed.example/").unwrap_err().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+        assert!(check_open_target_policy_with(&block_all, "http://localhost:8080/").is_ok());
+
+        let allowlist = AccountRestrictions {
+            enabled: true,
+            web_mode: WebRestrictionMode::Allowlist,
+            allowed_domains: vec!["khanacademy.org".to_owned()],
+            ..Default::default()
+        }
+        .sanitized();
+        assert!(check_open_target_policy_with(&allowlist, "https://www.khanacademy.org/math").is_ok());
+        assert_eq!(
+            check_open_target_policy_with(&allowlist, "https://other.org/").unwrap_err().kind(),
+            io::ErrorKind::PermissionDenied
+        );
     }
 }

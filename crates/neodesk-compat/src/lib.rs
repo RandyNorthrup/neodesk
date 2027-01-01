@@ -1191,12 +1191,8 @@ fn scoped_command_for_manifest(
     env: &HashMap<String, String>,
 ) -> Result<Command, String> {
     let (prog, rest) = argv.split_first().ok_or_else(|| "empty launch command".to_owned())?;
-    let user_systemd_ready = env
-        .get("XDG_RUNTIME_DIR")
-        .filter(|v| !v.is_empty())
-        .is_some_and(|dir| Path::new(dir).join("systemd/private").exists())
-        && env.get("DBUS_SESSION_BUS_ADDRESS").is_some_and(|v| !v.is_empty())
-        && binary_in_path("systemd-run");
+    let user_systemd_ready =
+        neodesk_core::launching::user_systemd_available_in(Some(env)) && binary_in_path("systemd-run");
     let mut cmd = if !in_manifest_scope(manifest) && user_systemd_ready {
         let desktop_id = manifest_desktop_id(manifest);
         let mut sd = Command::new("systemd-run");

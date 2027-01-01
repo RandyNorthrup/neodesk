@@ -1264,9 +1264,11 @@ impl TerminalWindow {
                 if mods.contains(gdk::ModifierType::CONTROL_MASK)
                     && !mods.contains(gdk::ModifierType::SHIFT_MASK)
                     && !tab_r.drag_moved.get()
-                    && neodesk_core::launching::open_target(&url, &mut neodesk_core::launching::spawn_here).is_err()
                 {
-                    let _ = gio::AppInfo::launch_default_for_uri(&url, gio::AppLaunchContext::NONE);
+                    let _ = neodesk_core::launching::open_target_or_fallback(&url, || {
+                        gio::AppInfo::launch_default_for_uri(&url, gio::AppLaunchContext::NONE)
+                            .map_err(|e| std::io::Error::other(e.to_string()))
+                    });
                 }
                 return;
             }

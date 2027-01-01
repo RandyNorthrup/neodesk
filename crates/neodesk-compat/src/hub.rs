@@ -656,8 +656,16 @@ fn build_support_menu_button() -> gtk::MenuButton {
         let pop = popover.clone();
         b_index.connect_clicked(move |_| {
             pop.popdown();
-            let _ =
-                launching::open_target("https://randynorthrup.github.io/neodesk/#submit", &mut launching::spawn_here);
+            let url = "https://randynorthrup.github.io/neodesk/#submit";
+            let _ = launching::open_target_or_fallback(url, || {
+                Command::new("xdg-open")
+                    .arg(url)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn()
+                    .map(|_| ())
+            });
         });
     }
 
@@ -974,7 +982,7 @@ fn build_game_row(ctx: &HubCtx, game: &InstalledGame) -> gtk::Box {
         if let Some(ref id) = app_id_opt {
             let scope_id = format!("neodesk-win-{id}");
             let launch_argv = ["neodesk-compat".to_owned(), "--launch".to_owned(), id.clone()];
-            if launching::spawn_here_for_app(&scope_id, &launch_argv).is_err() {
+            if !launching::user_systemd_available() || launching::spawn_here_for_app(&scope_id, &launch_argv).is_err() {
                 window::open_mode(
                     &app_ref,
                     dirs_ref.clone(),
@@ -1078,7 +1086,9 @@ fn build_windows_app_row(ctx: &HubCtx, item: &AppManifest) -> gtk::Box {
         .unwrap_or_else(|| format!("neodesk-win-{}", item.app_id));
     launch_btn.connect_clicked(move |_| {
         let launch_argv = ["neodesk-compat".to_owned(), "--launch".to_owned(), app_id_launch.clone()];
-        if launching::spawn_here_for_app(&desktop_id_launch, &launch_argv).is_err() {
+        if !launching::user_systemd_available()
+            || launching::spawn_here_for_app(&desktop_id_launch, &launch_argv).is_err()
+        {
             window::open_mode(
                 &app_ref,
                 launch_dirs.clone(),
@@ -1134,7 +1144,7 @@ fn build_android_app_row(ctx: &HubCtx, app: crate::android::InstalledAndroidApp)
     launch_btn.connect_clicked(move |_| {
         let scope_id = format!("neodesk-android-{pkg_launch}");
         let launch_argv = ["neodesk-compat".to_owned(), "--launch-android".to_owned(), pkg_launch.clone()];
-        if launching::spawn_here_for_app(&scope_id, &launch_argv).is_err() {
+        if !launching::user_systemd_available() || launching::spawn_here_for_app(&scope_id, &launch_argv).is_err() {
             let pkg = pkg_launch.clone();
             std::thread::spawn(move || {
                 let _ = crate::android::launch_android_app(&pkg);

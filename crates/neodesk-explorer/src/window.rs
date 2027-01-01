@@ -1496,7 +1496,9 @@ impl Window {
                     window.open_with(&app, &files);
                 }
             }
-            dialogs::Chosen::Store => _ = launching::spawn_here_for_app("org.neodesk.AppStore", &["neodesk-store".to_owned()]),
+            dialogs::Chosen::Store => {
+                let _ = launching::spawn_here_for_app("org.neodesk.AppStore", &["neodesk-store".to_owned()]);
+            }
         });
     }
 
