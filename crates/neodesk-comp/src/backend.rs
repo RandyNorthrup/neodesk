@@ -405,13 +405,11 @@ pub fn run_headless(config: &CompConfig) -> Result<(), String> {
             state.should_quit = true;
             break;
         }
-        let mut need_flush = false;
         if !state.windows.is_empty() || !state.lock_surfaces.is_empty() {
             state.space.refresh();
             state.popups.cleanup();
             state.prune_closed_windows();
             state.flush_expired_pending_tile_locations();
-            need_flush = true;
         }
         let mut frame_wait: Option<Duration> = None;
         if state.needs_redraw || state.has_active_window_transitions() {
@@ -421,7 +419,6 @@ pub fn run_headless(config: &CompConfig) -> Result<(), String> {
                 state.needs_redraw = false;
                 last_frame = std::time::Instant::now();
                 send_headless_frames(&mut state);
-                need_flush = true;
             } else {
                 frame_wait = Some(crate::FRAME_INTERVAL.saturating_sub(elapsed));
             }
@@ -441,7 +438,6 @@ pub fn run_headless(config: &CompConfig) -> Result<(), String> {
                     "no capture renderer on headless backend",
                 );
             }
-            need_flush = true;
         }
         if !state.protocols.pending_screencopies.is_empty() {
             match ensure_software_renderer(&mut capture_renderer) {
@@ -460,11 +456,10 @@ pub fn run_headless(config: &CompConfig) -> Result<(), String> {
                     );
                 }
             }
-            need_flush = true;
         }
-        if need_flush {
-            let _ = display.borrow_mut().flush_clients();
-        }
+        // The control socket injects keys and pointer moves without any window or frame: nothing may wait here for the
+        // next thing that happens.
+        let _ = display.borrow_mut().flush_clients();
         let timeout = match (frame_wait, greeter_child.is_some()) {
             (Some(w), true) => Some(w.min(crate::FRAME_INTERVAL)),
             (Some(w), false) => Some(w),

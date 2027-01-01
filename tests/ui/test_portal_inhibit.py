@@ -277,10 +277,12 @@ class FakeLogind:
         self._context.invoke_full(GLib.PRIORITY_DEFAULT, emit)
         assert done.wait(timeout=3.0)
 
-    def block_inhibited(self) -> str:
+    def blocked_by_apps(self) -> str:
+        """What is blocked, without the power button that the desktop handles for the whole session (#447)."""
         with self._lock:
             self._reap_closed_locked()
-            return self._compute_block_inhibited()
+            what = self._compute_block_inhibited()
+        return ":".join(token for token in what.split(":") if token != "handle-power-key")
 
     def active_entries(self) -> list[tuple[str, str, str, str]]:
         with self._lock:
@@ -501,7 +503,7 @@ def test_portal_inhibit_screensaver_create_monitor_and_settings_power(tmp_path: 
                     CALL_TIMEOUT_MS,
                     None,
                 )
-                assert set(logind.block_inhibited().split(":")) == {"sleep", "idle"}
+                assert set(logind.blocked_by_apps().split(":")) == {"sleep", "idle"}
                 assert ("sleep:idle", "org.example.Copier", "Copying files", "block") in logind.active_entries()
 
                 session_bus.call_sync(
@@ -515,7 +517,7 @@ def test_portal_inhibit_screensaver_create_monitor_and_settings_power(tmp_path: 
                     CALL_TIMEOUT_MS,
                     None,
                 )
-                assert wait_for(lambda: logind.block_inhibited() == ""), "Request.Close did not release inhibitor fd"
+                assert wait_for(lambda: logind.blocked_by_apps() == ""), "Request.Close did not release inhibitor fd"
 
                 # 2. Portal Inhibit caller crash/disconnect automatically releases its logind fd.
                 ephemeral = _connect_bus(shell.env["DBUS_SESSION_BUS_ADDRESS"])
@@ -539,9 +541,9 @@ def test_portal_inhibit_screensaver_create_monitor_and_settings_power(tmp_path: 
                     CALL_TIMEOUT_MS,
                     None,
                 )
-                assert logind.block_inhibited() == "idle"
+                assert logind.blocked_by_apps() == "idle"
                 ephemeral.close_sync(None)
-                assert wait_for(lambda: logind.block_inhibited() == ""), "caller disconnect did not drop portal fd"
+                assert wait_for(lambda: logind.blocked_by_apps() == ""), "caller disconnect did not drop portal fd"
 
                 # 3. CreateMonitor succeeds, emits StateChanged on lock toggle, and honors QueryEndResponse/Close.
                 states_seen: list[dict[str, Any]] = []
@@ -704,7 +706,7 @@ def test_portal_inhibit_screensaver_create_monitor_and_settings_power(tmp_path: 
                     None,
                 ).unpack()
                 assert cookie > 0
-                assert logind.block_inhibited() == "idle"
+                assert logind.blocked_by_apps() == "idle"
                 assert ("idle", "VLC", "Playing video", "block") in logind.active_entries()
 
                 # SimulateUserActivity forwards NotifyUserActivity to neodesk-comp and GetActive returns False.
@@ -837,7 +839,7 @@ def test_portal_inhibit_screensaver_create_monitor_and_settings_power(tmp_path: 
                         CALL_TIMEOUT_MS,
                         None,
                     )
-                    assert wait_for(lambda: logind.block_inhibited() == ""), "UnInhibit did not drop inhibitor fd"
+                    assert wait_for(lambda: logind.blocked_by_apps() == ""), "UnInhibit did not drop inhibitor fd"
                     assert wait_for(lambda: not shell.showing("VLC", "label")), (
                         "Settings Power did not hide VLC after UnInhibit"
                     )
@@ -855,10 +857,10 @@ def test_portal_inhibit_screensaver_create_monitor_and_settings_power(tmp_path: 
                         None,
                     ).unpack()
                     assert legacy_cookie > 0
-                    assert logind.block_inhibited() == "idle"
+                    assert logind.blocked_by_apps() == "idle"
                 finally:
                     other_bus.close_sync(None)
-                assert wait_for(lambda: logind.block_inhibited() == ""), (
+                assert wait_for(lambda: logind.blocked_by_apps() == ""), (
                     "legacy /ScreenSaver disconnect did not drop inhibitor fd"
                 )
             finally:

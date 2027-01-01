@@ -176,4 +176,4 @@ def test_the_choices_reach_logind(tmp_path: Path) -> None:
         open_menu(shell)
         shell.click(left + 150, top + 60, "right")
         assert wait_for(lambda: menu_size(shell) is None), "a right click cancels"
-        assert len(logind_calls(address)) == 5, "nothing else reached logind"
+        assert len(action_calls(address)) == 5, "nothing else reached logind"

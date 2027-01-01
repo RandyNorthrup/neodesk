@@ -166,8 +166,10 @@ def test_edit_keeps_encoding_line_endings_and_permissions(tmp_path: Path) -> Non
     picture.write_bytes(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR")
 
     with _editor(tmp_path, exported, picture) as shell:
-        assert wait_for(lambda: "Cannot open \u201cpicture.png\u201d" in _visible_names(shell)), _visible_names(shell)
+        refused = "Cannot open \u201cpicture.png\u201d"
+        assert wait_for(lambda: refused in _visible_names(shell)), _visible_names(shell)
         shell.key("Return")
+        assert wait_for(lambda: refused not in _visible_names(shell)), _visible_names(shell)
         assert wait_for(lambda: "Plain Text  \u00b7  UTF-16 LE  \u00b7  CRLF" in _visible_names(shell))
         shell.type("x")
         shell.key("s", modifier="ctrl")

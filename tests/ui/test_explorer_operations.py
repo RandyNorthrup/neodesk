@@ -13,6 +13,7 @@ import contextlib
 import os
 import pwd
 import shutil
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -214,8 +215,14 @@ def test_two_gigabytes_in_five_thousand_files_are_copied_whole(tmp_path: Path) -
 
 
 def huge(home: Path) -> None:
-    """A file too large to copy before a cancel lands: sparse, so making it costs nothing."""
+    """A file too large to copy before a cancel lands: sparse, so making it costs nothing.
+
+    Btrfs copies a file of any size at once, by sharing its blocks, but not into a folder without copy-on-write. Where
+    there is no such thing, chattr only says so.
+    """
     (home / "Documents" / "dest").mkdir(parents=True, exist_ok=True)
+    nocow = ["/usr/bin/chattr", "+C", str(home / "Documents" / "dest")]
+    subprocess.run(nocow, check=False, capture_output=True)  # noqa: S603 - the test's own folder
     with (home / "Documents" / "huge.bin").open("wb") as out:
         out.truncate(HUGE_BYTES)
 

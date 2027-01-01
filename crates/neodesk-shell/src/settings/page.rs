@@ -1697,9 +1697,15 @@ impl Page {
     /// drops it regardless of GTK4's internal `GtkButton` gesture ordering.
     fn guard_destructive_button(&self, button: &gtk::Button) -> Rc<Cell<bool>> {
         let click_blocked = Rc::new(Cell::new(false));
+        self.guard_repeated_keys(button, &click_blocked);
+        Self::guard_early_clicks(button, &click_blocked);
+        click_blocked
+    }
+
+    fn guard_repeated_keys(&self, button: &gtk::Button, click_blocked: &Rc<Cell<bool>>) {
         let controller = gtk::EventControllerKey::new();
         controller.set_propagation_phase(gtk::PropagationPhase::Capture);
-        let (weak, blocked_key) = (Rc::downgrade(&self.inner), Rc::clone(&click_blocked));
+        let (weak, blocked_key) = (Rc::downgrade(&self.inner), Rc::clone(click_blocked));
         controller.connect_key_pressed(move |_, key, _, _| {
             blocked_key.set(false);
             let activates = matches!(
@@ -1712,11 +1718,13 @@ impl Page {
             glib::Propagation::Proceed
         });
         button.add_controller(controller);
+    }
 
+    fn guard_early_clicks(button: &gtk::Button, click_blocked: &Rc<Cell<bool>>) {
         let click_guard = gtk::GestureClick::new();
         click_guard.set_propagation_phase(gtk::PropagationPhase::Capture);
         let quiet_since = Cell::new(Instant::now());
-        let (btn_weak, blocked_ptr) = (button.downgrade(), Rc::clone(&click_blocked));
+        let (btn_weak, blocked_ptr) = (button.downgrade(), Rc::clone(click_blocked));
         click_guard.connect_pressed(move |gesture, _, _, _| {
             let double_click_ms = btn_weak
                 .upgrade()
@@ -1732,7 +1740,6 @@ impl Page {
             }
         });
         button.add_controller(click_guard);
-        click_blocked
     }
 
     /// Drop every map entry belonging to a removed dynamic control (and any nested group children).
@@ -2330,21 +2337,24 @@ impl Page {
             label => gtk::Button::with_label(label),
         };
         a11y::name(&button, &format!("{} {}", action.label, row.title), None);
-        let click_blocked = if action.destructive {
+        let click_blocked = Rc::new(Cell::new(false));
+        if action.destructive {
             button.add_css_class("settings-danger");
+            self.guard_repeated_keys(&button, &click_blocked);
+            // "Uninstall" only asks, so a click on it counts from the moment it is there.
+            if action.label != UNINSTALL {
+                Self::guard_early_clicks(&button, &click_blocked);
+            }
             if action.label == REALLY_UNINSTALL {
                 self.watch_confirm_button(&button);
             }
-            Some(self.guard_destructive_button(&button))
-        } else {
-            None
-        };
+        }
         let action_id = Rc::new(Cell::new(action.id));
         let last_submitted: Rc<RefCell<Option<String>>> = Rc::default();
         let Some(hint) = &action.text_hint else {
             let (page, id_cell) = (self.clone(), Rc::clone(&action_id));
             button.connect_clicked(move |_| {
-                if click_blocked.as_ref().is_some_and(|b| b.replace(false)) {
+                if click_blocked.replace(false) {
                     return;
                 }
                 let _ = page.row_action(id_cell.get(), String::new());
@@ -2371,7 +2381,7 @@ impl Page {
         let (page, field, id_cell, sent_btn) =
             (self.clone(), entry.clone(), Rc::clone(&action_id), Rc::clone(&last_submitted));
         button.connect_clicked(move |_| {
-            if click_blocked.as_ref().is_some_and(|b| b.replace(false)) {
+            if click_blocked.replace(false) {
                 return;
             }
             if !field.is_visible() {
