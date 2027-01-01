@@ -1392,6 +1392,192 @@ pub fn valid_service_unit(unit: &str) -> bool {
     first.is_ascii_alphanumeric() && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '@' | '.' | '_' | '-'))
 }
 
+/// Decode systemd `\xHH` hex escapes in a unit name into UTF-8 text.
+#[must_use]
+pub fn unescape_systemd_unit(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\\'
+            && i + 3 < bytes.len()
+            && bytes[i + 1] == b'x'
+            && let (Some(hi), Some(lo)) = (hex_nibble(bytes[i + 2]), hex_nibble(bytes[i + 3]))
+        {
+            out.push((hi << 4) | lo);
+            i += 4;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8(out).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
+}
+
+const fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn looks_like_reverse_dns(s: &str) -> bool {
+    let mut parts = s.split('.');
+    let Some(first) = parts.next() else { return false };
+    let Some(second) = parts.next() else { return false };
+    let has_third = parts.next().is_some();
+    has_third
+        && matches!(first, "org" | "com" | "net" | "io" | "dev" | "app" | "me" | "de" | "uk" | "eu" | "xyz")
+        && !second.is_empty()
+        && !s.contains(char::is_whitespace)
+}
+
+fn split_camel_and_separators(raw: &str) -> String {
+    let mut words: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    let chars: Vec<char> = raw.chars().collect();
+    for (idx, &ch) in chars.iter().enumerate() {
+        if matches!(ch, '-' | '_' | '.' | '/') {
+            if !cur.is_empty() {
+                words.push(std::mem::take(&mut cur));
+            }
+            continue;
+        }
+        if ch.is_ascii_uppercase() && !cur.is_empty() {
+            let prev_lower = chars.get(idx.wrapping_sub(1)).is_some_and(char::is_ascii_lowercase);
+            let next_lower = chars.get(idx + 1).is_some_and(char::is_ascii_lowercase);
+            if prev_lower || next_lower {
+                words.push(std::mem::take(&mut cur));
+            }
+        }
+        cur.push(ch);
+    }
+    if !cur.is_empty() {
+        words.push(cur);
+    }
+    words
+        .into_iter()
+        .map(|w| match w.to_ascii_lowercase().as_str() {
+            "gnome" => "GNOME".to_owned(),
+            "kde" => "KDE".to_owned(),
+            "dbus" => "D-Bus".to_owned(),
+            "xdg" => "XDG".to_owned(),
+            "gvfs" => "GVFS".to_owned(),
+            "cups" => "CUPS".to_owned(),
+            "ssh" => "SSH".to_owned(),
+            "sshd" => "OpenSSH Server".to_owned(),
+            "bluetooth" => "Bluetooth".to_owned(),
+            "pipewire" => "PipeWire".to_owned(),
+            "wireplumber" => "WirePlumber".to_owned(),
+            "neodesk" => "NeoDesk".to_owned(),
+            "atspi" | "a11y" => "Accessibility".to_owned(),
+            "usb" => "USB".to_owned(),
+            "ble" => "BLE".to_owned(),
+            "vr" => "VR".to_owned(),
+            "gpu" => "GPU".to_owned(),
+            "cpu" => "CPU".to_owned(),
+            "pkcs11" => "PKCS#11".to_owned(),
+            "wpa" => "WPA".to_owned(),
+            "dhcp" => "DHCP".to_owned(),
+            "dns" => "DNS".to_owned(),
+            "vpn" => "VPN".to_owned(),
+            "avahi" => "Avahi".to_owned(),
+            _ => {
+                let mut chars = w.chars();
+                match chars.next() {
+                    Some(first) if w.chars().all(|c| !c.is_ascii_uppercase()) => {
+                        format!("{}{}", first.to_ascii_uppercase(), chars.as_str())
+                    }
+                    _ => w,
+                }
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn humanize_reverse_dns(id: &str) -> String {
+    match id {
+        "org.a11y.atspi.Registry" => return "Accessibility Registry".to_owned(),
+        "org.a11y.Bus" => return "Accessibility Bus".to_owned(),
+        "org.freedesktop.portal.Desktop" => return "Desktop Portal".to_owned(),
+        "org.freedesktop.portal.Documents" => return "Document Portal".to_owned(),
+        "org.freedesktop.secrets" => return "Secret Storage Service".to_owned(),
+        "org.freedesktop.Notifications" => return "Desktop Notifications".to_owned(),
+        _ => {}
+    }
+    let last = id.rsplit('.').next().unwrap_or(id);
+    let cleaned = split_camel_and_separators(last);
+    if cleaned.is_empty() { id.to_owned() } else { cleaned }
+}
+
+/// Produce a human-readable service title from a systemd unit name and its `Description=`.
+///
+/// The raw `unit` remains available as technical detail on the secondary line.
+#[must_use]
+pub fn humanize_service_unit(unit: &str, description: &str) -> String {
+    let desc = description.trim();
+    if !desc.is_empty()
+        && desc != unit
+        && !desc.starts_with("dbus-:")
+        && !desc.starts_with('/')
+        && !desc.ends_with(".service")
+    {
+        if looks_like_reverse_dns(desc) {
+            return humanize_reverse_dns(desc);
+        }
+        return desc.to_owned();
+    }
+
+    let stem = unit.strip_suffix(".service").unwrap_or(unit);
+    let (base_raw, instance_raw) = stem.split_once('@').map_or((stem, None), |(b, i)| (b, Some(i)));
+    let base = unescape_systemd_unit(base_raw);
+
+    // Transient D-Bus-activated services: `dbus-:1.1008-org.a11y.atspi.Registry@0.service`
+    if let Some(after_dbus) = base.strip_prefix("dbus-:")
+        && let Some((_, bus_name)) = after_dbus.split_once('-')
+        && !bus_name.is_empty()
+    {
+        return if looks_like_reverse_dns(bus_name) {
+            humanize_reverse_dns(bus_name)
+        } else {
+            split_camel_and_separators(bus_name)
+        };
+    }
+
+    // XDG autostart / app-scoped units: `app-gnome\x2dkeyring\x2dsecrets@autostart.service`
+    if let Some(app_rest) = base.strip_prefix("app-") {
+        let cleaned = if looks_like_reverse_dns(app_rest) {
+            humanize_reverse_dns(app_rest)
+        } else {
+            split_camel_and_separators(app_rest)
+        };
+        if !cleaned.is_empty() {
+            return cleaned;
+        }
+    }
+
+    let title =
+        if looks_like_reverse_dns(&base) { humanize_reverse_dns(&base) } else { split_camel_and_separators(&base) };
+    if let Some(inst) = instance_raw {
+        let inst_clean = unescape_systemd_unit(inst);
+        if !inst_clean.is_empty() && inst_clean != "autostart" && !inst_clean.chars().all(|c| c.is_ascii_digit()) {
+            return format!("{title} ({inst_clean})");
+        }
+    }
+    if title.is_empty() { unit.to_owned() } else { title }
+}
+
+impl ServiceUnit {
+    /// Human-readable title for the Services list.
+    #[must_use]
+    pub fn display_name(&self) -> String {
+        humanize_service_unit(&self.unit, &self.description)
+    }
+}
+
 /// Parse output of `systemctl list-units --type=service --all --no-pager --no-legend --plain`.
 #[must_use]
 pub fn parse_systemctl_units(stdout: &str, scope: ServiceScope) -> Vec<ServiceUnit> {
@@ -1409,7 +1595,11 @@ pub fn parse_systemctl_units(stdout: &str, scope: ServiceScope) -> Vec<ServiceUn
         let Some(active) = rest_parts.next() else { continue };
         let Some(sub) = rest_parts.next() else { continue };
         let desc: Vec<&str> = rest_parts.collect();
-        if !unit.ends_with(".service") {
+        if !unit.ends_with(".service") || load == "not-found" {
+            continue;
+        }
+        // Skip dead leftover transient D-Bus activation units (`dbus-:1.<N>-...@0.service`).
+        if unit.starts_with("dbus-:") && active == "inactive" {
             continue;
         }
         units.push(ServiceUnit {
@@ -1421,7 +1611,9 @@ pub fn parse_systemctl_units(stdout: &str, scope: ServiceScope) -> Vec<ServiceUn
             scope,
         });
     }
-    units.sort_by(|a, b| a.unit.cmp(&b.unit));
+    units.sort_by(|a, b| {
+        a.display_name().to_lowercase().cmp(&b.display_name().to_lowercase()).then_with(|| a.unit.cmp(&b.unit))
+    });
     units
 }
 
@@ -1613,11 +1805,31 @@ mod tests {
     fn systemctl_parser_and_unit_validator_and_pid_guards_work() {
         let out = "bluetooth.service loaded active running Bluetooth service\n\
                    cups.service loaded inactive dead CUPS Scheduler\n\
+                   auto-cpufreq.service not-found inactive dead auto-cpufreq.service\n\
+                   dbus-:1.1008-org.a11y.atspi.Registry@0.service loaded inactive dead dbus-:1.1008-org.a11y.atspi.Registry@0.service\n\
+                   dbus-:1.21-org.a11y.atspi.Registry@0.service loaded active running dbus-:1.21-org.a11y.atspi.Registry@0.service\n\
+                   app-gnome\\x2dkeyring\\x2dsecrets@autostart.service loaded inactive dead Secret Storage Service\n\
                    dbus.socket loaded active listening D-Bus Socket\n";
         let units = parse_systemctl_units(out, ServiceScope::System);
-        assert_eq!(units.len(), 2);
-        assert_eq!(units[0].unit, "bluetooth.service");
-        assert_eq!(units[0].description, "Bluetooth service");
+        assert_eq!(units.len(), 4);
+        assert_eq!(units[0].display_name(), "Accessibility Registry");
+        assert_eq!(units[0].unit, "dbus-:1.21-org.a11y.atspi.Registry@0.service");
+        assert_eq!(units[1].display_name(), "Bluetooth service");
+        assert_eq!(units[1].unit, "bluetooth.service");
+        assert_eq!(units[2].display_name(), "CUPS Scheduler");
+        assert_eq!(units[3].display_name(), "Secret Storage Service");
+        assert_eq!(units[3].unit, r"app-gnome\x2dkeyring\x2dsecrets@autostart.service");
+
+        assert_eq!(unescape_systemd_unit(r"app-gnome\x2dkeyring\x2dsecrets"), "app-gnome-keyring-secrets");
+        assert_eq!(
+            humanize_service_unit(r"app-gnome\x2dkeyring\x2dsecrets@autostart.service", ""),
+            "GNOME Keyring Secrets"
+        );
+        assert_eq!(
+            humanize_service_unit("app-StreamController@autostart.service", "com.core447.StreamController"),
+            "Stream Controller"
+        );
+        assert_eq!(humanize_service_unit("wpa_supplicant@wlan0.service", ""), "WPA Supplicant (wlan0)");
 
         assert!(valid_service_unit("bluetooth.service"));
         assert!(valid_service_unit("getty@tty1.service"));
