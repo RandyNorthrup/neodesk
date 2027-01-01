@@ -1641,7 +1641,9 @@ pub fn certify_play_device(open_browser: bool, on_status: &dyn Fn(&str)) -> Resu
     }
     if open_browser {
         let mut run = |argv: &[String]| neodesk_core::launching::spawn_here(argv);
-        let _ = neodesk_core::launching::open_target(PLAY_CERTIFY_URL, &mut run);
+        if let Err(err) = neodesk_core::launching::open_target(PLAY_CERTIFY_URL, &mut run) {
+            neodesk_core::launching::tell_not_opened_in_background(err);
+        }
     }
     Ok(gsf_id)
 }

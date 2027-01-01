@@ -950,11 +950,13 @@ fn open_target_with_policy(
 /// Open `target` in its own named systemd scope when a systemd user manager is reachable, or invoke
 /// `fallback` when user systemd is unavailable or spawning `systemd-run` fails.
 ///
-/// Account restriction denials ([`io::ErrorKind::PermissionDenied`]) are always enforced before any
-/// launch attempt and never fall back to `fallback`.
+/// Account restriction denials ([`io::ErrorKind::PermissionDenied`]) and missing default handlers
+/// ([`io::ErrorKind::Unsupported`], [`io::ErrorKind::NotFound`]) are always enforced before any launch
+/// attempt and never fall back to `fallback`.
 ///
 /// # Errors
-/// Returns [`io::ErrorKind::PermissionDenied`] when blocked by account restrictions, or whatever
+/// Returns [`io::ErrorKind::PermissionDenied`] when blocked by account restrictions,
+/// [`io::ErrorKind::Unsupported`] when no installed app can open `target`, or whatever
 /// `fallback` reports if the scoped launch cannot run.
 pub fn open_target_or_fallback(target: &str, fallback: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
     let policy = crate::restrictions::AccountRestrictions::load_current_user();
@@ -980,9 +982,13 @@ fn open_target_or_fallback_with_policy(
     if systemd_available {
         match open_target_with_policy(policy, target, lookup, run) {
             Ok(()) => return Ok(()),
-            Err(err) if err.kind() == io::ErrorKind::PermissionDenied => return Err(err),
+            Err(err) if matches!(err.kind(), io::ErrorKind::PermissionDenied | io::ErrorKind::Unsupported) => {
+                return Err(err);
+            }
             Err(_) => {}
         }
+    } else {
+        lookup(target)?;
     }
     fallback()
 }
@@ -1013,6 +1019,15 @@ pub fn tell_not_opened(err: &io::Error) {
         DBUS_TIMEOUT_MS,
         gio::Cancellable::NONE,
     );
+}
+
+/// Post [`tell_not_opened`] on a short background thread so GTK click handlers never stall waiting on D-Bus.
+pub fn tell_not_opened_in_background(err: io::Error) {
+    if let Err(spawn_err) =
+        std::thread::Builder::new().name("neodesk-open-notice".to_owned()).spawn(move || tell_not_opened(&err))
+    {
+        glib::g_warning!("neodesk-core", "could not post open-failed notice: {spawn_err}");
+    }
 }
 
 /// Put `text` on the clipboard.
@@ -1718,5 +1733,35 @@ mod tests {
             check_open_target_policy_with(&allowlist, "https://other.org/").unwrap_err().kind(),
             io::ErrorKind::PermissionDenied
         );
+    }
+
+    #[test]
+    fn open_target_or_fallback_reports_missing_app_without_falling_back() {
+        let policy = crate::restrictions::AccountRestrictions::default();
+        let no_app = |target: &str| {
+            Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                format!("No installed app can open \u{201c}{target}\u{201d}."),
+            ))
+        };
+        let mut run_unused = |_: &[String]| Ok(());
+        let fb_count = std::cell::Cell::new(0_u32);
+        for systemd_avail in [true, false] {
+            let err = open_target_or_fallback_with_policy(
+                &policy,
+                systemd_avail,
+                "https://example.com/",
+                &no_app,
+                &mut run_unused,
+                || {
+                    fb_count.set(fb_count.get() + 1);
+                    Ok(())
+                },
+            )
+            .unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::Unsupported);
+            assert!(err.to_string().contains("No installed app can open"), "{err}");
+            assert_eq!(fb_count.get(), 0, "must not fall back when no app is installed (systemd={systemd_avail})");
+        }
     }
 }

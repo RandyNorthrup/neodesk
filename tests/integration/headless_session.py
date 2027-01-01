@@ -23,7 +23,7 @@ SYSTEMD_RUN = '#!/bin/sh\nwhile [ "$1" != "--" ]; do shift; done; shift\nexec "$
 
 BUILD_ENV = dict(os.environ)  # read at import, before tests point HOME at a temporary folder (rustup reads it)
 BUILD_TIMEOUT_S = 1800
-PROGRAMS = ("neodesk", "neodesk-comp", "neodesk-shell", "neodesk-bar", "neodesk-indexer")
+PROGRAMS = ("neodesk", "neodesk-comp", "neodesk-shell", "neodesk-bar", "neodesk-indexer", "neodesk-terminal")
 
 
 @functools.cache
