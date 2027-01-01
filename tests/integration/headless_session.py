@@ -3,6 +3,7 @@
 
 """A private session of the real NeoDesk compositor without a screen, for tests that run NeoDesk's programs in it."""
 
+import functools
 import json
 import os
 import shutil
@@ -20,37 +21,29 @@ ROOT = Path(__file__).resolve().parents[2]
 # What the compositor starts shortcuts with. There is no service manager here, so this only starts the program.
 SYSTEMD_RUN = '#!/bin/sh\nwhile [ "$1" != "--" ]; do shift; done; shift\nexec "$@"\n'
 
-_REQUIRED_BINS = ("neodesk", "neodesk-comp", "neodesk-shell", "neodesk-bar", "neodesk-indexer")
+BUILD_ENV = dict(os.environ)  # read at import, before tests point HOME at a temporary folder (rustup reads it)
+BUILD_TIMEOUT_S = 1800
+PROGRAMS = ("neodesk", "neodesk-comp", "neodesk-shell", "neodesk-bar", "neodesk-indexer")
 
 
-def _find_bin(name: str) -> str | None:
-    """The newest build of a program, else the installed one."""
-    built = [path for path in (cargo_target.release() / name, cargo_target.debug() / name) if path.is_file()]
-    if built:
-        return str(max(built, key=lambda path: path.stat().st_mtime))
-    return shutil.which(name, path="/usr/bin")
-
-
-def _ensure_binaries() -> None:
-    missing = [name for name in _REQUIRED_BINS if _find_bin(name) is None]
-    if not missing:
-        return
-    cargo = shutil.which("cargo") or "cargo"
-    argv = [cargo, "build", "--locked", "--bins"]
-    for pkg in missing:
-        argv.extend(["-p", pkg])
-    subprocess.run(argv, cwd=ROOT, check=True, capture_output=True, timeout=1800)  # noqa: S603
+@functools.cache
+def _built() -> Path:
+    """The folder with the programs as the sources are now. A build from before would pass for a change it never saw."""
+    packages = [argument for program in PROGRAMS for argument in ("-p", program)]
+    subprocess.run(  # noqa: S603 - cargo building this repository
+        [cargo_target.CARGO, "build", "--quiet", "--locked", "--bins", *packages],
+        cwd=ROOT,
+        env=BUILD_ENV,
+        check=True,
+        timeout=BUILD_TIMEOUT_S,
+    )
+    return cargo_target.debug()
 
 
 def binary(name: str) -> str:
-    """The path of a NeoDesk program (built first if there is none)."""
-    found = _find_bin(name)
-    if found is None:
-        _ensure_binaries()
-        found = _find_bin(name)
-    if found is not None:
-        return found
-    raise FileNotFoundError(name)
+    """The path of one of ``PROGRAMS``, built from the sources as they are now."""
+    assert name in PROGRAMS, name
+    return str(_built() / name)
 
 
 def wait_path(path: Path, timeout_s: float = 8.0) -> bool:
