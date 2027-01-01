@@ -35,8 +35,7 @@ The time of the last change of a file cannot be set here, so a file counts as
 "modified" when that time is later in the source than at the destination, not
 when it is another one. With /SEC the access rights themselves are compared.
 
-No file is encrypted here, so /EFSRAW has nothing to do. Wine does not store
-that a file has no archive attribute, so /M and /A-:A do not take it away.
+No file is encrypted here, so /EFSRAW has nothing to do.
 
 ---
 diff --git a/configure.ac b/configure.ac
@@ -3056,7 +3055,7 @@ new file mode 100644
 index 0000000..cc9a81c
 --- /dev/null
 +++ b/programs/robocopy/tests/robocopy.c
-@@ -0,0 +1,1859 @@
+@@ -0,0 +1,1858 @@
 +/*
 + * Tests of robocopy
 + *
@@ -3523,7 +3522,6 @@ index 0000000..cc9a81c
 +    {
 +        const char *options, *path;
 +        DWORD attributes;
-+        BOOL todo; /* Wine does not store that a file has no archive attribute */
 +    }
 +    tests[] =
 +    {
@@ -3533,15 +3531,15 @@ index 0000000..cc9a81c
 +        { "/E", "dst\\sub\\tweak.txt", FILE_ATTRIBUTE_ARCHIVE | FILE_ATTRIBUTE_READONLY },
 +        { "/E /IT", "dst\\sub\\tweak.txt", FILE_ATTRIBUTE_ARCHIVE },
 +        { "/E", "src\\a.txt", FILE_ATTRIBUTE_ARCHIVE },
-+        { "/E /M", "src\\a.txt", FILE_ATTRIBUTE_NORMAL, TRUE },
-+        { "/E /M", "src\\ro.txt", FILE_ATTRIBUTE_READONLY, TRUE },
++        { "/E /M", "src\\a.txt", FILE_ATTRIBUTE_NORMAL },
++        { "/E /M", "src\\ro.txt", FILE_ATTRIBUTE_READONLY },
 +        { "/E /M", "src\\same.txt", FILE_ATTRIBUTE_ARCHIVE }, /* it is not copied */
 +        { "/E /M", "dst\\a.txt", FILE_ATTRIBUTE_ARCHIVE },
 +        { "/E /A+:R", "dst\\a.txt", FILE_ATTRIBUTE_ARCHIVE | FILE_ATTRIBUTE_READONLY },
 +        { "/E /A+:R", "dst\\same.txt", FILE_ATTRIBUTE_ARCHIVE },
 +        { "/E /A+:R", "src\\a.txt", FILE_ATTRIBUTE_ARCHIVE },
-+        { "/E /A-:A", "dst\\a.txt", FILE_ATTRIBUTE_NORMAL, TRUE },
-+        { "/E /A-:A", "dst\\hid.txt", FILE_ATTRIBUTE_HIDDEN, TRUE },
++        { "/E /A-:A", "dst\\a.txt", FILE_ATTRIBUTE_NORMAL },
++        { "/E /A-:A", "dst\\hid.txt", FILE_ATTRIBUTE_HIDDEN },
 +        { "/E /A-:RH", "dst\\hid.txt", FILE_ATTRIBUTE_ARCHIVE },
 +        { "/E /A-:RH", "dst\\ro.txt", FILE_ATTRIBUTE_ARCHIVE },
 +    };
@@ -3559,7 +3557,7 @@ index 0000000..cc9a81c
 +            ok(ret == 3, "exit code %lu\n", ret);
 +        }
 +        ret = GetFileAttributesA(path_of("", tests[i].path));
-+        todo_wine_if(tests[i].todo) ok(ret == tests[i].attributes, "attributes %#lx\n", ret);
++        ok(ret == tests[i].attributes, "attributes %#lx\n", ret);
 +        winetest_pop_context();
 +    }
 +}

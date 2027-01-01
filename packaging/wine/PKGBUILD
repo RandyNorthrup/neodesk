@@ -314,6 +314,7 @@ PY
 		128-win32-dpi-and-d3dkmt-priority.patch \
 		129-msi-installed-folders.patch \
 		130-win32-unix-symlinks.patch \
+		131-win32-archive-and-dir-readonly.patch \
 		132-win32u-window-metrics.patch \
 		134-user32-message-boxes.patch \
 		136-win32u-release-follows-press.patch; do
