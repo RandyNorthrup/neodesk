@@ -22,233 +22,24 @@ import datetime as dt
 import json
 import os
 import platform
-import shutil
 import signal
-import socket
 import subprocess
 import sys
-import tempfile
 import time
 from pathlib import Path
-from typing import Any, Self
+from typing import Any
 
 import pytest
+
+from tests.integration.headless_session import HeadlessSession, binary, comp_ipc, wait_command
 
 ROOT = Path(__file__).resolve().parents[2]
 REPORT = ROOT / "reports" / "chaos-recovery.json"
 
 
-_REQUIRED_BINS = ("neodesk", "neodesk-comp", "neodesk-shell", "neodesk-bar", "neodesk-indexer")
-
-
-def _find_bin(name: str) -> str | None:
-    for candidate in (ROOT / "target" / "release" / name, ROOT / "target" / "debug" / name, Path("/usr/bin") / name):
-        if candidate.is_file() and os.access(candidate, os.X_OK):
-            return str(candidate)
-    return None
-
-
-def _ensure_binaries() -> None:
-    missing = [name for name in _REQUIRED_BINS if _find_bin(name) is None]
-    if not missing:
-        return
-    cargo = shutil.which("cargo") or "cargo"
-    argv = [cargo, "build", "--locked", "--bins"]
-    for pkg in missing:
-        argv.extend(["-p", pkg])
-    subprocess.run(argv, cwd=ROOT, check=True, capture_output=True, timeout=1800)  # noqa: S603
-
-
-def _bin(name: str) -> str:
-    found = _find_bin(name)
-    if found is None:
-        _ensure_binaries()
-        found = _find_bin(name)
-    if found is not None:
-        return found
-    raise FileNotFoundError(name)
-
-
-def _wait_path(path: Path, timeout_s: float = 8.0) -> bool:
-    deadline = time.monotonic() + timeout_s
-    while time.monotonic() < deadline:
-        if path.exists():
-            return True
-        time.sleep(0.05)
-    return False
-
-
-def _wait_cmd(args: list[str], env: dict[str, str], timeout_s: float = 10.0) -> tuple[bool, str]:
-    deadline = time.monotonic() + timeout_s
-    last = ""
-    while time.monotonic() < deadline:
-        proc = subprocess.run(  # noqa: S603 - fixed local NeoDesk binary paths only
-            args, env=env, capture_output=True, text=True, check=False, timeout=5
-        )
-        if proc.returncode == 0:
-            return True, proc.stdout.strip()
-        last = (proc.stdout + proc.stderr).strip()
-        time.sleep(0.1)
-    return False, last
-
-
-def _comp_ipc(sock_path: Path, payload: dict[str, Any]) -> dict[str, Any]:
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
-        conn.settimeout(3.0)
-        conn.connect(str(sock_path))
-        conn.sendall((json.dumps(payload) + "\n").encode("utf-8"))
-        data = b""
-        while b"\n" not in data:
-            chunk = conn.recv(65536)
-            if not chunk:
-                break
-            data += chunk
-    parsed: dict[str, Any] = json.loads(data.decode("utf-8").splitlines()[0])
-    return parsed
-
-
-class _IsolatedSession:
-    """Private headless ``neodesk-comp`` + private ``dbus-daemon`` session (never touches live desktop)."""
-
-    def __init__(self, initial_config: str | None = None) -> None:
-        self._tmp = tempfile.TemporaryDirectory(prefix="nd-chaos-", dir="/tmp")
-        self.root = Path(self._tmp.name)
-        self.home = self.root / "home"
-        self.rt = self.root / "rt"
-        self.cfg = self.root / "cfg"
-        self.state = self.root / "state"
-        self.data = self.root / "data"
-        self.cache = self.root / "cache"
-        for directory in (self.home, self.rt, self.cfg / "neodesk", self.state, self.data, self.cache):
-            directory.mkdir(parents=True, exist_ok=True)
-        if initial_config is not None:
-            (self.cfg / "neodesk" / "config.toml").write_text(initial_config, encoding="utf-8")
-        (self.home / "sample.txt").write_text("chaos drill sample\n", encoding="utf-8")
-        self.rt.chmod(0o700)
-        self.procs: list[subprocess.Popen[bytes]] = []
-        self.dbus_proc: subprocess.Popen[bytes] | None = None
-        self.comp_proc: subprocess.Popen[bytes] | None = None
-        self.wayland = "wayland-chaos"
-        self.comp_sock = self.rt / "neodesk-comp.sock"
-        self.events_sock = self.rt / "neodesk-comp-events.sock"
-        self.env = os.environ.copy()
-        self.env.update(
-            {
-                "HOME": str(self.home),
-                "XDG_RUNTIME_DIR": str(self.rt),
-                "XDG_CONFIG_HOME": str(self.cfg),
-                "XDG_STATE_HOME": str(self.state),
-                "XDG_DATA_HOME": str(self.data),
-                "XDG_CACHE_HOME": str(self.cache),
-                "WAYLAND_DISPLAY": self.wayland,
-                "NEODESK_COMP_SOCKET": str(self.comp_sock),
-                "NEODESK_COMP_EVENTS_SOCKET": str(self.events_sock),
-            }
-        )
-        self.env.pop("HYPRLAND_INSTANCE_SIGNATURE", None)
-        if not Path("/dev/dri/renderD128").exists():
-            self.env.setdefault("GSK_RENDERER", "cairo")
-            self.env.setdefault("LIBGL_ALWAYS_SOFTWARE", "1")
-
-    def start_dbus(self) -> None:
-        dbus_bin = shutil.which("dbus-daemon") or "/usr/bin/dbus-daemon"
-        addr = f"unix:path={self.rt / 'bus'}"
-        conf = self.rt / "bus.conf"
-        conf.write_text(
-            '<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"\n'
-            ' "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">\n'
-            "<busconfig>\n"
-            "  <type>session</type>\n"
-            f"  <listen>{addr}</listen>\n"
-            '  <policy context="default">\n'
-            '    <allow send_destination="*" eavesdrop="true"/>\n'
-            '    <allow eavesdrop="true"/>\n'
-            '    <allow own="*"/>\n'
-            "  </policy>\n"
-            "</busconfig>\n",
-            encoding="utf-8",
-        )
-        dbus_env = {k: v for k, v in self.env.items() if k not in {"WAYLAND_DISPLAY", "DISPLAY"}}
-        self.dbus_proc = subprocess.Popen(  # noqa: S603 - fixed dbus-daemon binary
-            [dbus_bin, f"--config-file={conf}", "--nofork"],
-            env=dbus_env,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        assert _wait_path(self.rt / "bus", 5.0), "isolated dbus-daemon failed to start"
-        self.env["DBUS_SESSION_BUS_ADDRESS"] = addr
-
-    def start_comp(self) -> None:
-        self.comp_proc = subprocess.Popen(  # noqa: S603 - fixed local neodesk-comp binary
-            [
-                _bin("neodesk-comp"),
-                "--headless",
-                "--socket",
-                self.wayland,
-                "--ipc-socket",
-                str(self.comp_sock),
-                "--events-socket",
-                str(self.events_sock),
-            ],
-            env=self.env,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        assert _wait_path(self.rt / self.wayland, 8.0), "headless neodesk-comp failed to open Wayland socket"
-        assert _wait_path(self.comp_sock, 8.0), "headless neodesk-comp failed to open IPC socket"
-
-    def _log_path(self, tag: str) -> Path:
-        return self.root / f"{tag}.log"
-
-    def read_log(self, tag: str) -> str:
-        p = self._log_path(tag)
-        return p.read_text(encoding="utf-8", errors="replace").strip() if p.is_file() else ""
-
-    def spawn(self, args: list[str], tag: str | None = None) -> subprocess.Popen[bytes]:
-        if tag is not None:
-            log_file = self._log_path(tag).open("wb")
-            try:
-                proc = subprocess.Popen(  # noqa: S603 - fixed local NeoDesk daemon binary
-                    args, env=self.env, stdout=log_file, stderr=subprocess.STDOUT
-                )
-            finally:
-                log_file.close()
-        else:
-            proc = subprocess.Popen(  # noqa: S603 - fixed local NeoDesk daemon binary
-                args, env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
-            )
-        self.procs.append(proc)
-        return proc
-
-    def close(self) -> None:
-        for proc in [*self.procs, self.comp_proc, self.dbus_proc]:
-            if proc is not None and proc.poll() is None:
-                proc.terminate()
-        for proc in [*self.procs, self.comp_proc, self.dbus_proc]:
-            if proc is not None:
-                try:
-                    proc.wait(timeout=3.0)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    proc.wait(timeout=2.0)
-        self._tmp.cleanup()
-
-    def __enter__(self) -> Self:
-        try:
-            self.start_dbus()
-            self.start_comp()
-        except Exception:
-            self.close()
-            raise
-        return self
-
-    def __exit__(self, *_exc: object) -> None:
-        self.close()
-
-
 def _drill_corrupt_config(neodesk: str, shell_bin: str) -> dict[str, Any]:
     started = time.monotonic()
-    with _IsolatedSession() as sess:
+    with HeadlessSession() as sess:
         cfg_file = sess.cfg / "neodesk" / "config.toml"
         cfg_file.write_text("[appearance\nbroken = !!!\n", encoding="utf-8")
         check = subprocess.run(  # noqa: S603 - fixed local neodesk binary
@@ -256,7 +47,7 @@ def _drill_corrupt_config(neodesk: str, shell_bin: str) -> dict[str, Any]:
         )
         assert check.returncode != 0, "corrupt config must be rejected by `neodesk config check`"
         shell = sess.spawn([shell_bin])
-        ok, out = _wait_cmd([neodesk, "ping"], sess.env, timeout_s=12.0)
+        ok, out = wait_command([neodesk, "ping"], sess.env, timeout_s=12.0)
         assert ok, f"neodesk-shell failed to boot on corrupt config: {out}"
         assert shell.poll() is None
     return {
@@ -269,12 +60,12 @@ def _drill_corrupt_config(neodesk: str, shell_bin: str) -> dict[str, Any]:
 
 def _drill_sigkill_restart(neodesk: str, shell_bin: str, bar_bin: str, indexer_bin: str) -> dict[str, Any]:
     started = time.monotonic()
-    with _IsolatedSession(initial_config="[bar]\nenabled = true\n") as sess:
+    with HeadlessSession(initial_config="[bar]\nenabled = true\n") as sess:
         shell = sess.spawn([shell_bin], tag="shell1")
         bar = sess.spawn([bar_bin], tag="bar1")
         indexer = sess.spawn([indexer_bin, "serve"], tag="indexer1")
-        assert _wait_cmd([neodesk, "ping"], sess.env, timeout_s=12.0)[0]
-        assert _wait_cmd([neodesk, "indexer", "status"], sess.env, timeout_s=10.0)[0]
+        assert wait_command([neodesk, "ping"], sess.env, timeout_s=12.0)[0]
+        assert wait_command([neodesk, "indexer", "status"], sess.env, timeout_s=10.0)[0]
         time.sleep(0.5)
         assert bar.poll() is None, f"neodesk-bar exited prematurely ({bar.poll()}): {sess.read_log('bar1')}"
 
@@ -285,8 +76,8 @@ def _drill_sigkill_restart(neodesk: str, shell_bin: str, bar_bin: str, indexer_b
         shell2 = sess.spawn([shell_bin], tag="shell2")
         bar2 = sess.spawn([bar_bin], tag="bar2")
         indexer2 = sess.spawn([indexer_bin, "serve"], tag="indexer2")
-        ok_ping, out_ping = _wait_cmd([neodesk, "ping"], sess.env, timeout_s=12.0)
-        ok_idx, out_idx = _wait_cmd([neodesk, "indexer", "status"], sess.env, timeout_s=10.0)
+        ok_ping, out_ping = wait_command([neodesk, "ping"], sess.env, timeout_s=12.0)
+        ok_idx, out_idx = wait_command([neodesk, "indexer", "status"], sess.env, timeout_s=10.0)
         time.sleep(0.5)
         assert ok_ping, f"shell failed to recover after SIGKILL: {out_ping} | {sess.read_log('shell2')}"
         assert ok_idx, f"indexer failed to recover after SIGKILL: {out_idx} | {sess.read_log('indexer2')}"
@@ -303,16 +94,16 @@ def _drill_sigkill_restart(neodesk: str, shell_bin: str, bar_bin: str, indexer_b
 
 def _drill_dbus_loss(neodesk: str, shell_bin: str) -> dict[str, Any]:
     started = time.monotonic()
-    with _IsolatedSession() as sess:
+    with HeadlessSession() as sess:
         shell = sess.spawn([shell_bin])
-        assert _wait_cmd([neodesk, "ping"], sess.env, timeout_s=12.0)[0]
+        assert wait_command([neodesk, "ping"], sess.env, timeout_s=12.0)[0]
         assert sess.dbus_proc is not None
         os.kill(sess.dbus_proc.pid, signal.SIGKILL)
         sess.dbus_proc.wait(timeout=5.0)
         time.sleep(0.5)
         assert sess.comp_proc is not None
         assert sess.comp_proc.poll() is None, "compositor died on D-Bus loss"
-        resp = _comp_ipc(sess.comp_sock, {"cmd": "monitors"})
+        resp = comp_ipc(sess.comp_sock, {"cmd": "monitors"})
         assert resp.get("status") == "monitors", f"compositor IPC failed after D-Bus loss: {resp}"
         assert len(resp.get("monitors", [])) >= 1
         if shell.poll() is None:
@@ -321,7 +112,7 @@ def _drill_dbus_loss(neodesk: str, shell_bin: str) -> dict[str, Any]:
         (sess.rt / "bus").unlink(missing_ok=True)
         sess.start_dbus()
         shell2 = sess.spawn([shell_bin])
-        ok_ping, out_ping = _wait_cmd([neodesk, "ping"], sess.env, timeout_s=12.0)
+        ok_ping, out_ping = wait_command([neodesk, "ping"], sess.env, timeout_s=12.0)
         assert ok_ping, f"shell failed to reconnect after D-Bus restart: {out_ping}"
         assert shell2.poll() is None
     return {
@@ -334,12 +125,12 @@ def _drill_dbus_loss(neodesk: str, shell_bin: str) -> dict[str, Any]:
 
 def _drill_workspace_ipc_churn() -> dict[str, Any]:
     started = time.monotonic()
-    with _IsolatedSession() as sess:
+    with HeadlessSession() as sess:
         for ws in ("1", "2", "3", "4", "2", "1"):
-            resp = _comp_ipc(sess.comp_sock, {"cmd": "switch_workspace", "workspace": ws})
+            resp = comp_ipc(sess.comp_sock, {"cmd": "switch_workspace", "workspace": ws})
             assert resp.get("status") == "ok", f"workspace switch {ws} failed: {resp}"
-        monitors = _comp_ipc(sess.comp_sock, {"cmd": "monitors"})
-        workspaces = _comp_ipc(sess.comp_sock, {"cmd": "workspaces"})
+        monitors = comp_ipc(sess.comp_sock, {"cmd": "monitors"})
+        workspaces = comp_ipc(sess.comp_sock, {"cmd": "workspaces"})
         assert monitors.get("status") == "monitors"
         assert workspaces.get("status") == "workspaces"
         assert sess.comp_proc is not None
@@ -354,10 +145,10 @@ def _drill_workspace_ipc_churn() -> dict[str, Any]:
 
 def run_chaos_drills() -> list[dict[str, Any]]:
     """Execute all 4 automated chaos drills and return structured results."""
-    neodesk = _bin("neodesk")
-    shell_bin = _bin("neodesk-shell")
-    bar_bin = _bin("neodesk-bar")
-    indexer_bin = _bin("neodesk-indexer")
+    neodesk = binary("neodesk")
+    shell_bin = binary("neodesk-shell")
+    bar_bin = binary("neodesk-bar")
+    indexer_bin = binary("neodesk-indexer")
     return [
         _drill_corrupt_config(neodesk, shell_bin),
         _drill_sigkill_restart(neodesk, shell_bin, bar_bin, indexer_bin),

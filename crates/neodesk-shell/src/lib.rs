@@ -24,6 +24,7 @@ pub mod launcher;
 pub mod media;
 pub mod memory;
 pub mod night_light;
+pub mod not_responding;
 pub mod notifications;
 pub mod osd;
 pub mod overview;

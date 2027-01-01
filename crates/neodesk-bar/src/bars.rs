@@ -360,6 +360,8 @@ impl Bars {
                     CompEvent::LockChanged { .. }
                     | CompEvent::GameModeChanged { .. }
                     | CompEvent::EscapePressed
+                    | CompEvent::WindowNotResponding { .. }
+                    | CompEvent::WindowResponding { .. }
                     | CompEvent::WindowSwitching { address: None }
                     | CompEvent::WindowGeometryChanged { .. } => {}
                 }

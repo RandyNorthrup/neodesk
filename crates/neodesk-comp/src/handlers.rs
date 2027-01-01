@@ -71,7 +71,7 @@ use smithay::wayland::shell::wlr_layer::{
 use smithay::wayland::shell::xdg::decoration::XdgDecorationHandler;
 use smithay::wayland::shell::xdg::dialog::{ToplevelDialogHint, XdgDialogHandler};
 use smithay::wayland::shell::xdg::{
-    PopupSurface, PositionerState, ToplevelSurface, XdgShellHandler, XdgShellState, XdgToplevelSurfaceData,
+    PopupSurface, PositionerState, ShellClient, ToplevelSurface, XdgShellHandler, XdgShellState, XdgToplevelSurfaceData,
 };
 use smithay::wayland::shm::{ShmHandler, ShmState};
 use smithay::wayland::text_input::{TextInputActivation, TextInputSeat};
@@ -390,6 +390,10 @@ impl XdgShellHandler for NeoDeskComp {
     fn reposition_request(&mut self, surface: PopupSurface, positioner: PositionerState, token: u32) {
         self.constrain_popup(&surface, positioner);
         surface.send_repositioned(token);
+    }
+
+    fn client_pong(&mut self, client: ShellClient) {
+        self.shell_client_answered(&client);
     }
 
     fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {

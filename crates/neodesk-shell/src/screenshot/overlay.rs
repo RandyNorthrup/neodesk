@@ -530,6 +530,12 @@ impl Overlay {
         });
         surface.window.add_controller(keys);
         let weak = Rc::downgrade(&self.0);
+        layer::on_close(&surface.window, move || {
+            if let Some(overlay) = upgrade(&weak) {
+                overlay.cancel();
+            }
+        });
+        let weak = Rc::downgrade(&self.0);
         leave_on_switching(&surface.window, move || {
             if let Some(overlay) = upgrade(&weak) {
                 overlay.cancel();

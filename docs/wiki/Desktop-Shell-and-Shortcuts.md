@@ -69,7 +69,8 @@ Press `Super+Space` (`neodesk launcher`) to launch apps, jump to open windows, s
 | `Super + Tab` / `F3` (`XF86LaunchA`) | `neodesk switcher` | Toggle Window Switcher with live thumbnails |
 | `Super + Return` / `Super + Q` | `neodesk terminal` | Open native frosted-glass Terminal (`Ctrl+Shift+P` for PowerShell 7) |
 | `Super + E` / `Super + F` | `neodesk explorer` | Open Dual-Pane File Explorer |
-| `Super + C` | `@close-focused` | Close focused window cleanly (repeating within 6 s safely escalates hung single-window apps to `SIGTERM` / `SIGKILL`) |
+| `Alt + F4` | `@close-window` | Close what has the keyboard, a window or an overlay such as Start or Task Manager. With nothing to close, open the Power Menu. Windows apps get the key themselves, as some of them use it in their own way |
+| `Super + C` | `@close-focused` | Close what has the keyboard. An app that does not answer within 5 seconds is not ended by itself: NeoDesk asks whether to wait for it or to close it |
 | `Super + L` | `@lock-session` | Lock session immediately (`neodesk-lock`) |
 | `Super + Shift + E` | `@exit-session` | Log out of NeoDesk session |
 | `Super + G` | `neodesk game-mode toggle` | Toggle NeoDesk Game Mode (VRR, direct scanout, low latency, OLED empty-screen blackout + OSD) |

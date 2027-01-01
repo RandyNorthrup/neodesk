@@ -18,6 +18,7 @@ use std::time::Duration;
 use neodesk_core::compositor::neodesk::{Reply, Request};
 use smithay::reexports::calloop::generic::Generic;
 use smithay::reexports::calloop::{Interest, LoopHandle, Mode, PostAction};
+use smithay::reexports::rustix::net::sockopt::socket_peercred;
 
 use crate::state::NeoDeskComp;
 
@@ -90,7 +91,7 @@ pub fn register_sockets(
                 let _ = stream.set_read_timeout(Some(CLIENT_IO_TIMEOUT));
                 let request = read_request(&mut stream);
                 let reply = match request {
-                    Ok(Request::Ping) => state.handle_request(Request::Ping),
+                    Ok(Request::Ping) => state.handle_request(Request::Ping, None),
                     Ok(req @ (Request::CaptureWindow { .. } | Request::CaptureWorkspace { .. })) => {
                         accept_pending_subscribers(&events_for_control, state);
                         state.queue_file_capture(req, stream);
@@ -100,7 +101,7 @@ pub fn register_sockets(
                         // Drain pending event subscribers right before mutating/query commands so a
                         // client connecting to the events socket just before a command never misses it.
                         accept_pending_subscribers(&events_for_control, state);
-                        state.handle_request(req)
+                        state.handle_request(req, socket_peercred(&stream).ok().map(|peer| peer.pid))
                     }
                     Err(message) => Reply::Error { message },
                 };

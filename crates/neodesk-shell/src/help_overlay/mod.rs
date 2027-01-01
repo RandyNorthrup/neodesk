@@ -221,6 +221,7 @@ pub fn format_keycap(raw: &str) -> String {
 pub fn categorize_shortcut(shortcut: &Shortcut) -> Category {
     match &shortcut.action {
         Action::CloseFocused
+        | Action::CloseWindow
         | Action::MinimiseFocused
         | Action::ToggleFullscreen
         | Action::SwitchWindows { .. }

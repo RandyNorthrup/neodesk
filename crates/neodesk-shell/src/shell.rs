@@ -43,6 +43,7 @@ use crate::latency::{self, Latency};
 use crate::launcher::window::Launcher;
 use crate::media::MediaManager;
 use crate::night_light::NightLightManager;
+use crate::not_responding;
 use crate::notifications::NotificationDaemon;
 use crate::osd::actions as osd_actions;
 use crate::osd::card::Osd;
@@ -129,14 +130,18 @@ fn text_arg(args: &Map<String, Value>, key: &str) -> String {
     args.get(key).and_then(Value::as_str).unwrap_or_default().to_owned()
 }
 
-fn follow_dock_windows(dock: &Dock, hyprland: Option<&neodesk_services::compositor::Hyprland>) {
-    if let Some(comp) =
-        neodesk_services::compositor::NeoDeskClient::of_session("dock running apps will not update live")
-    {
-        dock.follow_neodesk_comp(&comp);
+/// Show the open windows in `dock`. Returns the connection to NeoDesk's own compositor, if the session runs on it.
+fn follow_dock_windows(
+    dock: &Dock,
+    hyprland: Option<&neodesk_services::compositor::Hyprland>,
+) -> Option<neodesk_services::compositor::NeoDeskClient> {
+    let comp = neodesk_services::compositor::NeoDeskClient::of_session("dock running apps will not update live");
+    if let Some(comp) = &comp {
+        dock.follow_neodesk_comp(comp);
     } else if let Some(hyprland) = hyprland {
         dock.follow_windows(hyprland); // the open apps, and windows asked to be minimised
     }
+    comp
 }
 
 fn set_surface_animations(launcher: &Launcher, snap: &SnapZones, osd: Option<&Osd>, full: bool) {
@@ -221,7 +226,7 @@ struct Surfaces {
     sight: neodesk_services::compositor::sight::Sight,
     apps: Apps,
     applied: RefCell<Config>,
-    /// The prompt Settings' agents and its keep-or-revert question ask with.
+    /// The prompt Settings' agents and its keep-or-revert question ask with, and the one about an app that hangs.
     prompt: Prompt,
     /// Settings' overlay (made once the desktop is up, or by the first request for it or question).
     settings: OnceCell<Option<Settings>>,
@@ -390,7 +395,10 @@ impl Shell {
         crate::memory::settle_when_windows_hide();
         dock.set_pins(&resolve_pins(&cfg.dock, &apps.current().installed, dirs));
         dock.follow_installed_apps(&apps);
-        follow_dock_windows(&dock, hyprland.as_ref());
+        let prompt = Prompt::new();
+        if let Some(comp) = follow_dock_windows(&dock, hyprland.as_ref()) {
+            not_responding::follow(&comp, &prompt, &apps);
+        }
         let sight = neodesk_services::compositor::sight::Sight::follow(hyprland);
         dock.follow_sight(sight.clone());
         wallpaper.follow_sight(sight.clone());
@@ -426,7 +434,7 @@ impl Shell {
             sight,
             apps,
             applied: RefCell::new(cfg.clone()),
-            prompt: Prompt::new(),
+            prompt,
             settings: OnceCell::new(),
             settings_thread,
             task_manager: OnceCell::new(),

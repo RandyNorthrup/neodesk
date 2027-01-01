@@ -303,6 +303,11 @@ pub enum Request {
         /// Window handle (`Window::address`).
         address: String,
     },
+    /// End the program of a window that does not respond, as the user decided. What is not saved in it is lost.
+    EndProgram {
+        /// Window handle (`Window::address`).
+        address: String,
+    },
     /// Switch active workspace (`"1"`..`"9"` or named) on `monitor` (or the focused monitor when `None`).
     SwitchWorkspace {
         /// Target workspace name.
@@ -491,6 +496,17 @@ pub enum Event {
     /// A toplevel window closed.
     WindowClosed {
         /// Closed window handle.
+        address: String,
+    },
+    /// The app of a window hangs: it has not answered since it was asked to close the window. Sent again when it is
+    /// asked again.
+    WindowNotResponding {
+        /// The window.
+        window: WireWindow,
+    },
+    /// The app of a window that did not respond does again.
+    WindowResponding {
+        /// Window handle (`WireWindow::address`).
         address: String,
     },
     /// A tiled window's target compositor geometry changed (split, close, seam drag, or bar resize).

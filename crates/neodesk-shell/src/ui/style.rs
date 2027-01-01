@@ -20,6 +20,10 @@ window.neodesk-surface { background: transparent; }
   background: rgba(255, 255, 255, 0.08);
 }
 .neodesk-tile label { font-size: 12px; }
+.neodesk-glass button.destructive-action {
+  background: rgba(232, 115, 124, 0.22); border-color: rgba(232, 115, 124, 0.45);
+}
+.neodesk-glass button.destructive-action:hover { background: rgba(232, 115, 124, 0.36); }
 .neodesk-glass .neodesk-chip { border-radius: 999px; padding: 4px 12px; font-size: 12px; background: transparent; }
 .neodesk-glass .neodesk-chip:checked { font-weight: bold; }
 .neodesk-menu { border-radius: 14px; padding: 6px; }

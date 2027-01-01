@@ -30,8 +30,10 @@ use smithay::input::keyboard::{FilterResult, Keycode};
 use smithay::input::pointer::{ButtonEvent, CursorIcon, CursorImageStatus, MotionEvent};
 use smithay::input::{Seat, SeatHandler, SeatState};
 use smithay::output::{Mode as OutputMode, Output, PhysicalProperties, Scale, Subpixel};
+use smithay::reexports::calloop::generic::Generic;
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
-use smithay::reexports::calloop::{LoopHandle, LoopSignal};
+use smithay::reexports::calloop::{Interest, LoopHandle, LoopSignal, Mode as Poll, PostAction};
+use smithay::reexports::rustix::process::{Pid, PidfdFlags, pidfd_open};
 use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
 use smithay::reexports::wayland_server::backend::{ClientData, ClientId, DisconnectReason, GlobalId};
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
@@ -86,6 +88,7 @@ use smithay::wayland::xwayland_shell::XWaylandShellState;
 use smithay::xwayland::{X11Surface, X11Wm};
 
 use crate::backend::later;
+use crate::closing::Answer;
 use crate::effects::{EffectsState, WindowTransition};
 use crate::protocols::ProtocolState;
 
@@ -215,10 +218,8 @@ pub struct ManagedWindow {
     pub auxiliary_tiny: bool,
     /// Surface buffer mapping lifecycle (handles Wayland null-buffer unmap/remap cleanly).
     pub mapping: SurfaceMappingState,
-    /// Number of consecutive close requests sent to this window within `FORCE_CLOSE_WINDOW`.
-    pub close_attempts: u8,
-    /// Timestamp of the last close request (`Super+c` / IPC `close_window`) for stuck-app escalation.
-    pub close_requested_at: Option<Instant>,
+    /// Whether the app answered when it was asked to close the window.
+    pub answer: Answer,
     /// Synchronized target location held until the client commits the matching resized buffer.
     pub pending_tile_loc: Option<PendingTileLocation>,
     /// Assigned tiled cell in global logical coordinates (`None` for floating/auxiliary windows).
@@ -1002,6 +1003,8 @@ pub struct NeoDeskComp {
     pub switching: Option<crate::switching::Switching>,
     /// Keys that are down and that no app was told about (a shortcut's): it is not told when they are let go either.
     kept_keys: HashSet<Keycode>,
+    /// Keys that programs hold down with `inject_key`, and which program (`#425`).
+    injected_keys: HashMap<Keycode, Pid>,
     /// Keys pressed after the window switcher was told to choose: they go to the window it switches to.
     pub(crate) waiting_keys: Vec<crate::switching::WaitingKey>,
     /// Atomic session lock state — stays `Locked` even if the lock client disconnects abnormally.
@@ -1192,6 +1195,7 @@ impl NeoDeskComp {
             next_focus_rank: 1,
             switching: None,
             kept_keys: HashSet::new(),
+            injected_keys: HashMap::new(),
             waiting_keys: Vec::new(),
             lock_status: SessionLockState::Unlocked,
             lock_surfaces: HashMap::new(),
@@ -2322,8 +2326,7 @@ impl NeoDeskComp {
             } else {
                 SurfaceMappingState::PendingInitialBuffer
             },
-            close_attempts: 0,
-            close_requested_at: None,
+            answer: Answer::default(),
             pending_tile_loc: None,
             tile_rect: None,
             modal_dialog: false,
@@ -2379,8 +2382,7 @@ impl NeoDeskComp {
                 self.windows[idx].stable_id = handle.identifier();
                 self.windows[idx].foreign_handle = Some(handle);
                 self.windows[idx].mapping = SurfaceMappingState::Mapped;
-                self.windows[idx].close_attempts = 0;
-                self.windows[idx].close_requested_at = None;
+                self.windows[idx].answer = Answer::default();
                 self.windows[idx].workspace.clone_from(&self.active_workspace);
                 let win = self.windows[idx].window.clone();
                 self.space.map_element(win, (0, 0), true);
@@ -2408,8 +2410,7 @@ impl NeoDeskComp {
             let win = self.windows[idx].window.clone();
             let handle = self.windows[idx].foreign_handle.take();
             self.windows[idx].mapping = SurfaceMappingState::Unmapped;
-            self.windows[idx].close_attempts = 0;
-            self.windows[idx].close_requested_at = None;
+            self.windows[idx].answer = Answer::default();
             self.space.unmap_elem(&win);
             if let Some(h) = handle {
                 self.foreign_toplevel_list_state.remove_toplevel(&h);
@@ -2713,7 +2714,7 @@ impl NeoDeskComp {
 
     /// Handle one typed IPC [`Request`] and return its [`Reply`].
     #[allow(clippy::too_many_lines)] // top-level IPC request dispatch table
-    pub fn handle_request(&mut self, request: Request) -> Reply {
+    pub fn handle_request(&mut self, request: Request, from: Option<Pid>) -> Reply {
         if !matches!(request, Request::Ping) && (!self.windows.is_empty() || !self.lock_surfaces.is_empty()) {
             self.prune_closed_windows();
         }
@@ -2785,6 +2786,10 @@ impl NeoDeskComp {
                     Reply::Error { message: format!("unknown window '{address}'") }
                 }
             }
+            Request::EndProgram { address } => match self.end_program_of(&address) {
+                Ok(()) => Reply::Ok,
+                Err(message) => Reply::Error { message },
+            },
             Request::SwitchWorkspace { workspace, monitor } => {
                 if workspace.trim().is_empty() {
                     return Reply::Error { message: "workspace name cannot be empty".to_owned() };
@@ -2841,7 +2846,7 @@ impl NeoDeskComp {
                 Ok(()) => Reply::Ok,
                 Err(message) => Reply::Error { message },
             },
-            Request::InjectKey { keycode, pressed } => match self.inject_key(keycode, pressed) {
+            Request::InjectKey { keycode, pressed } => match self.inject_key(keycode, pressed, from) {
                 Ok(()) => Reply::Ok,
                 Err(message) => Reply::Error { message },
             },
@@ -3234,6 +3239,9 @@ impl NeoDeskComp {
             return;
         };
         let kept = self.kept_keys.remove(&keycode) && key_state == KeyState::Released;
+        if key_state == KeyState::Released {
+            self.injected_keys.remove(&keycode); // whoever pressed it
+        }
         let (mut cancel_drag, mut switch_now) = (false, false);
         let taken = keyboard.input::<(), _>(self, keycode, key_state, serial, time, |comp, mods, keysym| {
             let sym = keysym.modified_sym();
@@ -3308,12 +3316,10 @@ impl NeoDeskComp {
                 comp.drop_keyboard_focus();
             } else if !switcher_goes_on && is_super_key && !comp.super_chord_dirty {
                 let tap_mods = m | Modifiers::SUPER;
-                if comp.try_shortcut(tap_mods, &name, true)
-                    || (name.eq_ignore_ascii_case("Super_R") && comp.try_shortcut(tap_mods, "Super_L", true))
-                {
-                    return FilterResult::Intercept(());
-                }
+                let _ = comp.try_shortcut(tap_mods, &name, true)
+                    || (name.eq_ignore_ascii_case("Super_R") && comp.try_shortcut(tap_mods, "Super_L", true));
             }
+            // A release goes where its press went: an app that is not told about it thinks that the key is held (#424)
             if kept { FilterResult::Intercept(()) } else { FilterResult::Forward }
         });
         if taken.is_some() && key_state == KeyState::Pressed {
@@ -3328,16 +3334,19 @@ impl NeoDeskComp {
     }
 
     /// Inject a system-wide Linux evdev key press or release into the live compositor keyboard pipeline
-    /// (shortcuts, media/volume keys, and focused native Wayland/XWayland clients). Refused while locked.
+    /// (shortcuts, media/volume keys, and focused native Wayland/XWayland clients). Refused while locked, except for
+    /// the release of a key pressed before. A key that the program `from` has not released when it ends is released
+    /// then.
     ///
     /// # Errors
     /// Returns an error if the session is locked, the evdev keycode is out of range, or the seat has no keyboard.
-    pub fn inject_key(&mut self, keycode: u32, pressed: bool) -> Result<(), String> {
-        if self.is_locked() {
-            return Err("session is locked".to_owned());
-        }
+    pub fn inject_key(&mut self, keycode: u32, pressed: bool, from: Option<Pid>) -> Result<(), String> {
         if keycode == 0 || keycode > 767 {
             return Err(format!("invalid evdev keycode {keycode}"));
+        }
+        let key = Keycode::new(keycode + 8);
+        if self.is_locked() && (pressed || !self.injected_keys.contains_key(&key)) {
+            return Err("session is locked".to_owned());
         }
         if self.seat.get_keyboard().is_none() {
             return Err("compositor seat has no keyboard".to_owned());
@@ -3345,7 +3354,14 @@ impl NeoDeskComp {
         self.notify_user_activity();
         let time = InputTime::now();
         let state = if pressed { KeyState::Pressed } else { KeyState::Released };
-        self.dispatch_keyboard_key(Keycode::new(keycode + 8), state, time, false, |_| {});
+        let held = self.seat.get_keyboard().is_some_and(|keyboard| keyboard.pressed_keys().contains(&key));
+        self.dispatch_keyboard_key(key, state, time, false, |_| {});
+        if pressed
+            && !held
+            && let Some(from) = from
+        {
+            self.hold_until_program_ends(key, from);
+        }
         if let Some(addr) = self.focused_window_address()
             && let Some(window) = self.find_window_by_handle(&addr).map(|w| w.window.clone())
         {
@@ -3353,6 +3369,32 @@ impl NeoDeskComp {
         }
         self.needs_redraw = true;
         Ok(())
+    }
+
+    /// Release `key` when the program `from`, which holds it down, ends without doing so.
+    fn hold_until_program_ends(&mut self, key: Keycode, from: Pid) {
+        let watched = self.injected_keys.values().any(|&program| program == from);
+        self.injected_keys.insert(key, from);
+        if watched {
+            return;
+        }
+        let ended = pidfd_open(from, PidfdFlags::NONBLOCK).map(|program| {
+            self.loop_handle.insert_source(Generic::new(program, Interest::READ, Poll::Level), move |_, _, comp| {
+                comp.release_keys_of(from);
+                Ok(PostAction::Remove)
+            })
+        });
+        if !matches!(ended, Ok(Ok(_))) {
+            self.release_keys_of(from); // it has ended already
+        }
+    }
+
+    fn release_keys_of(&mut self, program: Pid) {
+        let left: Vec<Keycode> =
+            self.injected_keys.iter().filter(|&(_, &by)| by == program).map(|(&key, _)| key).collect();
+        for key in left {
+            self.dispatch_keyboard_key(key, KeyState::Released, InputTime::now(), false, |_| {});
+        }
     }
 
     /// Inject one Unicode scalar value into the currently focused window (evdev for ASCII/Enter/Tab,
@@ -3633,7 +3675,7 @@ impl NeoDeskComp {
         matches!(self.lock_status, SessionLockState::Locked)
     }
 
-    fn client_pid_for(&self, m: &ManagedWindow) -> Option<u32> {
+    pub(crate) fn client_pid_for(&self, m: &ManagedWindow) -> Option<u32> {
         if let Some(x11) = m.window.x11_surface() {
             return x11.pid();
         }
@@ -4108,64 +4150,6 @@ impl NeoDeskComp {
             managed.workspace.clone_from(&self.active_workspace);
         }
         self.focus_window_by_address(address)
-    }
-
-    /// Ask a window to close cleanly via `xdg_toplevel.close` or X11 `WM_DELETE_WINDOW`.
-    ///
-    /// If the client ignores polite close (e.g. hung/frozen app or broken runtime) and the user
-    /// presses close again within 6 seconds on the same window, escalates cleanly to `SIGTERM`
-    /// (attempt 2) and `SIGKILL` (attempt 3+) when that PID does not own any other open window.
-    pub fn close_window_by_address(&mut self, address: &str) -> bool {
-        const FORCE_CLOSE_WINDOW: Duration = Duration::from_secs(6);
-        let Some(idx) = self.windows.iter().position(|w| w.address == address && !w.is_unmapped()) else {
-            return false;
-        };
-        let now = Instant::now();
-        let reset = self.windows[idx]
-            .close_requested_at
-            .is_none_or(|prev| now.saturating_duration_since(prev) > FORCE_CLOSE_WINDOW);
-        let attempts = if reset { 1 } else { self.windows[idx].close_attempts.saturating_add(1) };
-        self.windows[idx].close_attempts = attempts;
-        self.windows[idx].close_requested_at = Some(now);
-
-        if let Some(toplevel) = self.windows[idx].window.toplevel() {
-            toplevel.send_close();
-        } else if let Some(x11) = self.windows[idx].window.x11_surface() {
-            let _ = x11.close();
-        }
-
-        if attempts >= 2
-            && let Some(pid) = self.client_pid_for(&self.windows[idx])
-            && pid > 1
-            && pid != std::process::id()
-        {
-            let shared_window_pid = self
-                .windows
-                .iter()
-                .enumerate()
-                .any(|(i, other)| i != idx && !other.is_unmapped() && self.client_pid_for(other) == Some(pid));
-            let owns_layer_surface = self.outputs.iter().any(|output| {
-                layer_map_for_output(output).layers().any(|layer| {
-                    self.display_handle
-                        .get_client(layer.wl_surface().id())
-                        .ok()
-                        .and_then(|c| c.get_credentials(&self.display_handle).ok())
-                        .and_then(|creds| u32::try_from(creds.pid).ok())
-                        == Some(pid)
-                })
-            });
-            if !shared_window_pid
-                && !owns_layer_surface
-                && let Ok(raw_pid) = i32::try_from(pid)
-            {
-                let sig =
-                    if attempts == 2 { nix::sys::signal::Signal::SIGTERM } else { nix::sys::signal::Signal::SIGKILL };
-                crate::log_line(&format!("force-closing unresponsive window {address} (pid {pid}, {sig:?})"));
-                let _ = nix::sys::signal::kill(nix::unistd::Pid::from_raw(raw_pid), sig);
-            }
-        }
-        self.needs_redraw = true;
-        true
     }
 
     /// Show `workspace` on the focused monitor: if another monitor already displays `workspace`, swap the two
@@ -5470,7 +5454,9 @@ impl NeoDeskComp {
         else {
             return false;
         };
-        if matches!(action, Action::SwitchWindows { .. }) && self.switcher_goes_on() {
+        if matches!(action, Action::SwitchWindows { .. }) && self.switcher_goes_on()
+            || action == Action::CloseWindow && self.windows_app_gets_close_key()
+        {
             return false;
         }
         crate::log_line(&format!("shortcut {id}: {}", action.to_spec()));
@@ -5488,8 +5474,11 @@ impl NeoDeskComp {
                 }
             }
             Action::CloseFocused => {
-                if let Some(addr) = self.focused_window_address() {
-                    self.close_window_by_address(&addr);
+                self.close_what_has_the_keyboard();
+            }
+            Action::CloseWindow => {
+                if !self.close_what_has_the_keyboard() {
+                    self.spawn_client(&["neodesk".to_owned(), "power-menu".to_owned()]);
                 }
             }
             Action::ToggleFullscreen => {

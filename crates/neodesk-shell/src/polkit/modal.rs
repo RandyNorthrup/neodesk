@@ -69,6 +69,11 @@ impl PolkitModal {
             glib::Propagation::Proceed
         });
         modal.window.add_controller(keys);
+        let on_cancel = Rc::clone(&modal.callbacks.on_cancel);
+        modal.window.connect_close_request(move |_| {
+            on_cancel(); // closed with the keyboard, like any window: the surface itself stays for the next request
+            glib::Propagation::Stop
+        });
         let focus_widgets = Rc::clone(&modal.widgets);
         modal.window.connect_is_active_notify(move |win| {
             if win.is_active()

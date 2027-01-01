@@ -4547,6 +4547,8 @@ struct OverlayFocusClient {
     pointer_focus: Option<wayland_client::backend::ObjectId>,
     configured: Vec<(wayland_client::backend::ObjectId, u32)>,
     keys: Vec<(u32, u32)>,
+    /// The compositor closed an overlay.
+    closed: bool,
 }
 
 impl Dispatch<wl_registry::WlRegistry, ()> for OverlayFocusClient {
@@ -4671,6 +4673,8 @@ impl Dispatch<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, ()> for OverlayFocusCli
         if let zwlr_layer_surface_v1::Event::Configure { serial, .. } = event {
             layer.ack_configure(serial);
             state.configured.push((layer.id(), serial));
+        } else if matches!(event, zwlr_layer_surface_v1::Event::Closed) {
+            state.closed = true;
         }
     }
 }
@@ -6115,6 +6119,10 @@ struct InjectKeyClient {
     keyboard: Option<wl_keyboard::WlKeyboard>,
     lock_mgr: Option<ext_session_lock_manager_v1::ExtSessionLockManagerV1>,
     keys: Vec<(u32, u32)>,
+    /// The keys that were down when a window got the keyboard the last time.
+    held: Vec<u32>,
+    /// How often one of its windows was asked to close.
+    asked_to_close: u32,
     locked: bool,
 }
 
@@ -6217,13 +6225,16 @@ impl Dispatch<xdg_surface::XdgSurface, ()> for InjectKeyClient {
 }
 impl Dispatch<xdg_toplevel::XdgToplevel, ()> for InjectKeyClient {
     fn event(
-        _: &mut Self,
+        state: &mut Self,
         _: &xdg_toplevel::XdgToplevel,
-        _: xdg_toplevel::Event,
+        event: xdg_toplevel::Event,
         (): &(),
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
+        if matches!(event, xdg_toplevel::Event::Close) {
+            state.asked_to_close += 1;
+        }
     }
 }
 impl Dispatch<wl_seat::WlSeat, ()> for InjectKeyClient {
@@ -6252,8 +6263,14 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for InjectKeyClient {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let wl_keyboard::Event::Key { key, state: wayland_client::WEnum::Value(ks), .. } = event {
-            state.keys.push((key, u32::from(ks)));
+        match event {
+            wl_keyboard::Event::Key { key, state: wayland_client::WEnum::Value(ks), .. } => {
+                state.keys.push((key, u32::from(ks)));
+            }
+            wl_keyboard::Event::Enter { keys, .. } => {
+                state.held = keys.as_chunks().0.iter().map(|key| u32::from_ne_bytes(*key)).collect();
+            }
+            _ => {}
         }
     }
 }
@@ -6347,11 +6364,14 @@ fn inject_key_and_unicode_drive_shortcuts_focused_clients_and_respect_lock() -> 
     let (_, active_ws) = client.workspaces()?;
     assert_eq!(active_ws, "2", "Super+2 via InjectKey must switch active workspace to 2");
 
-    // 4. Atomic session lock strictly blocks BOTH InjectKey and InjectUnicode.
+    // 4. Atomic session lock strictly blocks BOTH InjectKey and InjectUnicode. Only a key pressed before can be let go.
+    client.inject_key(30, true)?;
     let lock_mgr = st.lock_mgr.as_ref().ok_or("missing ext_session_lock_manager_v1")?.clone();
     let lock = lock_mgr.lock(&qh, ());
     queue.roundtrip(&mut st)?;
     assert!(st.locked, "session lock must engage");
+    client.inject_key(30, false)?;
+    assert!(client.inject_key(30, false).is_err(), "it is no longer pressed");
     assert!(client.inject_key(30, true).is_err(), "inject_key must be refused while locked");
     assert!(client.inject_unicode(u32::from('x')).is_err(), "inject_unicode must be refused while locked");
     lock.unlock_and_destroy();
@@ -6372,6 +6392,7 @@ mod switch_keys {
     pub const F: u32 = 33;
     pub const SHIFT: u32 = 42;
     pub const ALT: u32 = 56;
+    pub const F4: u32 = 62;
     pub const RIGHT: u32 = 106;
 }
 
@@ -6384,6 +6405,8 @@ struct SwitchRig {
     queue: EventQueue<InjectKeyClient>,
     st: InjectKeyClient,
     display: PathBuf,
+    /// Where programs ask the compositor for something.
+    control: PathBuf,
     /// Pixels for the windows, shared between them.
     pixels: tempfile::NamedTempFile,
     _dir: tempfile::TempDir,
@@ -6428,7 +6451,7 @@ impl SwitchRig {
         let events = UnixStream::connect(&events_sock)?;
         events.set_read_timeout(Some(Duration::from_secs(2)))?;
         let client = NeoDeskComp::new(&control_sock);
-        Ok(Self { guard, client, events, queue, st, display, pixels, _dir: dir })
+        Ok(Self { guard, client, events, queue, st, display, control: control_sock, pixels, _dir: dir })
     }
 
     /// The active window's title.
@@ -6486,6 +6509,143 @@ impl SwitchRig {
         assert!(self.guard.child.wait()?.success());
         Ok(told)
     }
+}
+
+/// The Windows key opens Start when it is let go. The app that was told of the press is told of that too (#424).
+#[test]
+fn no_app_thinks_that_the_windows_key_is_held_after_a_tap() -> TestResult {
+    const SUPER: u32 = 125;
+
+    let mut rig = SwitchRig::new("wayland-neodesk-super-tap")?;
+    rig.tap(SUPER)?;
+    assert_eq!(rig.keys_of_the_windows()?, [(SUPER, 1), (SUPER, 0)]);
+    assert_eq!(rig.with_alt(&[switch_keys::TAB])?, "B");
+    rig.keys_of_the_windows()?;
+    assert!(rig.st.held.is_empty(), "the next window is told that these are down: {:?}", rig.st.held);
+    rig.finish()?;
+    Ok(())
+}
+
+/// A program that presses a key and ends, or crashes, before it lets go of it (#425).
+#[test]
+fn a_key_is_let_go_when_the_program_that_pressed_it_ends() -> TestResult {
+    const KEY_A: u32 = 30;
+    const SOCKET_VAR: &str = "NEODESK_TEST_PRESSES_A_AT";
+    if let Some(socket) = std::env::var_os(SOCKET_VAR) {
+        return Ok(NeoDeskComp::new(Path::new(&socket)).inject_key(KEY_A, true)?); // this is that program
+    }
+
+    let mut rig = SwitchRig::new("wayland-neodesk-key-of-ended-program")?;
+    let program = Command::new(std::env::current_exe()?)
+        .args(["--exact", "a_key_is_let_go_when_the_program_that_pressed_it_ends"])
+        .env(SOCKET_VAR, &rig.control)
+        .stdout(Stdio::null())
+        .status()?;
+    assert!(program.success());
+    let mut got = Vec::new();
+    let until = Instant::now() + Duration::from_secs(5);
+    while got.len() < 2 && Instant::now() < until {
+        got.extend(rig.keys_of_the_windows()?);
+    }
+    assert_eq!(got, [(KEY_A, 1), (KEY_A, 0)]);
+    rig.finish()?;
+    Ok(())
+}
+
+#[test]
+fn alt_f4_closes_what_has_the_keyboard() -> TestResult {
+    use switch_keys::F4;
+
+    let mut rig = SwitchRig::new("wayland-neodesk-alt-f4")?;
+    let mut overlay = DesktopOverlay::open(&rig, "neodesk-launcher")?;
+    rig.with_alt(&[F4])?;
+    overlay.keys()?;
+    assert!(overlay.st.closed, "an overlay goes first: it has the keyboard");
+    rig.queue.roundtrip(&mut rig.st)?;
+    assert_eq!(rig.st.asked_to_close, 0, "the window under it stays");
+    overlay.close()?;
+
+    assert_eq!(rig.with_alt(&[F4])?, "C", "the app decides: a window with unsaved work may stay");
+    rig.queue.roundtrip(&mut rig.st)?;
+    assert_eq!(rig.st.asked_to_close, 1);
+    rig.finish()?;
+    Ok(())
+}
+
+/// An app that does not do what it is asked may be busy with a question of its own. One that does not answer hangs,
+/// which the shell is told; only the user ends it (#418).
+#[test]
+fn an_app_that_hangs_is_reported_and_ended_only_by_the_user() -> TestResult {
+    const DISPLAY_VAR: &str = "NEODESK_TEST_HANGS_AT";
+    if let Some(display) = std::env::var_os(DISPLAY_VAR) {
+        let conn = Connection::from_socket(UnixStream::connect(display)?)?; // this is an app that hangs
+        let mut queue = conn.new_event_queue::<ProtoClient>();
+        let qh = queue.handle();
+        let mut app = ProtoClient::default();
+        let _registry = conn.display().get_registry(&qh, ());
+        queue.roundtrip(&mut app)?;
+        queue.roundtrip(&mut app)?;
+        let _window = map_test_window(&mut app, &mut queue, &qh, "hangs")?;
+        thread::sleep(Duration::from_secs(60));
+        return Ok(());
+    }
+
+    let mut rig = SwitchRig::new("wayland-neodesk-not-responding")?;
+    rig.events.set_read_timeout(Some(Duration::from_secs(15)))?;
+    let mut events = BufReader::new(rig.events.try_clone()?).lines().map(|line| {
+        serde_json::from_str::<Event>(&line.map_err(|err| err.to_string())?).map_err(|err| err.to_string())
+    });
+    let address_of = |title: &str| -> Result<String, Box<dyn Error>> {
+        let windows = rig.client.wire_windows()?;
+        Ok(windows.into_iter().find(|w| w.title == title).ok_or_else(|| format!("no window {title}"))?.address)
+    };
+
+    // It answers, and stays open however often it is asked.
+    let window = address_of("C")?;
+    for _ in 0..4 {
+        rig.client.send(&Request::CloseWindow { address: window.clone() })?;
+        rig.queue.roundtrip(&mut rig.st)?;
+    }
+    rig.queue.roundtrip(&mut rig.st)?;
+    assert_eq!(rig.st.asked_to_close, 4);
+    thread::sleep(Duration::from_secs(3)); // a report about these answered requests would now come too early
+
+    // It does not answer, then it does.
+    let asked = Instant::now();
+    rig.client.send(&Request::CloseWindow { address: window.clone() })?;
+    let report = events.find(|e| matches!(e, Ok(Event::WindowNotResponding { .. }) | Err(_)));
+    assert!(matches!(&report, Some(Ok(Event::WindowNotResponding { window })) if window.title == "C"), "{report:?}");
+    assert!(asked.elapsed() >= Duration::from_secs(4), "after {:?}", asked.elapsed());
+    rig.queue.roundtrip(&mut rig.st)?;
+    let report = events.find(|e| matches!(e, Ok(Event::WindowResponding { .. }) | Err(_)));
+    assert!(matches!(&report, Some(Ok(Event::WindowResponding { address })) if *address == window), "{report:?}");
+
+    let mut app = Command::new(std::env::current_exe()?)
+        .args(["--exact", "an_app_that_hangs_is_reported_and_ended_only_by_the_user"])
+        .env(DISPLAY_VAR, &rig.display)
+        .stdout(Stdio::null())
+        .spawn()?;
+    let report = events.find(|e| matches!(e, Ok(Event::WindowOpened { .. }) | Err(_)));
+    assert!(matches!(report, Some(Ok(_))), "{report:?}");
+    let hangs = address_of("hangs")?;
+    for _ in 0..4 {
+        rig.client.send(&Request::CloseWindow { address: hangs.clone() })?;
+    }
+    let report = events.find(|e| matches!(e, Ok(Event::WindowNotResponding { .. }) | Err(_)));
+    assert!(
+        matches!(&report, Some(Ok(Event::WindowNotResponding { window })) if window.title == "hangs"),
+        "{report:?}"
+    );
+    assert!(app.try_wait()?.is_none(), "nobody has decided to end it");
+    assert_eq!(rig.client.send(&Request::EndProgram { address: hangs })?, Reply::Ok);
+    assert!(!app.wait()?.success());
+
+    // What draws the desktop is not ended with one of its windows.
+    let overlay = DesktopOverlay::open(&rig, "neodesk-launcher")?;
+    assert!(matches!(rig.client.send(&Request::EndProgram { address: window })?, Reply::Error { .. }));
+    overlay.close()?;
+    rig.finish()?;
+    Ok(())
 }
 
 #[test]

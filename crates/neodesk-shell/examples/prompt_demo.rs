@@ -47,6 +47,8 @@ fn question(title: &str, message: &str, fields: Vec<Field>, confirm: &str, remem
         message: message.into(),
         fields,
         confirm_label: confirm.into(),
+        cancel_label: "Cancel".into(),
+        danger: false,
         remember_label: remember.map(Into::into),
         on_answer: Box::new(answered),
     })

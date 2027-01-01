@@ -166,8 +166,11 @@ fn normalize_key_name(raw: &str) -> Result<String, ShortcutError> {
 pub enum Action {
     /// Minimise the focused window into the Dock.
     MinimiseFocused,
-    /// Close the focused window.
+    /// Close what has the keyboard: the focused window, or an overlay such as Start.
     CloseFocused,
+    /// What `Alt+F4` does on Windows: close what has the keyboard, and with nothing to close show the power menu. Windows
+    /// apps get the key themselves.
+    CloseWindow,
     /// Toggle fullscreen on the focused window.
     ToggleFullscreen,
     /// Switch active output to workspace `1..=9` or a named workspace.
@@ -229,6 +232,7 @@ impl Action {
             return match parts.as_slice() {
                 ["minimise-focused" | "minimize-focused"] => Ok(Self::MinimiseFocused),
                 ["close-focused"] => Ok(Self::CloseFocused),
+                ["close-window"] => Ok(Self::CloseWindow),
                 ["toggle-fullscreen"] => Ok(Self::ToggleFullscreen),
                 ["workspace", target] if !target.is_empty() => Ok(Self::SwitchWorkspace((*target).to_owned())),
                 ["move-to-workspace", target] if !target.is_empty() => Ok(Self::MoveToWorkspace((*target).to_owned())),
@@ -269,6 +273,7 @@ impl Action {
         match self {
             Self::MinimiseFocused => "@minimise-focused".to_owned(),
             Self::CloseFocused => "@close-focused".to_owned(),
+            Self::CloseWindow => "@close-window".to_owned(),
             Self::ToggleFullscreen => "@toggle-fullscreen".to_owned(),
             Self::SwitchWorkspace(w) => format!("@workspace {w}"),
             Self::MoveToWorkspace(w) => format!("@move-to-workspace {w}"),
@@ -373,6 +378,7 @@ impl ShortcutSet {
         push("task-manager", "Open Task Manager", "Ctrl+Alt+Delete", false, "neodesk task-manager");
         push("lock-session", "Lock Screen", "Super+l", false, "@lock-session");
         push("close-focused", "Close Focused Window", "Super+c", false, "@close-focused");
+        push("close-window", "Close Window", "Alt+F4", false, "@close-window");
         push("exit-session", "Log Out", "Super+Shift+e", false, "@exit-session");
         push(
             "menubar-toggle",
@@ -689,6 +695,7 @@ mod tests {
         assert_eq!(action(Modifiers::SUPER, "Return").as_deref(), Some("neodesk terminal"));
         assert_eq!(action(Modifiers::SUPER, "f").as_deref(), Some("neodesk explorer"));
         assert_eq!(action(Modifiers::SUPER, "c").as_deref(), Some("@close-focused"));
+        assert_eq!(action(Modifiers::ALT, "F4").as_deref(), Some("@close-window"));
         assert_eq!(action(Modifiers::SUPER, "g").as_deref(), Some("neodesk game-mode toggle"));
         assert_eq!(action(Modifiers::CTRL | Modifiers::ALT, "Delete").as_deref(), Some("neodesk task-manager"));
         assert!(action(Modifiers::SUPER, "s").is_none(), "Task Manager uses Ctrl+Alt+Delete");

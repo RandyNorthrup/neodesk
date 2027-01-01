@@ -149,6 +149,10 @@ impl XwmHandler for NeoDeskComp {
 
     fn new_window(&mut self, _xwm: XwmId, _window: X11Surface) {}
 
+    fn ping_acked(&mut self, _xwm: XwmId, window: X11Surface, _timestamp: u32) {
+        self.x11_window_answered(&window);
+    }
+
     fn new_override_redirect_window(&mut self, _xwm: XwmId, _window: X11Surface) {}
 
     fn map_window_request(&mut self, _xwm: XwmId, surface: X11Surface) {

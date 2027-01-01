@@ -19,6 +19,8 @@ pub fn init(window: &gtk4::Window, namespace: &str, layer: Layer, keyboard: Keyb
     window.set_namespace(Some(namespace));
     window.set_layer(layer);
     window.set_keyboard_mode(keyboard);
+    // The compositor closes a flyout that has the keyboard with Alt+F4: it gets that as a close request.
+    window.set_respect_close(layer == Layer::Overlay && keyboard != KeyboardMode::None);
 }
 
 /// Anchor `window` to `edges` (all others unanchored) with margins in logical pixels (0 where none is given).

@@ -12,6 +12,7 @@ pub mod a11y_keys;
 pub mod backend;
 pub mod blur;
 pub mod capture_render;
+pub mod closing;
 pub mod cursor;
 pub mod decor;
 pub mod drm;

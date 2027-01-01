@@ -454,6 +454,8 @@ impl Dock {
             if handled { glib::Propagation::Stop } else { glib::Propagation::Proceed }
         });
         inner.window.add_controller(keys);
+        let weak = self.weak();
+        layer::on_close(&inner.window, move || Self::with(&weak, Self::close));
         let sheet_click = gtk::GestureClick::new();
         let weak = self.weak();
         sheet_click

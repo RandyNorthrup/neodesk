@@ -1196,6 +1196,8 @@ impl Settings {
                 .map(|f| prompt::Field { key: f.key, label: f.label, secret: f.secret, value: f.value })
                 .collect(),
             confirm_label: view.confirm_label,
+            cancel_label: "Cancel".to_owned(),
+            danger: false,
             remember_label: view.remember_label,
             on_answer: Box::new(move |answer| {
                 if let Some(inner) = weak.upgrade() {

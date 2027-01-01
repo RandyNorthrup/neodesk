@@ -320,6 +320,8 @@ impl Sight {
                 }
             }
             CompEvent::EscapePressed
+            | CompEvent::WindowNotResponding { .. }
+            | CompEvent::WindowResponding { .. }
             | CompEvent::WorkspaceUrgent { .. }
             | CompEvent::ShiftStateChanged { .. }
             | CompEvent::WindowSwitching { .. }
