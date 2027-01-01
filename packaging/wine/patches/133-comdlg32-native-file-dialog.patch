@@ -42,7 +42,7 @@ index b311565..d90d957 100644
  		actctx.cbSize = sizeof(actctx);
  		actctx.hModule = COMDLG32_hInstance;
 diff --git a/dlls/comdlg32/filedlg.c b/dlls/comdlg32/filedlg.c
-index de7e938..d16c670 100644
+index de7e938..61ff5ca 100644
 --- a/dlls/comdlg32/filedlg.c
 +++ b/dlls/comdlg32/filedlg.c
 @@ -62,6 +62,7 @@
@@ -53,7 +53,7 @@ index de7e938..d16c670 100644
  #include "cderr.h"
  #include "shellapi.h"
  #include "shlobj.h"
-@@ -532,11 +533,490 @@ static void init_filedlg_infoA(OPENFILENAMEA *ofn, FileOpenDlgInfos *info)
+@@ -532,11 +533,497 @@ static void init_filedlg_infoA(OPENFILENAMEA *ofn, FileOpenDlgInfos *info)
   *
   * Call GetFileName95 with this structure and clean the memory.
   */
@@ -426,9 +426,13 @@ index de7e938..d16c670 100644
 +                    continue;
 +                }
 +
++                size_t add_slash;
 +                dir_len = wcslen(target_dir);
 +                rel_off = (dir_len > 0 && target_dir[dir_len - 1] == '\\') ? dir_len : (dir_len + 1);
-+                total_w = dir_len + 1;
++                /* Without OFN_EXPLORER, Windows ends the folder with a trailing backslash before
++                 * the space separator (`C:\dir\ one.txt other.dat`) and nFileOffset counts it. */
++                add_slash = (!(flags & OFN_EXPLORER) && dir_len > 0 && target_dir[dir_len - 1] != '\\') ? 1 : 0;
++                total_w = dir_len + add_slash + 1;
 +                for (i = 0; i < res.path_count; i++)
 +                    total_w += wcslen(pack_paths[i] + rel_off) + 1;
 +                total_w += 1; /* double-NUL */
@@ -447,8 +451,9 @@ index de7e938..d16c670 100644
 +                outp = packed_w;
 +                memcpy(outp, target_dir, dir_len * sizeof(WCHAR));
 +                outp += dir_len;
++                if (add_slash) *outp++ = '\\';
 +                *outp++ = sep_ch;
-+                file_off = (WORD)(dir_len + 1);
++                file_off = (WORD)(dir_len + add_slash + 1);
 +                for (i = 0; i < res.path_count; i++)
 +                {
 +                    const WCHAR *rel = pack_paths[i] + rel_off;
@@ -473,6 +478,9 @@ index de7e938..d16c670 100644
 +
 +            if (info->unicode)
 +            {
++                /* Windows fills nFileOffset and nFileExtension even when returning FNERR_BUFFERTOOSMALL. */
++                ofnW->nFileOffset = file_off;
++                ofnW->nFileExtension = ext_off;
 +                if (!ofnW->lpstrFile || ofnW->nMaxFile < packed_len)
 +                {
 +                    if (ofnW->lpstrFile && ofnW->nMaxFile >= 2)
@@ -483,8 +491,6 @@ index de7e938..d16c670 100644
 +                    break;
 +                }
 +                memcpy(ofnW->lpstrFile, packed_w, packed_len * sizeof(WCHAR));
-+                ofnW->nFileOffset = file_off;
-+                ofnW->nFileExtension = ext_off;
 +                ofnW->Flags = out_flags;
 +                if (ofnW->lpstrFileTitle && ofnW->nMaxFileTitle)
 +                {
@@ -497,6 +503,10 @@ index de7e938..d16c670 100644
 +            else
 +            {
 +                int needA = WideCharToMultiByte(CP_ACP, 0, packed_w, packed_len, NULL, 0, NULL, NULL);
++                ofnA->nFileOffset = file_off
++                    ? (WORD)WideCharToMultiByte(CP_ACP, 0, packed_w, file_off, NULL, 0, NULL, NULL) : 0;
++                ofnA->nFileExtension = ext_off
++                    ? (WORD)WideCharToMultiByte(CP_ACP, 0, packed_w, ext_off, NULL, 0, NULL, NULL) : 0;
 +                if (needA <= 0 || !ofnA->lpstrFile || ofnA->nMaxFile < (DWORD)needA)
 +                {
 +                    if (ofnA->lpstrFile && ofnA->nMaxFile >= 2 && needA > 0)
@@ -507,9 +517,6 @@ index de7e938..d16c670 100644
 +                    break;
 +                }
 +                WideCharToMultiByte(CP_ACP, 0, packed_w, packed_len, ofnA->lpstrFile, needA, NULL, NULL);
-+                ofnA->nFileOffset = (WORD)WideCharToMultiByte(CP_ACP, 0, packed_w, file_off, NULL, 0, NULL, NULL);
-+                ofnA->nFileExtension = ext_off
-+                    ? (WORD)WideCharToMultiByte(CP_ACP, 0, packed_w, ext_off, NULL, 0, NULL, NULL) : 0;
 +                ofnA->Flags = out_flags;
 +                if (ofnA->lpstrFileTitle && ofnA->nMaxFileTitle)
 +                {
@@ -545,7 +552,7 @@ index de7e938..d16c670 100644
  
      /* save current directory */
      if (info->ofnInfos->Flags & OFN_NOCHANGEDIR)
-@@ -545,21 +1025,26 @@ static BOOL GetFileDialog95(FileOpenDlgInfos *info, UINT dlg_type)
+@@ -545,21 +1032,26 @@ static BOOL GetFileDialog95(FileOpenDlgInfos *info, UINT dlg_type)
          GetCurrentDirectoryW(MAX_PATH, current_dir);
      }
  
@@ -584,7 +591,7 @@ index de7e938..d16c670 100644
      {
          if (info->unicode)
          {
-@@ -3330,6 +3815,16 @@ static void FILEDLG95_LOOKIN_Init(HWND hwndCombo)
+@@ -3330,6 +3822,16 @@ static void FILEDLG95_LOOKIN_Init(HWND hwndCombo)
      {
        while (S_OK == IEnumIDList_Next(lpeRoot, 1, &pidlTmp, NULL))
        {
@@ -601,7 +608,7 @@ index de7e938..d16c670 100644
  	FILEDLG95_LOOKIN_AddItem(hwndCombo, pidlTmp,LISTEND);
  
  	/* If the unixfs extension is rooted, we don't expand the drives by default */
-@@ -4120,8 +4615,13 @@ static inline BOOL valid_struct_size( DWORD size )
+@@ -4120,8 +4622,13 @@ static inline BOOL valid_struct_size( DWORD size )
  
  static inline BOOL is_win16_looks(DWORD flags)
  {
