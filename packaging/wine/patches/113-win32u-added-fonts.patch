@@ -23,8 +23,12 @@ When a font becomes the default one, take the previous default font out
 of the list and put it back too. Its place depends on that, and with one
 font in the wrong place, others were not found any more.
 
+A program that looks at the files while another one adds more can read
+the same one twice. Take it out of the list of new files before it goes
+in again. The list had no end otherwise, and the program hung.
+
 diff --git a/dlls/win32u/font.c b/dlls/win32u/font.c
-index 56dffb9..0bed1e4 100644
+index 56dffb9..c85744e 100644
 --- a/dlls/win32u/font.c
 +++ b/dlls/win32u/font.c
 @@ -53,7 +53,7 @@
@@ -616,7 +620,7 @@ index 56dffb9..0bed1e4 100644
  
          font = select_font( &lf, dcmat, can_use_bitmap );
  
-@@ -6766,56 +6622,259 @@ static int add_system_font_resource( const WCHAR *file, DWORD flags )
+@@ -6766,56 +6622,264 @@ static int add_system_font_resource( const WCHAR *file, DWORD flags )
      return ret;
  }
  
@@ -723,6 +727,7 @@ index 56dffb9..0bed1e4 100644
 +    file->shared = file->num_fonts != 0;
 +    file->time = 0;
 +    lstrcpyW( file->name, name );
++    list_init( &file->new_entry );
 +    list_add_tail( &font_files, &file->entry );
 +    return file;
 +}
@@ -761,6 +766,9 @@ index 56dffb9..0bed1e4 100644
 +        if (info->Type != REG_BINARY || info->DataLength != sizeof(shared)) continue;
 +        memcpy( &shared, buffer + info->DataOffset, sizeof(shared) );
 +        if (!(file = find_font_file( name ))) continue;
++        /* a value comes again if another process has put a new one in front of it meanwhile */
++        list_remove( &file->new_entry );
++        list_init( &file->new_entry );
 +        /* a file with another time was removed and added again, and can have other fonts now */
 +        if (shared.count ? file->shared && file->time == shared.time : !file->shared) continue;
 +        TRACE( "%s was %s\n", debugstr_w(name), shared.count ? "added" : "removed" );
@@ -777,10 +785,11 @@ index 56dffb9..0bed1e4 100644
 +            list_add_before( &next->new_entry, &file->new_entry );
 +        }
 +    }
-+    LIST_FOR_EACH_ENTRY( file, &added, struct font_file, new_entry )
++    LIST_FOR_EACH_ENTRY_SAFE( file, next, &added, struct font_file, new_entry )
      {
 -        get_fonts_data_dir_path( file, path );
 -        ret = remove_font( path, NULL, flags );
++        list_init( &file->new_entry );
 +        load_font_file( file, FALSE );
 +        file->shared = TRUE;
      }
@@ -904,7 +913,7 @@ index 56dffb9..0bed1e4 100644
  static void load_system_bitmap_fonts(void)
  {
      static const char * const fonts[] = { "FONTS.FON", "OEMFONT.FON", "FIXEDFON.FON" };
-@@ -7076,7 +7135,7 @@ static void load_registry_fonts(void)
+@@ -7076,7 +7140,7 @@ static void load_registry_fonts(void)
      KEY_VALUE_FULL_INFORMATION *enum_info = (KEY_VALUE_FULL_INFORMATION *)value_buffer;
      WCHAR value[1024], *tmp, *path;
      struct gdi_font_face *face;
@@ -913,7 +922,7 @@ index 56dffb9..0bed1e4 100644
      HKEY hkey;
  
      static const WCHAR dot_fonW[] = {'.','f','o','n',0};
-@@ -7107,20 +7166,21 @@ static void load_registry_fonts(void)
+@@ -7107,20 +7171,21 @@ static void load_registry_fonts(void)
  
          path = get_nt_path( (WCHAR *)info->Data );
          dlen = wcslen( path );
@@ -939,7 +948,7 @@ index 56dffb9..0bed1e4 100644
          else if (dlen >= 5 && !wcsicmp( path + dlen - 4, dot_fonW ))
              add_system_font_resource( path, ADDFONT_ALLOW_BITMAP );
          free( path );
-@@ -7219,7 +7279,6 @@ struct font_list_buffer
+@@ -7219,7 +7284,6 @@ struct font_list_buffer
  static const char font_list_magic[8] = "GDIFONT";
  
  /* while the list is made, what it is made from */
@@ -947,7 +956,7 @@ index 56dffb9..0bed1e4 100644
  
  /* the data is aligned to 8 bytes */
  static void *font_list_reserve( struct font_list_buffer *buffer, size_t size )
-@@ -7674,18 +7733,12 @@ static void init_font_list(void)
+@@ -7674,18 +7738,12 @@ static void init_font_list(void)
  
  UINT font_init(void)
  {
@@ -967,7 +976,7 @@ index 56dffb9..0bed1e4 100644
  
      if (!(hkcu_key = open_hkcu())) return 0;
      wine_fonts_key = reg_create_key( hkcu_key, wine_fonts_keyW, sizeof(wine_fonts_keyW), 0, NULL );
-@@ -7696,24 +7749,14 @@ UINT font_init(void)
+@@ -7696,24 +7754,14 @@ UINT font_init(void)
      if (!(font_funcs = init_freetype_lib()))
          return dpi;
  
@@ -998,7 +1007,7 @@ index 56dffb9..0bed1e4 100644
      reorder_font_list();
      load_gdi_font_subst();
      load_gdi_font_replacements();
-@@ -7769,7 +7812,7 @@ HANDLE WINAPI NtGdiAddFontMemResourceEx( void *ptr, DWORD size, void *dv, ULONG
+@@ -7769,7 +7817,7 @@ HANDLE WINAPI NtGdiAddFontMemResourceEx( void *ptr, DWORD size, void *dv, ULONG
      memcpy( copy, ptr, size );
  
      pthread_mutex_lock( &font_lock );
@@ -1007,7 +1016,7 @@ index 56dffb9..0bed1e4 100644
      {
          /* the handle is only good for RemoveFontMemResourceEx, and has to fit into 32 bits */
          font->data = copy;
-@@ -7834,8 +7877,8 @@ BOOL WINAPI NtGdiRemoveFontMemResourceEx( HANDLE handle )
+@@ -7834,8 +7882,8 @@ BOOL WINAPI NtGdiRemoveFontMemResourceEx( HANDLE handle )
          WARN( "unknown font %p\n", handle );
          return FALSE;
      }

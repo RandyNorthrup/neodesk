@@ -27,6 +27,7 @@ LIBRARIES = {
     "text": ["-lgdi32", "-lusp10"],
     "added-fonts": ["-lgdi32"],
     "new-fonts": ["-lgdi32", "-ladvapi32"],
+    "fonts-at-once": ["-lgdi32"],
     "font-versions": ["-lgdi32"],
     "font-names": ["-lgdi32", "-ldwrite"],
     "font-choice": ["-lgdi32"],
@@ -111,6 +112,9 @@ removed 1: 0
 removed again: 0
 added from a file 1: 1
 removed 1: 0
+""",
+    "fonts-at-once": """the other program added and removed all fonts: yes
+this one went on with its own font: yes
 """,
     "new-fonts": """this program looks: 0, here 0, new program 0
 this program adds: 1, here 1, new program 1
