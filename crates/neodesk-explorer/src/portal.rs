@@ -17,6 +17,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use gtk::prelude::*;
 use gtk::{gio, glib};
+use neodesk_core::bus_names::WatchedName;
 
 use crate::app::Explorer;
 use crate::chooser::ChooserWindow;
@@ -761,7 +762,7 @@ struct ActiveNeodeskRequest {
     request_path: String,
     caller_sender: String,
     request_reg: RefCell<Option<gio::RegistrationId>>,
-    watcher_id: RefCell<Option<gio::WatcherId>>,
+    watcher: RefCell<Option<WatchedName>>,
     window: RefCell<Option<Rc<ChooserWindow>>>,
     finished: Cell<bool>,
 }
@@ -771,9 +772,7 @@ impl ActiveNeodeskRequest {
         if self.finished.replace(true) {
             return;
         }
-        if let Some(watcher) = self.watcher_id.borrow_mut().take() {
-            gio::bus_unwatch_name(watcher);
-        }
+        drop(self.watcher.take());
         if let Some(reg) = self.request_reg.borrow_mut().take() {
             let _ = self.connection.unregister_object(reg);
         }
@@ -940,7 +939,7 @@ fn dispatch_neodesk_request(
         request_path: request_path.clone(),
         caller_sender: caller_sender.to_owned(),
         request_reg: RefCell::new(None),
-        watcher_id: RefCell::new(None),
+        watcher: RefCell::new(None),
         window: RefCell::new(None),
         finished: Cell::new(false),
     });
@@ -969,14 +968,8 @@ fn dispatch_neodesk_request(
     active.request_reg.replace(Some(reg));
 
     let vanished = Rc::clone(&active);
-    let watcher = gio::bus_watch_name_on_connection(
-        connection,
-        caller_sender,
-        gio::BusNameWatcherFlags::NONE,
-        |_, _, _| {},
-        move |_, _| vanished.close_from_caller(),
-    );
-    active.watcher_id.replace(Some(watcher));
+    let watcher = WatchedName::new(connection, caller_sender, |_, _| {}, move || vanished.close_from_caller());
+    active.watcher.replace(Some(watcher));
 
     // Reply with the request object path before presenting the chooser so the caller can never
     // receive `Response` before seeing `Choose`'s reply.

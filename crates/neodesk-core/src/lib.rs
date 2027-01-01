@@ -11,6 +11,7 @@ pub mod adblock;
 pub mod app_theme;
 pub mod appmenu;
 pub mod biometric;
+pub mod bus_names;
 pub mod cluster;
 pub mod cluster_llm;
 pub mod compositor;

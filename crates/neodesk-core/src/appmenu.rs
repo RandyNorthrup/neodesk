@@ -6,12 +6,14 @@
 //! Exports a clean menu tree on the session bus and registers it with `org.neodesk.Bar.MenuBar`
 //! so NeoDesk's manual slide-down App Menu Bar Tray displays native top-level menus (`File`,
 //! `Edit`, `View`, etc.) for every focused NeoDesk application. Automatically re-registers via
-//! `gio::bus_watch_name_on_connection` if `neodesk-bar` restarts while app windows stay open.
+//! [`WatchedName`] if `neodesk-bar` restarts while app windows stay open.
 
 use std::collections::HashMap;
 use std::rc::Rc;
 
 use gio::prelude::*;
+
+use crate::bus_names::WatchedName;
 
 const BAR_MENUBAR_BUS: &str = "org.neodesk.Bar.MenuBar";
 const BAR_MENUBAR_PATH: &str = "/org/neodesk/Bar/MenuBar";
@@ -145,7 +147,7 @@ pub struct AppMenuRegistration {
     bus: gio::DBusConnection,
     app_id: &'static str,
     reg_id: Option<gio::RegistrationId>,
-    watcher_id: Option<gio::WatcherId>,
+    _watcher: WatchedName,
 }
 
 impl AppMenuRegistration {
@@ -185,23 +187,19 @@ impl AppMenuRegistration {
             .build()
             .ok()?;
 
-        let watcher_id = gio::bus_watch_name_on_connection(
+        let watcher = WatchedName::new(
             &bus,
             BAR_MENUBAR_BUS,
-            gio::BusNameWatcherFlags::NONE,
-            move |conn, _name, _owner| announce_to_bar(&conn, app_id, object_path),
-            |_conn, _name| {},
+            move |conn, _owner| announce_to_bar(conn, app_id, object_path),
+            || {},
         );
 
-        Some(Self { bus, app_id, reg_id: Some(reg_id), watcher_id: Some(watcher_id) })
+        Some(Self { bus, app_id, reg_id: Some(reg_id), _watcher: watcher })
     }
 }
 
 impl Drop for AppMenuRegistration {
     fn drop(&mut self) {
-        if let Some(watcher) = self.watcher_id.take() {
-            gio::bus_unwatch_name(watcher);
-        }
         let _ = self.bus.call_sync(
             Some(BAR_MENUBAR_BUS),
             BAR_MENUBAR_PATH,

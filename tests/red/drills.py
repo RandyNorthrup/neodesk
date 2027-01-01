@@ -3929,6 +3929,16 @@ DRILLS = [
         r"alt_f4_closes_what_has_the_keyboard",
     ),
     Drill(
+        "bus-gone-takes-no-program-with-it",
+        "a name that vanishes because the bus is gone comes without a connection, and nothing aborts over it (#455)",
+        "crates/neodesk-core/src/bus_names.rs",
+        "        let vanished = glib::Closure::new_local(move |_| {\n",
+        "        let vanished = glib::Closure::new_local(move |args| {\n"
+        "            args[0].get::<DBusConnection>().unwrap();\n",
+        _core_test("bus_names"),
+        r"panic in a function that cannot unwind",
+    ),
+    Drill(
         "shell-overlay-closed-by-compositor",
         "Alt+F4 closes the overlay that has the keyboard: it hides when the compositor closes it (#418)",
         "crates/neodesk-shell/src/ui/layer.rs",
