@@ -645,8 +645,8 @@ def test_held_enter_on_uninstall_does_not_confirm_really_uninstall(tmp_path: Pat
         cur = focused_node(shell)
         assert cur is not None, "Really uninstall cleared keyboard focus"
         assert cur["name"] == "Really uninstall Second Viewer", f"Really uninstall lost keyboard focus: {cur!r}"
-        # The notice belongs to the question, which waits as long as its button has the keyboard (#391): both stay longer
-        # than a notice does on its own.
+        # The notice belongs to the question, which waits as long as its button has the keyboard (#391): both stay
+        # longer than a notice does on its own.
         question = "Press Really uninstall to remove Second Viewer"
         assert wait_for(lambda: node(shell, question, ("label",)) is not None)
         time.sleep(6.0)

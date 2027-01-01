@@ -1239,10 +1239,7 @@ DRILLS = [
         "settings-uninstall-question-ends",
         "Really uninstall goes back to Uninstall when nobody answers (#391)",
         "crates/neodesk-shell/src/settings/page.rs",
-        (
-            "            cancel_inner_message_timer(&self.inner);\n"
-            "            self.schedule_confirm_disarm();\n"
-        ),
+        ("            cancel_inner_message_timer(&self.inner);\n            self.schedule_confirm_disarm();\n"),
         "            cancel_inner_message_timer(&self.inner);\n",
         _pytest("tests/ui/test_shell_settings.py", "-k", "really_uninstall_disarms_and_keeps_modify_aligned"),
         r"Really uninstall did not disarm automatically after confirmation expiry",
