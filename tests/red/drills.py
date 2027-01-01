@@ -708,6 +708,15 @@ DRILLS = [
         r"'launcher-results': Difference",
     ),
     Drill(
+        "shell-the-resting-orb-has-no-ring",
+        "the dock gives the ring of the keyboard's focus back together with the keyboard (#460)",
+        "crates/neodesk-shell/src/dock/window.rs",
+        "        self.inner.window.set_focus_visible(false);\n",
+        "",
+        _pytest("tests/ui/test_shell_goldens.py"),
+        r"'launcher-empty': Difference",
+    ),
+    Drill(
         "shell-prompt-escape-cancels",
         "AC-NETWORK-1: Escape cancels the native agent prompt's question",
         "crates/neodesk-shell/src/ui/prompt.rs",

@@ -1265,11 +1265,18 @@ impl Dock {
                     !state.is_open && state.fold == Fold::None && !Self::awake(&state)
                 };
                 if resting {
-                    layer::set_keyboard(&dock.inner.window, KeyboardMode::None);
+                    dock.give_keyboard_back();
                     dock.place_orb();
                 }
             });
         });
+    }
+
+    /// Rest without the keyboard, and without the ring of its focus: GTK would show it on the orb for seconds, and
+    /// again with the next key in All applications.
+    fn give_keyboard_back(&self) {
+        layer::set_keyboard(&self.inner.window, KeyboardMode::None);
+        self.inner.window.set_focus_visible(false);
     }
 
     /// Open or close the dock; returns whether it is now open (All applications showing: everything closes).
@@ -1379,7 +1386,7 @@ impl Dock {
         self.stop_animation();
         self.inner.catcher.set_visible(false);
         layer::set_layer(&self.inner.window, Layer::Top);
-        layer::set_keyboard(&self.inner.window, KeyboardMode::None);
+        self.give_keyboard_back();
         self.look_again(); // under a fullscreen window again
         self.place_tiles(None);
         self.place_orb();
@@ -2109,7 +2116,7 @@ impl Dock {
     }
 
     fn focus_changed(&self) {
-        if !self.is_open() {
+        if !self.is_open() && !self.sheet_open() {
             return;
         }
         let window = &self.inner.window;
@@ -2129,17 +2136,13 @@ impl Dock {
 
     fn focus_lost(&self) {
         let window = &self.inner.window;
-        let fold = {
-            let state = self.inner.state.borrow();
-            (state.is_open && state.was_active && !window.is_active()).then_some(state.fold)
-        };
-        if overlay::popover_open(window) {
-            return; // one of our own menus taking the keyboard does not count
+        if window.is_active() || !self.inner.state.borrow().was_active || overlay::popover_open(window) {
+            return; // it came back; one of our own menus taking the keyboard does not count
         }
-        match fold {
-            Some(Fold::Sheet) => self.close_sheet(),
-            Some(Fold::None) => self.close(),
-            Some(Fold::Gathering) | None => {} // it is closing, or closed
+        if self.sheet_open() {
+            self.close_sheet();
+        } else if self.is_open() {
+            self.close();
         }
     }
 
