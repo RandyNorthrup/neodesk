@@ -24,6 +24,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gtk::prelude::*;
 use gtk::{gio, glib};
+use neodesk_core::bus_names::WatchedName;
 use neodesk_core::theme::model as theme_model;
 use neodesk_core::{config, ipc, paths};
 
@@ -391,7 +392,7 @@ struct ActivePick {
     warm_socket: PathBuf,
     invocation: RefCell<Option<gio::DBusMethodInvocation>>,
     request_reg: RefCell<Option<gio::RegistrationId>>,
-    sender_watcher: RefCell<Option<gio::WatcherId>>,
+    sender_watcher: RefCell<Option<WatchedName>>,
     notify_listener: RefCell<Option<ipc::Listening>>,
     notify_source: RefCell<Option<glib::SourceId>>,
     liveness_timer: RefCell<Option<glib::SourceId>>,
@@ -413,9 +414,7 @@ impl ActivePick {
         if let Some(reg) = self.request_reg.borrow_mut().take() {
             let _ = self.connection.unregister_object(reg);
         }
-        if let Some(watcher) = self.sender_watcher.borrow_mut().take() {
-            gio::bus_unwatch_name(watcher);
-        }
+        drop(self.sender_watcher.take());
         self.notify_listener.borrow_mut().take();
         if let Some(inv) = self.invocation.borrow_mut().take() {
             inv.return_value(Some(&encode_pick_color_response(outcome)));
@@ -576,12 +575,11 @@ fn wire_pick_cancellation(
     }
     if !sender.is_empty() {
         let closer = Rc::downgrade(active);
-        let watcher = gio::bus_watch_name_on_connection(
+        let watcher = WatchedName::new(
             conn,
             sender,
-            gio::BusNameWatcherFlags::NONE,
-            |_, _, _| {},
-            move |_, _| {
+            |_, _| {},
+            move || {
                 if let Some(active) = closer.upgrade() {
                     active.cancel_from_caller();
                 }
