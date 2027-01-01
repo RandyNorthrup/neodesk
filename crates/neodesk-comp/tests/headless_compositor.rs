@@ -8484,6 +8484,8 @@ fn idle_inhibit_stacking_above_fullscreen_and_sync_subsurface_commit() -> TestRe
     queue.roundtrip(&mut proto)?;
     layer_surf.commit();
     queue.roundtrip(&mut proto)?;
+    // The event comes first: a question about the list brings the list up to date by itself.
+    wait_inhibitor_event(&mut ev_reader)?;
     assert_eq!(
         client.idle_inhibitors()?,
         vec![WireIdleInhibitor {
@@ -8492,7 +8494,6 @@ fn idle_inhibit_stacking_above_fullscreen_and_sync_subsurface_commit() -> TestRe
             reason: String::new(),
         }]
     );
-    wait_inhibitor_event(&mut ev_reader)?;
 
     // Detach child buffer and latch via parent commit: inhibitor must drop immediately.
     child_surf.attach(None, 0, 0);
@@ -8500,8 +8501,8 @@ fn idle_inhibit_stacking_above_fullscreen_and_sync_subsurface_commit() -> TestRe
     queue.roundtrip(&mut proto)?;
     layer_surf.commit();
     queue.roundtrip(&mut proto)?;
-    assert_eq!(client.idle_inhibitors()?, Vec::<WireIdleInhibitor>::new());
     wait_inhibitor_event(&mut ev_reader)?;
+    assert_eq!(client.idle_inhibitors()?, Vec::<WireIdleInhibitor>::new());
 
     sub_inhib.destroy();
     sub.destroy();
@@ -8535,6 +8536,7 @@ fn idle_inhibit_stacking_above_fullscreen_and_sync_subsurface_commit() -> TestRe
     player_surf.attach(Some(&buffer), 0, 0);
     player_surf.commit();
     queue.roundtrip(&mut proto)?;
+    wait_inhibitor_event(&mut ev_reader)?;
 
     let wins = client.windows()?;
     let fs_win = wins.iter().find(|w| w.title == "Fullscreen Game").ok_or("missing fullscreen window")?.clone();
@@ -8552,13 +8554,13 @@ fn idle_inhibit_stacking_above_fullscreen_and_sync_subsurface_commit() -> TestRe
 
     // Raise fullscreen window above the player: player is occluded so its inhibitor MUST drop.
     client.focus_window(&fs_win)?;
-    assert_eq!(client.idle_inhibitors()?, Vec::<WireIdleInhibitor>::new());
     wait_inhibitor_event(&mut ev_reader)?;
+    assert_eq!(client.idle_inhibitors()?, Vec::<WireIdleInhibitor>::new());
 
     // Raise player back above the fullscreen window: inhibitor MUST resume.
     client.focus_window(&player_win)?;
-    assert_eq!(client.idle_inhibitors()?, player_expected);
     wait_inhibitor_event(&mut ev_reader)?;
+    assert_eq!(client.idle_inhibitors()?, player_expected);
 
     player_inhib.destroy();
     client.exit_session()?;

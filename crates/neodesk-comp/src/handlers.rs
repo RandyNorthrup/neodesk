@@ -358,6 +358,7 @@ impl CompositorHandler for NeoDeskComp {
             }
         }
 
+        // A part that is shown with its parent (`wl_subsurface.set_sync`) gets its picture with the commit of the parent.
         if layer_mapping_changed || self.has_idle_inhibitor_in_subtree(surface) {
             self.sync_idle_inhibitors();
         }

@@ -2779,7 +2779,7 @@ DRILLS = [
         "a picture inside a window that appears with the window's next commit counts at once",
         "crates/neodesk-comp/src/handlers.rs",
         "layer_mapping_changed || self.has_idle_inhibitor_in_subtree(surface)",
-        "layer_mapping_changed || (!self.windows.is_empty() && self.has_idle_inhibitor_in_subtree(surface))",
+        "layer_mapping_changed || self.idle_inhibitors.iter().any(|(s, _)| s.id() == surface.id())",
         (CARGO, "test", "-p", "neodesk-comp", "--locked", "--test", "headless_compositor", "idle_inhibit_stacking"),
         r"idle_inhibit_stacking_above_fullscreen_and_sync_subsurface_commit",
     ),
