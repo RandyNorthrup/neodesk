@@ -4345,6 +4345,77 @@ fn a_fullscreen_window_covers_the_bar_but_not_what_is_on_the_overlay_layer() -> 
     Ok(())
 }
 
+/// Start `neodesk-comp --nested` as an app of the desktop at `host`, and wait until it takes commands.
+fn spawn_nested_in(runtime: &Path, host: &str, name: &str) -> Result<(CompGuard, PathBuf), Box<dyn Error>> {
+    let (control, events) = (runtime.join("nested.sock"), runtime.join("nested-events.sock"));
+    let child = Command::new(env!("CARGO_BIN_EXE_neodesk-comp"))
+        .args(["--nested", "--socket", name, "--ipc-socket"])
+        .arg(&control)
+        .arg("--events-socket")
+        .arg(&events)
+        .env("XDG_RUNTIME_DIR", runtime)
+        .env("XDG_CONFIG_HOME", runtime.join("nested-config"))
+        .env("XDG_STATE_HOME", runtime.join("nested-state"))
+        .env("WAYLAND_DISPLAY", host)
+        .env("LIBGL_ALWAYS_SOFTWARE", "1")
+        .env_remove("DISPLAY")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let guard = CompGuard { child };
+    assert!(wait_for_socket(&control, Duration::from_secs(10)), "the nested desktop takes commands");
+    Ok((guard, control))
+}
+
+/// The first and the last row of a picture that show a color, if any does.
+type Rows = Option<(usize, usize)>;
+
+/// The nested desktop was drawn upside down (#466), and with the bar in front of a fullscreen window.
+#[test]
+fn a_nested_desktop_is_drawn_upright_and_a_fullscreen_window_covers_its_bar() -> TestResult {
+    const BAR: [u8; 4] = [240, 40, 20, 255];
+    const VIDEO: [u8; 4] = [90, 200, 90, 255];
+    let tmp = tempfile::tempdir()?;
+    let runtime = tmp.path().join("run");
+    let (host, name) = ("wayland-neodesk-host", "wayland-neodesk-nested");
+    let (_host_guard, _, _) =
+        spawn_headless(&runtime, &tmp.path().join("config"), &tmp.path().join("state"), host, "1")?;
+    let (mut guard, control) = spawn_nested_in(&runtime, host, name)?;
+    let (host, nested) = (runtime.join(host), runtime.join(name));
+    let mut app = MenuApp::open(&nested, "Video", (600, 400), VIDEO)?;
+    let top = zwlr_layer_shell_v1::Layer::Top;
+    app.panel((top, "bar"), zwlr_layer_surface_v1::Anchor::Top, ((600, 30), 30), BAR)?;
+
+    let rows_of = |color: [u8; 4]| -> Result<Rows, Box<dyn Error>> {
+        let shot = screencopy_blocking(&host, "HEADLESS-1", None, false)?;
+        let rows = shot.pixels.chunks_exact(usize::try_from(shot.width)? * 4).enumerate();
+        let mut with_it = rows.filter(|(_, row)| row.as_chunks::<4>().0.contains(&color)).map(|(y, _)| y);
+        Ok(with_it.next().map(|first| (first, with_it.next_back().unwrap_or(first))))
+    };
+    // Wait until the bar and the window are where they belong; where they are.
+    let look = |wanted: &dyn Fn(Rows, Rows) -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let (bar, window) = (rows_of(BAR)?, rows_of(VIDEO)?);
+            let settled = wanted(bar, window);
+            if settled || Instant::now() > deadline {
+                return Ok::<_, Box<dyn Error>>((settled, bar, window));
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+    };
+    let upright = look(&|bar, window| bar.zip(window).is_some_and(|(bar, window)| bar.1 < window.0))?;
+    assert!(upright.0, "the bar is above the window: {upright:?}");
+    app.toplevel.set_fullscreen(None);
+    let surface = app.surface.clone();
+    app.show(&surface, (1280, 800), VIDEO)?;
+    let covered = look(&|bar, window| bar.is_none() && window.is_some())?;
+    assert!(covered.0, "nothing is in front of a fullscreen window: {covered:?}");
+    NeoDeskComp::new(&control).exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}
+
 /// The dock is always on the screen. Opened with a key, it got no keys: Esc and the arrows did nothing (#460).
 #[test]
 fn a_panel_on_the_screen_that_opens_gets_the_keyboard_until_it_closes_or_the_user_goes_on() -> TestResult {

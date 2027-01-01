@@ -53,7 +53,7 @@ use crate::state::{NeoDeskComp, upright_output_size};
 
 smithay::backend::renderer::element::render_elements! {
     /// Composite element enum rendered offscreen for headless and nested output screencopies.
-    CaptureOutputElement<=GlesRenderer>;
+    pub(crate) CaptureOutputElement<=GlesRenderer>;
     Surface = WaylandSurfaceRenderElement<GlesRenderer>,
     Cursor = MemoryRenderBufferRenderElement<GlesRenderer>,
     Blur = BlurElement,
@@ -248,9 +248,10 @@ pub(crate) fn fulfill_pending_screencopies(
 
 /// Build the front-to-back render elements for `output` on headless/nested backends (cursor, Overlay/Top layers,
 /// windows overlapping `output`, Bottom/Background layers, plus frosted-glass backdrop blur matching bare-metal DRM).
+/// The nested backend draws its window with them too.
 /// Returns `(elements, cursor_count)`.
 #[allow(clippy::too_many_lines)] // full front-to-back scene assembly across layers, windows, tint, and blur
-fn build_capture_output_elements(
+pub(crate) fn build_capture_output_elements(
     state: &NeoDeskComp,
     output: &Output,
     renderer: &mut GlesRenderer,

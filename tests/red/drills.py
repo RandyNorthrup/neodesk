@@ -2747,6 +2747,15 @@ DRILLS = [
         r"a_fullscreen_window_covers_the_bar_but_not_what_is_on_the_overlay_layer",
     ),
     Drill(
+        "comp-a-nested-desktop-is-upright",
+        "a desktop in a window of another desktop is not upside down",
+        "crates/neodesk-comp/src/backend.rs",
+        "OutputDamageTracker::new(size, scale, Transform::Flipped180)",
+        "OutputDamageTracker::new(size, scale, Transform::Normal)",
+        (CARGO, "test", "-p", "neodesk-comp", "--locked", "--test", "headless_compositor", "a_nested_desktop"),
+        r"a_nested_desktop_is_drawn_upright_and_a_fullscreen_window_covers_its_bar",
+    ),
+    Drill(
         "comp-an-opened-dock-gets-the-keyboard",
         "the dock opened with a key answers to Esc, the arrows and Enter",
         "crates/neodesk-comp/src/handlers.rs",
