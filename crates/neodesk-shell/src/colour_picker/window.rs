@@ -431,37 +431,21 @@ impl ColourPicker {
             let this = Self { inner };
             let step = if mods.contains(gtk::gdk::ModifierType::SHIFT_MASK) { 10.0 } else { 1.0 };
             match key {
-                gtk::gdk::Key::Escape => {
-                    this.cancel();
-                    glib::Propagation::Stop
-                }
+                gtk::gdk::Key::Escape => this.cancel(),
                 gtk::gdk::Key::Return | gtk::gdk::Key::KP_Enter => {
                     let _ = this.pick_current();
-                    glib::Propagation::Stop
                 }
                 gtk::gdk::Key::Tab | gtk::gdk::Key::space => {
                     this.inner.format.set(this.inner.format.get().next());
                     this.redraw_pointed();
-                    glib::Propagation::Stop
                 }
-                gtk::gdk::Key::Left => {
-                    this.nudge(-step, 0.0);
-                    glib::Propagation::Stop
-                }
-                gtk::gdk::Key::Right => {
-                    this.nudge(step, 0.0);
-                    glib::Propagation::Stop
-                }
-                gtk::gdk::Key::Up => {
-                    this.nudge(0.0, -step);
-                    glib::Propagation::Stop
-                }
-                gtk::gdk::Key::Down => {
-                    this.nudge(0.0, step);
-                    glib::Propagation::Stop
-                }
-                _ => glib::Propagation::Proceed,
+                gtk::gdk::Key::Left => this.nudge(-step, 0.0),
+                gtk::gdk::Key::Right => this.nudge(step, 0.0),
+                gtk::gdk::Key::Up => this.nudge(0.0, -step),
+                gtk::gdk::Key::Down => this.nudge(0.0, step),
+                _ => return glib::Propagation::Proceed,
             }
+            glib::Propagation::Stop
         });
         surf.window.add_controller(keys);
 

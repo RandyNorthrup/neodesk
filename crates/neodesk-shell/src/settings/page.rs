@@ -12,6 +12,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use gtk::prelude::*;
 
@@ -43,6 +44,9 @@ const DEFAULT_DOUBLE_CLICK_MS: u64 = 400;
 pub const APP_ICON_PX: i32 = 32;
 /// A text field's width: a path or a font name read whole (GTK's default shows ~20 characters).
 pub const TEXT_WIDTH_CHARS: i32 = 34;
+/// The two names of the button that uninstalls an app: the first press asks, the second one does it.
+const UNINSTALL: &str = "Uninstall";
+const REALLY_UNINSTALL: &str = "Really uninstall";
 
 /// Sends a command to Settings' thread.
 pub type Send = Rc<dyn Fn(Command)>;
@@ -195,6 +199,12 @@ struct Inner {
     /// Currently highlighted row widget (if any) and its auto-clear timer.
     highlighted_row: RefCell<Option<gtk::Widget>>,
     highlight_timer: RefCell<Option<glib::SourceId>>,
+    /// The list with a `"Really uninstall"` button, and the time after which that goes back to `"Uninstall"` unless
+    /// the mouse or the keyboard is on it (`#391`).
+    confirm_timer: RefCell<Option<glib::SourceId>>,
+    confirm_owner: Cell<Option<ControlId>>,
+    confirm_hovered: Cell<bool>,
+    confirm_focused: Cell<bool>,
     /// Rows with wide controls (text entries, dropdowns, sliders, meters) that stack vertically on compact sheets.
     stackable_rows: RefCell<HashMap<ControlId, gtk::Box>>,
     /// Row title labels that wrap only on compact portrait/zoomed sheets (keeping desktop measurement exact).
@@ -293,6 +303,10 @@ impl Page {
                 stackable_rows: RefCell::new(HashMap::new()),
                 row_labels: RefCell::new(HashMap::new()),
                 detail_labels: RefCell::new(HashMap::new()),
+                confirm_timer: RefCell::new(None),
+                confirm_owner: Cell::new(None),
+                confirm_hovered: Cell::new(false),
+                confirm_focused: Cell::new(false),
                 entries: RefCell::new(Vec::new()),
                 in_flight: RefCell::new(HashMap::new()),
                 expected: RefCell::new(VecDeque::new()),
@@ -496,7 +510,7 @@ impl Page {
         row.add_css_class("settings-row-highlight");
         self.inner.highlighted_row.replace(Some(row.clone()));
         let weak = Rc::downgrade(&self.inner);
-        let timer = glib::timeout_add_local_once(std::time::Duration::from_millis(2200), move || {
+        let timer = glib::timeout_add_local_once(Duration::from_millis(2200), move || {
             if let Some(inner) = weak.upgrade() {
                 inner.highlight_timer.replace(None);
                 Self { inner }.clear_highlight();
@@ -530,7 +544,7 @@ impl Page {
         });
         // Re-apply scroll once layout completes after a stack switch or Advanced expander reveal.
         let weak_settle = Rc::downgrade(&self.inner);
-        glib::timeout_add_local_once(std::time::Duration::from_millis(60), move || {
+        glib::timeout_add_local_once(Duration::from_millis(60), move || {
             if let Some(inner) = weak_settle.upgrade() {
                 scroll_and_focus(&inner, &row, &focus_target, pinned);
             }
@@ -570,19 +584,67 @@ impl Page {
         (self.inner.send)(Command::Refresh { page: self.inner.id.clone(), editing: self.editing() });
     }
 
+    fn cancel_confirm_timer(&self) {
+        if let Some(id) = self.inner.confirm_timer.borrow_mut().take() {
+            id.remove();
+        }
+    }
+
+    fn reset_confirm_state(&self) {
+        self.cancel_confirm_timer();
+        self.inner.confirm_owner.set(None);
+        self.inner.confirm_hovered.set(false);
+        self.inner.confirm_focused.set(false);
+        arm_inner_message_timer(&self.inner);
+    }
+
+    fn schedule_confirm_disarm(&self) {
+        self.cancel_confirm_timer();
+        if self.inner.confirm_owner.get().is_none()
+            || !self.inner.shown.get()
+            || self.inner.confirm_hovered.get()
+            || self.inner.confirm_focused.get()
+        {
+            return;
+        }
+        let delay = self.inner.message_dismiss_ms.get().unwrap_or(MESSAGE_DISMISS_BASE_MS);
+        let weak = Rc::downgrade(&self.inner);
+        let id = glib::timeout_add_local_once(Duration::from_millis(delay), move || {
+            let Some(inner) = weak.upgrade() else { return };
+            inner.confirm_timer.borrow_mut().take();
+            let page = Self { inner };
+            if page.inner.confirm_owner.get().is_none()
+                || !page.inner.shown.get()
+                || page.inner.confirm_hovered.get()
+                || page.inner.confirm_focused.get()
+            {
+                return;
+            }
+            page.reset_confirm_state();
+            page.inner.expected.borrow_mut().push_back(PendingCommand::Refresh);
+            (page.inner.send)(Command::Disarm { page: page.inner.id.clone(), editing: page.editing() });
+        });
+        self.inner.confirm_timer.replace(Some(id));
+    }
+
     /// Settings shows or hides this page (live readings such as the input meter run only while shown).
     pub fn set_shown(&self, shown: bool) {
         if shown == self.inner.shown.replace(shown) {
             return;
         }
+        let had_confirm = !shown && self.inner.confirm_owner.get().is_some();
         if !shown {
             // Clear any banner, search highlight, and held-key state when closing Settings or switching pages (`#363`).
             self.clear_highlight();
             self.show_message(None);
             self.inner.keys_held.borrow_mut().clear();
             self.inner.last_key_was_repeat.set(false);
+            self.reset_confirm_state();
         }
         (self.inner.send)(Command::Shown { page: self.inner.id.clone(), shown });
+        if had_confirm {
+            self.refresh();
+        }
         for widget in self.inner.widgets.borrow().values() {
             match widget {
                 Widget::Meter { bar, level, timer } => {
@@ -592,7 +654,7 @@ impl Page {
                     if shown {
                         let (bar, level) = (bar.clone(), level.clone());
                         timer.replace(Some(glib::timeout_add_local(
-                            std::time::Duration::from_millis(METER_INTERVAL_MS),
+                            Duration::from_millis(METER_INTERVAL_MS),
                             move || {
                                 bar.set_value(level.get());
                                 glib::ControlFlow::Continue
@@ -773,7 +835,7 @@ impl Page {
                 self.fill_items(id, holder, *reorderable, all, last_items, live_rows, &items);
             }
             (Widget::Rows { holder, empty, last_rows, live_rows, empty_label }, Value::Rows(rows)) => {
-                self.fill_rows(holder, empty, last_rows, live_rows, empty_label, &rows);
+                self.fill_rows(id, holder, empty, last_rows, live_rows, empty_label, &rows);
             }
             (Widget::Info { value }, Value::Info(text)) => value.set_label(&text),
             (Widget::Arrangement { view }, Value::Arrangement(screens)) => view.refresh(screens),
@@ -1564,7 +1626,8 @@ impl Page {
     }
 
     /// Block auto-repeated Enter/Space presses AND pointer clicks within `gtk-double-click-time` of appearance from
-    /// accidentally confirming a newly armed destructive button like `Really uninstall` (`#362`).
+    /// accidentally confirming a newly armed destructive button like `Really uninstall` (`#362`). Every blocked click
+    /// starts that time again, so no row of quick clicks gets through, however long it is (`#391`).
     ///
     /// Returns a flag set when a pointer click within `gtk-double-click-time` was intercepted so `connect_clicked`
     /// drops it regardless of GTK4's internal `GtkButton` gesture ordering.
@@ -1588,7 +1651,7 @@ impl Page {
 
         let click_guard = gtk::GestureClick::new();
         click_guard.set_propagation_phase(gtk::PropagationPhase::Capture);
-        let armed_at = std::time::Instant::now();
+        let quiet_since = Cell::new(Instant::now());
         let (btn_weak, blocked_ptr) = (button.downgrade(), Rc::clone(&click_blocked));
         click_guard.connect_pressed(move |gesture, _, _, _| {
             let double_click_ms = btn_weak
@@ -1596,7 +1659,8 @@ impl Page {
                 .and_then(|btn| u64::try_from(btn.settings().gtk_double_click_time()).ok())
                 .filter(|&ms| ms > 0)
                 .unwrap_or(DEFAULT_DOUBLE_CLICK_MS);
-            if armed_at.elapsed() < std::time::Duration::from_millis(double_click_ms) {
+            if quiet_since.get().elapsed() < Duration::from_millis(double_click_ms) {
+                quiet_since.set(Instant::now());
                 blocked_ptr.set(true);
                 gesture.set_state(gtk::EventSequenceState::Claimed);
             } else {
@@ -1916,8 +1980,10 @@ impl Page {
         ItemRowWidgets { row, label, index: index_cell, buttons }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn fill_rows(
         &self,
+        id: ControlId,
         holder: &gtk::Box,
         empty: &str,
         last_rows: &RefCell<Option<Vec<RowView>>>,
@@ -1986,6 +2052,15 @@ impl Page {
 
         *empty_label.borrow_mut() = next_empty_label;
         *live_rows.borrow_mut() = new_live;
+
+        if rows.iter().any(|row| row.actions.iter().any(|action| action.label == REALLY_UNINSTALL)) {
+            // The question stays as long as the button that answers it.
+            self.inner.confirm_owner.set(Some(id));
+            cancel_inner_message_timer(&self.inner);
+            self.schedule_confirm_disarm();
+        } else if self.inner.confirm_owner.get() == Some(id) {
+            self.reset_confirm_state();
+        }
     }
 
     fn build_dynamic_row(&self, row: &RowView) -> DynamicRowWidgets {
@@ -2143,14 +2218,55 @@ impl Page {
         existing.actions = new_actions;
     }
 
+    /// Keep the question of a `"Really uninstall"` button open while the mouse or the keyboard is on it (`#391`).
+    fn watch_confirm_button(&self, button: &gtk::Button) {
+        self.inner.confirm_hovered.set(false);
+        self.inner.confirm_focused.set(false);
+        let motion = gtk::EventControllerMotion::new();
+        let on_hover_enter = Rc::downgrade(&self.inner);
+        motion.connect_enter(move |_, _, _| {
+            if let Some(inner) = on_hover_enter.upgrade() {
+                inner.confirm_hovered.set(true);
+                Self { inner }.cancel_confirm_timer();
+            }
+        });
+        let on_hover_leave = Rc::downgrade(&self.inner);
+        motion.connect_leave(move |_| {
+            if let Some(inner) = on_hover_leave.upgrade() {
+                inner.confirm_hovered.set(false);
+                Self { inner }.schedule_confirm_disarm();
+            }
+        });
+        button.add_controller(motion);
+
+        // Only visible keyboard focus keeps the question open; the focus that a mouse click leaves behind doesn't.
+        let on_state = Rc::downgrade(&self.inner);
+        button.connect_state_flags_changed(move |btn, _| {
+            let Some(inner) = on_state.upgrade() else { return };
+            let visible_focus = btn.state_flags().contains(gtk::StateFlags::FOCUS_VISIBLE);
+            if visible_focus == inner.confirm_focused.get() {
+                return;
+            }
+            inner.confirm_focused.set(visible_focus);
+            if visible_focus {
+                Self { inner }.cancel_confirm_timer();
+            } else {
+                Self { inner }.schedule_confirm_disarm();
+            }
+        });
+    }
+
     fn row_button(&self, row: &RowView, action: &RowActionView) -> RowActionWidgets {
-        let button = gtk::Button::with_label(&action.label);
+        let button = match action.label.as_str() {
+            UNINSTALL => confirm_width_button(UNINSTALL, REALLY_UNINSTALL),
+            REALLY_UNINSTALL => confirm_width_button(REALLY_UNINSTALL, UNINSTALL),
+            label => gtk::Button::with_label(label),
+        };
         a11y::name(&button, &format!("{} {}", action.label, row.title), None);
         let click_blocked = if action.destructive {
             button.add_css_class("settings-danger");
-            if matches!(action.label.as_str(), "Uninstall" | "Really uninstall") {
-                // Keep Uninstall / Really uninstall identical width so Modify never shifts left on click (#124).
-                button.set_width_request(124);
+            if action.label == REALLY_UNINSTALL {
+                self.watch_confirm_button(&button);
             }
             Some(self.guard_destructive_button(&button))
         } else {
@@ -2461,12 +2577,12 @@ fn hide_inner_message(inner: &Inner) {
 
 fn arm_inner_message_timer(inner: &Rc<Inner>) {
     cancel_inner_message_timer(inner);
-    if inner.message_hovered.get() || inner.message_focused.get() {
+    if inner.message_hovered.get() || inner.message_focused.get() || inner.confirm_owner.get().is_some() {
         return;
     }
     let Some(ms) = inner.message_dismiss_ms.get() else { return };
     let weak = Rc::downgrade(inner);
-    let timer = glib::timeout_add_local_once(std::time::Duration::from_millis(ms), move || {
+    let timer = glib::timeout_add_local_once(Duration::from_millis(ms), move || {
         if let Some(inner) = weak.upgrade() {
             inner.message_timer.replace(None);
             hide_inner_message(&inner);
@@ -2488,6 +2604,25 @@ fn banner_dismiss_ms(text: &str) -> Option<u64> {
 
 fn is_persistent_notice(text: &str) -> bool {
     text.to_ascii_lowercase().contains("passphrase:")
+}
+
+/// Build a button sized to the wider of `active_label` and `alternate_label` in the live font & theme,
+/// using a homogeneous `GtkStack` so switching labels never shifts neighboring buttons (`#391`).
+fn confirm_width_button(active_label: &str, alternate_label: &str) -> gtk::Button {
+    let stack = gtk::Stack::builder()
+        .hhomogeneous(true)
+        .vhomogeneous(true)
+        .transition_type(gtk::StackTransitionType::None)
+        .build();
+    let active = gtk::Label::new(Some(active_label));
+    let alternate =
+        gtk::Label::builder().label(alternate_label).accessible_role(gtk::AccessibleRole::Presentation).build();
+    stack.add_named(&active, Some("active"));
+    stack.add_named(&alternate, Some("alternate"));
+    stack.set_visible_child_name("active");
+    let button = gtk::Button::builder().child(&stack).build();
+    button.add_css_class("text-button");
+    button
 }
 
 /// `items` with the item at `index` swapped with its neighbour `step` away (unchanged at either end).

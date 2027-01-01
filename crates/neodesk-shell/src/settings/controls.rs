@@ -891,6 +891,8 @@ pub struct PageSpec {
     pub basic: Sections,
     /// The Advanced sections (none: no expander).
     pub advanced: Sections,
+    /// Optional hook called when the page is hidden, Settings closes, or a transient confirmation expires (`#391`).
+    pub on_leave: Option<Rc<dyn Fn()>>,
 }
 
 impl PageSpec {
@@ -908,12 +910,20 @@ impl PageSpec {
             icon: icon.to_owned(),
             basic: Rc::new(basic),
             advanced: Rc::new(advanced),
+            on_leave: None,
         }
     }
 
     /// A page with Basic sections only.
     pub fn basic_only(id: &str, title: &str, icon: &str, basic: impl Fn() -> Vec<Section> + 'static) -> Self {
         Self::new(id, title, icon, basic, Vec::new)
+    }
+
+    /// Attach a callback invoked when the page leaves view or a transient armed action expires (`#391`).
+    #[must_use]
+    pub fn with_on_leave(mut self, on_leave: impl Fn() + 'static) -> Self {
+        self.on_leave = Some(Rc::new(on_leave));
+        self
     }
 }
 

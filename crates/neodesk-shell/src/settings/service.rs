@@ -379,6 +379,10 @@ impl Registry {
                 }
             }
             Command::Shown { page, shown } => self.shown(&page, shown),
+            Command::Disarm { page, editing } => {
+                self.notify_leave(&page);
+                self.refresh(&page, Status::Set(None), &editing);
+            }
             Command::Answer { question, answer } => self.desktop.answered(question, answer),
         }
     }
@@ -437,7 +441,16 @@ impl Registry {
         }
     }
 
+    fn notify_leave(&self, page: &str) {
+        if let Some(on_leave) = self.specs.iter().find(|s| s.id == page).and_then(|s| s.on_leave.as_ref()) {
+            on_leave();
+        }
+    }
+
     fn shown(&self, page: &str, shown: bool) {
+        if !shown {
+            self.notify_leave(page);
+        }
         let meters: Vec<Control> = {
             let mut built = self.built.borrow_mut();
             let Some(built) = built.get_mut(page) else { return };
@@ -732,7 +745,7 @@ mod tests {
 
     use super::{Desktop, Outbox, Registry};
     use crate::settings::controls::{PageSpec, Row, RowAction, Section, SettingError, build};
-    use crate::settings::view::{Command, Effect, Input, Value};
+    use crate::settings::view::{Command, Effect, Input, Status, Value};
 
     fn test_dirs(tag: &str) -> XdgDirs {
         let root = std::env::temp_dir().join(format!("neodesk-settings-{tag}-{}", std::process::id()));
@@ -760,6 +773,7 @@ mod tests {
         let out = Outbox::new(tx);
         let desktop = Desktop::new(test_dirs("rebuild"), out.clone());
         let spec = PageSpec {
+            on_leave: None,
             id: "appearance".to_owned(),
             title: "Appearance".to_owned(),
             icon: "preferences-desktop-appearance-symbolic".to_owned(),
@@ -816,6 +830,7 @@ mod tests {
 
         let (g, conf, inv) = (Rc::clone(&round), Rc::clone(&confirming), Rc::clone(&invoked));
         let spec = PageSpec {
+            on_leave: None,
             id: "apps".to_owned(),
             title: "Apps".to_owned(),
             icon: "application-x-executable-symbolic".to_owned(),
@@ -916,6 +931,7 @@ mod tests {
 
         let (sg, with_music, wr) = (Rc::clone(&stream_gen), Rc::clone(&include_second), Rc::clone(&writes));
         let spec = PageSpec {
+            on_leave: None,
             id: "sound".to_owned(),
             title: "Sound".to_owned(),
             icon: "audio-speakers-symbolic".to_owned(),
@@ -1018,6 +1034,7 @@ mod tests {
         let out = Outbox::new(tx);
         let desktop = Desktop::new(test_dirs("empty-group"), out.clone());
         let spec = PageSpec {
+            on_leave: None,
             id: "sound".to_owned(),
             title: "Sound".to_owned(),
             icon: "audio-volume-high-symbolic".to_owned(),
@@ -1055,6 +1072,7 @@ mod tests {
         let s_get = Rc::clone(&stored);
         let s_set = Rc::clone(&stored);
         let spec = PageSpec {
+            on_leave: None,
             id: "network".to_owned(),
             title: "Network".to_owned(),
             icon: "network-wireless-symbolic".to_owned(),
@@ -1139,6 +1157,7 @@ mod tests {
         let items_ref = Rc::clone(&items);
         let removed_ref = Rc::clone(&removed);
         let spec = PageSpec {
+            on_leave: None,
             id: "vpn".to_owned(),
             title: "VPN".to_owned(),
             icon: "network-vpn-symbolic".to_owned(),
@@ -1214,6 +1233,7 @@ mod tests {
         let written: Rc<RefCell<Vec<&'static str>>> = Rc::new(RefCell::new(Vec::new()));
         let (order_ref, written_ref) = (Rc::clone(&order), Rc::clone(&written));
         let spec = PageSpec {
+            on_leave: None,
             id: "sound".to_owned(),
             title: "Sound".to_owned(),
             icon: "audio-speakers-symbolic".to_owned(),
@@ -1300,6 +1320,7 @@ mod tests {
         let written: Rc<RefCell<Vec<i64>>> = Rc::new(RefCell::new(Vec::new()));
         let (streams_ref, written_ref) = (Rc::clone(&streams), Rc::clone(&written));
         let spec = PageSpec {
+            on_leave: None,
             id: "sound".to_owned(),
             title: "Sound".to_owned(),
             icon: "audio-speakers-symbolic".to_owned(),
@@ -1414,6 +1435,7 @@ mod tests {
         };
         let desktop = Desktop::new(dirs, out.clone());
         let spec = PageSpec {
+            on_leave: None,
             id: "display".to_owned(),
             title: "Display".to_owned(),
             icon: "video-display-symbolic".to_owned(),
@@ -1469,6 +1491,7 @@ mod tests {
         let vpn_flag = Rc::clone(&vpn_selected);
 
         let spec = PageSpec {
+            on_leave: None,
             id: "network".to_owned(),
             title: "Network".to_owned(),
             icon: "network-wired-symbolic".to_owned(),
@@ -1551,5 +1574,64 @@ mod tests {
         }
         assert!(page_items.iter().any(|i| i.label == "Brightness"));
         assert!(page_items.iter().any(|i| i.label == "Server / Gateway"));
+    }
+
+    #[test]
+    fn shown_false_and_disarm_invoke_on_leave_and_clear_banner() {
+        use std::cell::Cell;
+
+        let (tx, mut rx) = mpsc::unbounded();
+        let out = Outbox::new(tx);
+        let root = std::env::temp_dir().join("neodesk-settings-disarm-test");
+        let dirs = XdgDirs {
+            home: root.clone(),
+            config_home: root.join("config"),
+            cache_home: root.join("cache"),
+            state_home: root.join("state"),
+            data_home: root.join("data"),
+            runtime_dir: None,
+        };
+        let desktop = Desktop::new(dirs, out.clone());
+        let armed = Rc::new(Cell::new(true));
+        let armed_leave = Rc::clone(&armed);
+        let armed_read = Rc::clone(&armed);
+        let spec = PageSpec::basic_only("installed-apps", "Installed apps", "view-app-grid-symbolic", move || {
+            let armed_read = Rc::clone(&armed_read);
+            vec![Section::new(
+                "Apps",
+                vec![build::info(
+                    "State",
+                    Rc::new(move || Ok(if armed_read.get() { "armed".to_owned() } else { "idle".to_owned() })),
+                )],
+            )]
+        })
+        .with_on_leave(move || armed_leave.set(false));
+
+        let registry = Registry::new(desktop, vec![spec], out);
+        registry.handle(Command::Build("installed-apps".to_owned()));
+        // Build calls shown(false) before inserting, so re-arm after initial build.
+        armed.set(true);
+        registry.handle(Command::Shown { page: "installed-apps".to_owned(), shown: true });
+        assert!(armed.get());
+
+        // Leaving the page (Settings closed or switched away) disarms immediately.
+        registry.handle(Command::Shown { page: "installed-apps".to_owned(), shown: false });
+        assert!(!armed.get(), "Command::Shown(false) must invoke PageSpec::on_leave");
+
+        // Command::Disarm invokes on_leave and refreshes with Status::Set(None) to hide the banner.
+        armed.set(true);
+        while rx.try_recv().is_ok() {}
+        registry.handle(Command::Disarm { page: "installed-apps".to_owned(), editing: Vec::new() });
+        assert!(!armed.get(), "Command::Disarm must invoke PageSpec::on_leave");
+        let mut saw_clear = false;
+        while let Ok(eff) = rx.try_recv() {
+            if let Effect::Readings { page, message, .. } = eff
+                && page == "installed-apps"
+                && message == Status::Set(None)
+            {
+                saw_clear = true;
+            }
+        }
+        assert!(saw_clear, "Command::Disarm must emit Readings with Status::Set(None)");
     }
 }

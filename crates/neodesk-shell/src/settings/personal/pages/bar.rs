@@ -197,6 +197,7 @@ impl BarPage {
             icon: "focus-top-bar-symbolic".to_owned(),
             basic: Rc::new(move || basic.basic()),
             advanced: Rc::new(move || advanced.advanced()),
+            on_leave: None,
         }
     }
 }
