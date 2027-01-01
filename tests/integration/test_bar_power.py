@@ -89,6 +89,87 @@ def test_the_native_battery_and_power_mode_are_read_and_followed(buses: Buses, t
         source.close()
 
 
+def test_non_bat0_and_multi_battery_sources_are_read_and_followed(buses: Buses, tmp_path: Path) -> None:
+    """Power follows non-BAT0 batteries (e.g. test_battery, BAT1) and combines multiple system batteries (#433)."""
+    upower = buses.mock(UPOWER_MOCK, "/org/freedesktop/UPower", system=True)
+    bat1 = upower.AddDischargingBattery("battery_test_battery", "Test Battery", 50.0, 2 * HOUR)
+    upower.SetDeviceProperties(
+        bat1,
+        dbus.Dictionary({"Energy": dbus.Double(25.0), "EnergyFull": dbus.Double(50.0)}, signature="sv"),
+    )
+    bat1_mock = buses.mock(UPOWER_MOCK, bat1, system=True)
+    bat1_mock.AddProperties(
+        "org.freedesktop.UPower.Device",
+        dbus.Dictionary(
+            {
+                "EnergyFullDesign": dbus.Double(55.0),
+                "EnergyRate": dbus.Double(10.0),
+                "Capacity": dbus.Double(90.9),
+                "ChargeCycles": dbus.Int32(15),
+            },
+            signature="sv",
+        ),
+    )
+    source = bar_native.native_power(env_of(buses), tmp_path / "keep-awake.json", tmp_path / "keep-awake-lid")
+    try:
+        assert spin(lambda: source.battery.get("Percentage") == 50.0)
+        assert spin(
+            lambda: (
+                source.info()
+                == [
+                    ("Charge", "50%"),
+                    ("Status", "On battery, 2 h 0 min left"),
+                    ("Power draw", "10.0 W"),
+                    ("Health", "91% of original capacity, 15 cycles"),
+                ]
+            )
+        )
+
+        # Live property signal on the non-BAT0 battery path updates immediately.
+        upower.SetDeviceProperties(
+            bat1,
+            dbus.Dictionary({"Percentage": dbus.Double(40.0), "Energy": dbus.Double(20.0)}, signature="sv"),
+        )
+        assert spin(lambda: source.battery.get("Percentage") == 40.0)
+
+        # Adding a second system battery combines charge, draw, remaining time, and health weighted by capacity.
+        bat2 = upower.AddDischargingBattery("battery_BAT1", "External Battery", 100.0, 3 * HOUR)
+        bat2_mock = buses.mock(UPOWER_MOCK, bat2, system=True)
+        bat2_mock.AddProperties(
+            "org.freedesktop.UPower.Device",
+            dbus.Dictionary(
+                {
+                    "EnergyFullDesign": dbus.Double(150.0),
+                    "EnergyRate": dbus.Double(5.0),
+                    "Capacity": dbus.Double(100.0),
+                },
+                signature="sv",
+            ),
+        )
+        upower.SetDeviceProperties(
+            bat2,
+            dbus.Dictionary(
+                {"Energy": dbus.Double(150.0), "EnergyFull": dbus.Double(150.0), "Percentage": dbus.Double(100.0)},
+                signature="sv",
+            ),
+        )
+        # (20 + 150) / (50 + 150) = 85.0%, draw = 15.0 W, health = (50 + 150) / (55 + 150) = 97.56% -> 98%.
+        assert spin(lambda: source.battery.get("Percentage") == 85.0)
+        assert spin(
+            lambda: (
+                source.info()
+                == [
+                    ("Charge", "85%"),
+                    ("Status", "On battery, 11 h 20 min left"),
+                    ("Power draw", "15.0 W"),
+                    ("Health", "98% of original capacity"),
+                ]
+            )
+        )
+    finally:
+        source.close()
+
+
 @pytest.mark.parametrize("implementation", ["native"])
 def test_keep_awake_follows_its_unit_and_starts_and_stops_it(buses: Buses, tmp_path: Path, implementation: str) -> None:
     _ = implementation

@@ -8,21 +8,31 @@
 //! changes while it is open. Keep awake is [`neodesk_services::keep_awake`], which Settings' Power page uses too.
 
 use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::time::Duration;
 
-use zbus::{Connection, OwnedObjectPath, Variant};
+use zbus::{Connection, OwnedObjectPath, OwnedVariant, Variant};
 
 use crate::dbus::{self, Props, Subscription};
 use crate::sources::Listeners;
 
 const UPOWER: &str = "org.freedesktop.UPower";
 const UPOWER_PATH: &str = "/org/freedesktop/UPower";
-const UPOWER_BATTERY: &str = "/org/freedesktop/UPower/devices/battery_BAT0";
+const UPOWER_DISPLAY: &str = "/org/freedesktop/UPower/devices/DisplayDevice";
 const UPOWER_DEVICE: &str = "org.freedesktop.UPower.Device";
 const PROFILES: &str = "org.freedesktop.UPower.PowerProfiles";
 const PROFILES_PATH: &str = "/org/freedesktop/UPower/PowerProfiles";
 const CALL_TIMEOUT: Duration = Duration::from_secs(3);
+
+const UPOWER_TYPE_BATTERY: i64 = 2;
+const UPOWER_STATE_CHARGING: i64 = 1;
+const UPOWER_STATE_DISCHARGING: i64 = 2;
+const UPOWER_STATE_FULL: i64 = 4;
+const UPOWER_STATE_PENDING_CHARGE: i64 = 5;
+const UPOWER_STATE_PENDING_DISCHARGE: i64 = 6;
+const FULL_PERCENT: f64 = 100.0;
+const SECONDS_PER_HOUR: f64 = 3600.0;
 
 /// A wireless peripheral battery reported by UPower (mouse, keyboard, headset, controller, stylus).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -101,11 +111,212 @@ pub fn parse_peripheral_battery(path: &str, props: &Props) -> Option<PeripheralB
     })
 }
 
+/// Whether `props` at `path` represents a system-powering battery slot (even if currently empty).
+#[must_use]
+pub fn is_system_battery_slot(path: &str, props: &Props) -> bool {
+    !path.ends_with("/DisplayDevice")
+        && dbus::integer(props, "Type") == Some(UPOWER_TYPE_BATTERY)
+        && dbus::boolean(props, "PowerSupply")
+}
+
+/// Whether `props` at `path` represents a present system-powering battery (excluding peripherals and empty bays).
+#[must_use]
+pub fn is_system_battery(path: &str, props: &Props) -> bool {
+    is_system_battery_slot(path, props) && dbus::boolean(props, "IsPresent")
+}
+
+fn owned(value: &Variant<'_>) -> OwnedVariant {
+    value.try_to_owned().unwrap_or_else(|_| OwnedVariant::from(false))
+}
+
+fn nonneg_f64(props: &Props, key: &str) -> Option<f64> {
+    match props.get(key).map(|v| &**v) {
+        Some(Variant::Bool(_)) | None => None,
+        Some(other) => dbus::value_number(other).filter(|v| v.is_finite() && *v >= 0.0),
+    }
+}
+
+fn pos_f64(props: &Props, key: &str) -> Option<f64> {
+    nonneg_f64(props, key).filter(|v| *v > 0.0)
+}
+
+fn state_of(props: &Props) -> i64 {
+    props
+        .get("State")
+        .and_then(|v| match &**v {
+            Variant::Bool(_) => None,
+            other => dbus::value_integer(other),
+        })
+        .unwrap_or(0)
+}
+
+fn display_is_battery(display: &Props) -> bool {
+    dbus::integer(display, "Type") == Some(UPOWER_TYPE_BATTERY)
+        && dbus::boolean(display, "IsPresent")
+        && display.contains_key("Percentage")
+}
+
+fn combined_state(batteries: &[&Props], display: Option<&Props>) -> i64 {
+    let states: Vec<i64> = batteries.iter().map(|p| state_of(p)).collect();
+    if states.contains(&UPOWER_STATE_CHARGING) {
+        return UPOWER_STATE_CHARGING;
+    }
+    if states.contains(&UPOWER_STATE_DISCHARGING) {
+        return UPOWER_STATE_DISCHARGING;
+    }
+    if states.contains(&UPOWER_STATE_PENDING_CHARGE) {
+        return UPOWER_STATE_PENDING_CHARGE;
+    }
+    if states.contains(&UPOWER_STATE_PENDING_DISCHARGE) {
+        return UPOWER_STATE_PENDING_DISCHARGE;
+    }
+    if !states.is_empty() && states.iter().all(|&s| s == UPOWER_STATE_FULL) {
+        return UPOWER_STATE_FULL;
+    }
+    if let Some(d) = display.filter(|d| display_is_battery(d)) {
+        let s = state_of(d);
+        if s != 0 {
+            return s;
+        }
+    }
+    states.into_iter().find(|&s| s != 0).unwrap_or(0)
+}
+
+fn combine_energy_and_times(list: &[&Props], state: i64, valid_display: Option<&Props>, out: &mut Props) {
+    let all_have_full = list.iter().all(|p| pos_f64(p, "EnergyFull").is_some());
+    let mut total_energy = 0.0;
+    let mut total_energy_full = 0.0;
+    if all_have_full {
+        for p in list {
+            let full = pos_f64(p, "EnergyFull").unwrap_or(0.0);
+            let pct = nonneg_f64(p, "Percentage");
+            let energy = match (nonneg_f64(p, "Energy"), pct) {
+                (Some(e), Some(pct)) if ((e / full) * FULL_PERCENT - pct).abs() <= 1.0 => e,
+                (_, Some(pct)) => full * (pct / FULL_PERCENT),
+                (Some(e), None) => e,
+                (None, None) => 0.0,
+            };
+            total_energy += energy;
+            total_energy_full += full;
+        }
+        if total_energy_full > 0.0 {
+            let pct = (FULL_PERCENT * total_energy / total_energy_full).clamp(0.0, FULL_PERCENT);
+            out.insert("Percentage".into(), owned(&Variant::F64(pct)));
+            out.insert("Energy".into(), owned(&Variant::F64(total_energy)));
+            out.insert("EnergyFull".into(), owned(&Variant::F64(total_energy_full)));
+        }
+    } else if let Some(disp_pct) = valid_display.and_then(|d| nonneg_f64(d, "Percentage")) {
+        out.insert("Percentage".into(), owned(&Variant::F64(disp_pct.clamp(0.0, FULL_PERCENT))));
+    } else {
+        let pcts: Vec<f64> = list.iter().filter_map(|p| nonneg_f64(p, "Percentage")).collect();
+        if !pcts.is_empty() {
+            #[allow(clippy::cast_precision_loss)]
+            let mean = pcts.iter().sum::<f64>() / pcts.len() as f64;
+            out.insert("Percentage".into(), owned(&Variant::F64(mean.clamp(0.0, FULL_PERCENT))));
+        }
+    }
+
+    let mut total_rate: f64 = list.iter().filter_map(|p| pos_f64(p, "EnergyRate")).sum();
+    if total_rate == 0.0
+        && let Some(disp_rate) = valid_display.and_then(|d| pos_f64(d, "EnergyRate"))
+    {
+        total_rate = disp_rate;
+    }
+    if total_rate > 0.0 {
+        out.insert("EnergyRate".into(), owned(&Variant::F64(total_rate)));
+    }
+
+    #[allow(clippy::cast_possible_truncation)]
+    if state == UPOWER_STATE_DISCHARGING {
+        let tte = if total_energy_full > 0.0 && total_rate > 0.0 {
+            (total_energy / total_rate * SECONDS_PER_HOUR).round() as i64
+        } else if let Some(disp_tte) = valid_display.and_then(|d| pos_f64(d, "TimeToEmpty")) {
+            disp_tte.round() as i64
+        } else {
+            list.iter().filter_map(|p| pos_f64(p, "TimeToEmpty")).sum::<f64>().round() as i64
+        };
+        if tte > 0 {
+            out.insert("TimeToEmpty".into(), OwnedVariant::from(tte));
+        }
+    } else if state == UPOWER_STATE_CHARGING {
+        let ttf = if total_energy_full > 0.0 && total_rate > 0.0 && total_energy_full > total_energy {
+            ((total_energy_full - total_energy) / total_rate * SECONDS_PER_HOUR).round() as i64
+        } else if let Some(disp_ttf) = valid_display.and_then(|d| pos_f64(d, "TimeToFull")) {
+            disp_ttf.round() as i64
+        } else {
+            list.iter().filter_map(|p| pos_f64(p, "TimeToFull")).sum::<f64>().round() as i64
+        };
+        if ttf > 0 {
+            out.insert("TimeToFull".into(), OwnedVariant::from(ttf));
+        }
+    }
+}
+
+/// Combine properties across all present system-powering batteries (and optional UPower `DisplayDevice`).
+///
+/// - Zero batteries: uses `display` if it reports a present battery, else returns empty `Props`.
+/// - One battery: preserves that battery's exact properties verbatim (including `ChargeCycles`), filling any
+///   missing `Percentage` / `TimeToEmpty` / `TimeToFull` from a valid `display` if present.
+/// - Two or more batteries: aggregates `Percentage` weighted by `EnergyFull`, sums `EnergyRate`, combines
+///   `State` using UPower's `DisplayDevice` precedence, derives `TimeToEmpty`/`TimeToFull` from total energy and
+///   rate (falling back to `display` or summed battery times), and computes `Capacity` (health) weighted by
+///   `EnergyFullDesign`.
+#[must_use]
+#[allow(clippy::cast_precision_loss)]
+pub fn aggregate_system_batteries(batteries: &BTreeMap<String, Props>, display: Option<&Props>) -> Props {
+    let valid_display = display.filter(|d| display_is_battery(d));
+    if batteries.is_empty() {
+        return valid_display.cloned().unwrap_or_default();
+    }
+    if batteries.len() == 1 {
+        let mut props = batteries.values().next().cloned().unwrap_or_default();
+        if let Some(disp) = valid_display {
+            for key in ["Percentage", "TimeToEmpty", "TimeToFull"] {
+                if !props.contains_key(key)
+                    && let Some(val) = disp.get(key)
+                {
+                    props.insert(key.to_owned(), val.clone());
+                }
+            }
+        }
+        return props;
+    }
+
+    let list: Vec<&Props> = batteries.values().collect();
+    let mut out = Props::new();
+    let state = combined_state(&list, valid_display);
+    out.insert("State".into(), OwnedVariant::from(u32::try_from(state).unwrap_or(0)));
+    combine_energy_and_times(&list, state, valid_display, &mut out);
+
+    let mut design_full = 0.0;
+    let mut design_cap = 0.0;
+    for p in &list {
+        if let (Some(full), Some(design)) = (pos_f64(p, "EnergyFull"), pos_f64(p, "EnergyFullDesign")) {
+            design_full += full;
+            design_cap += design;
+        }
+    }
+    if design_cap > 0.0 {
+        out.insert("Capacity".into(), owned(&Variant::F64(FULL_PERCENT * design_full / design_cap)));
+    } else {
+        let caps: Vec<f64> = list.iter().filter_map(|p| pos_f64(p, "Capacity")).collect();
+        if !caps.is_empty() {
+            let mean = caps.iter().sum::<f64>() / caps.len() as f64;
+            out.insert("Capacity".into(), owned(&Variant::F64(mean)));
+        }
+    }
+    out
+}
+
 /// UPower's battery, wireless peripheral batteries, whether the computer runs on battery, and the power profile.
 pub struct Power {
     bus: Option<Connection>,
-    /// The battery's UPower properties.
+    /// The combined system battery UPower properties across all present power-supply batteries.
     pub battery: RefCell<Props>,
+    /// Individual present system-powering batteries keyed by UPower object path.
+    system_batteries: RefCell<BTreeMap<String, Props>>,
+    /// UPower `DisplayDevice` properties (used as fallback when individual batteries omit derived fields).
+    display_device: RefCell<Props>,
     /// Connected wireless peripheral batteries (headsets, mice, keyboards, controllers).
     pub peripherals: RefCell<Vec<PeripheralBattery>>,
     /// Whether the computer runs on battery (None: UPower did not say).
@@ -115,6 +326,8 @@ pub struct Power {
     /// An open power flyout.
     pub listeners: Listeners,
     subscriptions: RefCell<Vec<Subscription>>,
+    battery_subscriptions: RefCell<BTreeMap<String, Subscription>>,
+    scan_gen: Cell<u64>,
 }
 
 impl Power {
@@ -124,16 +337,20 @@ impl Power {
         let power = Rc::new(Self {
             bus: bus.clone(),
             battery: RefCell::new(Props::new()),
+            system_batteries: RefCell::new(BTreeMap::new()),
+            display_device: RefCell::new(Props::new()),
             peripherals: RefCell::new(Vec::new()),
             on_battery: Cell::new(None),
             profile: RefCell::new(None),
             listeners: Listeners::default(),
             subscriptions: RefCell::new(Vec::new()),
+            battery_subscriptions: RefCell::new(BTreeMap::new()),
+            scan_gen: Cell::new(0),
         });
         let Some(bus) = bus else { return power };
         let mut subscriptions = Vec::new();
         for (name, path, interface) in [
-            (UPOWER, UPOWER_BATTERY, UPOWER_DEVICE),
+            (UPOWER, UPOWER_DISPLAY, UPOWER_DEVICE),
             (UPOWER, UPOWER_PATH, UPOWER),
             (PROFILES, PROFILES_PATH, PROFILES),
         ] {
@@ -161,12 +378,12 @@ impl Power {
                 dbus::rule(None, Some(UPOWER), Some(signal), Some(UPOWER_PATH)),
                 move |_| {
                     if let Some(power) = weak.upgrade() {
-                        power.read_peripherals();
+                        power.scan_devices();
                     }
                 },
                 move || {
                     if initial_scan && let Some(power) = ready.upgrade() {
-                        power.read_peripherals();
+                        power.scan_devices();
                     }
                 },
             ));
@@ -175,18 +392,29 @@ impl Power {
         power
     }
 
-    /// Enumerate connected non-power-supply UPower devices (mice, keyboards, headsets, gamepads).
-    pub fn read_peripherals(self: &Rc<Self>) {
+    fn recompute_battery(&self) {
+        let bats = self.system_batteries.borrow();
+        let disp = self.display_device.borrow();
+        let aggregated = aggregate_system_batteries(&bats, (!disp.is_empty()).then_some(&*disp));
+        self.battery.replace(aggregated);
+    }
+
+    /// Enumerate all UPower devices, tracking both system-powering batteries and wireless peripheral batteries.
+    pub fn scan_devices(self: &Rc<Self>) {
         let Some(bus) = self.bus.clone() else { return };
+        let generation = self.scan_gen.get().wrapping_add(1);
+        self.scan_gen.set(generation);
         let weak = Rc::downgrade(self);
         dbus::spawn(async move {
             let reply: Result<(Vec<OwnedObjectPath>,), _> =
                 dbus::call_for(&bus, (UPOWER, UPOWER_PATH, UPOWER, "EnumerateDevices"), &(), CALL_TIMEOUT).await;
             let Ok((paths,)) = reply else { return };
-            let mut found = Vec::new();
+            let mut sys_bats = BTreeMap::new();
+            let mut watched_paths = BTreeSet::new();
+            let mut found_peripherals = Vec::new();
             for obj in paths {
                 let path = obj.as_str().to_owned();
-                if path == UPOWER_BATTERY || path.ends_with("/DisplayDevice") {
+                if path.ends_with("/DisplayDevice") {
                     continue;
                 }
                 let props_res: Result<(Props,), _> = dbus::call_for(
@@ -196,17 +424,83 @@ impl Power {
                     CALL_TIMEOUT,
                 )
                 .await;
-                if let Ok((props,)) = props_res
-                    && let Some(periph) = parse_peripheral_battery(&path, &props)
-                {
-                    found.push(periph);
+                let Ok((props,)) = props_res else { continue };
+                if is_system_battery_slot(&path, &props) {
+                    watched_paths.insert(path.clone());
+                    if is_system_battery(&path, &props) {
+                        sys_bats.insert(path, props);
+                    }
+                } else if let Some(periph) = parse_peripheral_battery(&path, &props) {
+                    found_peripherals.push(periph);
                 }
             }
-            found.sort_by_key(|a| a.name.to_lowercase());
-            if let Some(power) = weak.upgrade() {
-                power.peripherals.replace(found);
-                power.listeners.notify();
+            found_peripherals.sort_by_key(|a| a.name.to_lowercase());
+            let Some(power) = weak.upgrade() else { return };
+            if power.scan_gen.get() != generation {
+                return;
             }
+            power.sync_battery_subscriptions(&bus, &watched_paths);
+            power.system_batteries.replace(sys_bats);
+            power.peripherals.replace(found_peripherals);
+            power.recompute_battery();
+            power.listeners.notify();
+        });
+    }
+
+    fn sync_battery_subscriptions(self: &Rc<Self>, bus: &Connection, watched_paths: &BTreeSet<String>) {
+        let mut subs = self.battery_subscriptions.borrow_mut();
+        subs.retain(|path, _| watched_paths.contains(path));
+        for path in watched_paths {
+            if subs.contains_key(path) {
+                continue;
+            }
+            let weak = Rc::downgrade(self);
+            let ready = Rc::downgrade(self);
+            let path_for_cb = path.clone();
+            let path_for_ready = path.clone();
+            let sub = dbus::subscribe(
+                bus,
+                dbus::rule_arg0(dbus::PROPERTIES, "PropertiesChanged", path, UPOWER_DEVICE),
+                move |_| {
+                    if let Some(power) = weak.upgrade() {
+                        power.read_battery_device(path_for_cb.clone());
+                    }
+                },
+                move || {
+                    if let Some(power) = ready.upgrade() {
+                        power.read_battery_device(path_for_ready.clone());
+                    }
+                },
+            );
+            subs.insert(path.clone(), sub);
+        }
+    }
+
+    fn read_battery_device(self: &Rc<Self>, path: String) {
+        let Some(bus) = self.bus.clone() else { return };
+        let weak = Rc::downgrade(self);
+        dbus::spawn(async move {
+            let reply: Result<(Props,), _> = dbus::call_for(
+                &bus,
+                (UPOWER, path.as_str(), dbus::PROPERTIES, "GetAll"),
+                &(UPOWER_DEVICE,),
+                CALL_TIMEOUT,
+            )
+            .await;
+            let Some(power) = weak.upgrade() else { return };
+            if !power.battery_subscriptions.borrow().contains_key(&path) {
+                return;
+            }
+            match reply {
+                Ok((props,)) if is_system_battery(&path, &props) => {
+                    power.system_batteries.borrow_mut().insert(path, props);
+                }
+                _ => {
+                    power.system_batteries.borrow_mut().remove(&path);
+                }
+            }
+            power.recompute_battery();
+            power.listeners.notify();
         });
     }
 
@@ -218,8 +512,9 @@ impl Power {
                 dbus::call_for(&bus, (name, path, dbus::PROPERTIES, "GetAll"), &(interface,), CALL_TIMEOUT).await;
             let Some(power) = weak.upgrade() else { return };
             let values = reply.map_or_default(|(values,)| values);
-            if path == UPOWER_BATTERY {
-                power.battery.replace(values);
+            if path == UPOWER_DISPLAY {
+                power.display_device.replace(values);
+                power.recompute_battery();
             } else if interface == UPOWER {
                 let on_battery = values.get("OnBattery").and_then(|v| match **v {
                     Variant::Bool(b) => Some(b),
@@ -253,6 +548,43 @@ mod tests {
 
     use super::*;
 
+    #[derive(Clone, Copy)]
+    struct BatSpec {
+        pct: f64,
+        state: u32,
+        energy: f64,
+        full: f64,
+        design: f64,
+        rate: f64,
+        tte: i64,
+        cycles: i32,
+    }
+
+    fn sys_bat_props(spec: BatSpec) -> Props {
+        let mut props = Props::new();
+        props.insert("PowerSupply".into(), OwnedVariant::from(true));
+        props.insert("IsPresent".into(), OwnedVariant::from(true));
+        props.insert("Type".into(), OwnedVariant::from(2_u32));
+        props.insert("Percentage".into(), Variant::F64(spec.pct).try_to_owned().unwrap());
+        props.insert("State".into(), OwnedVariant::from(spec.state));
+        props.insert("Energy".into(), Variant::F64(spec.energy).try_to_owned().unwrap());
+        props.insert("EnergyFull".into(), Variant::F64(spec.full).try_to_owned().unwrap());
+        if spec.design > 0.0 {
+            props.insert("EnergyFullDesign".into(), Variant::F64(spec.design).try_to_owned().unwrap());
+            props.insert("Capacity".into(), Variant::F64(100.0 * spec.full / spec.design).try_to_owned().unwrap());
+        }
+        if spec.rate > 0.0 {
+            props.insert("EnergyRate".into(), Variant::F64(spec.rate).try_to_owned().unwrap());
+        }
+        if spec.tte > 0 {
+            props.insert("TimeToEmpty".into(), OwnedVariant::from(spec.tte));
+        }
+        if spec.cycles >= 0 {
+            props.insert("ChargeCycles".into(), OwnedVariant::from(spec.cycles));
+        }
+        props
+    }
+
     #[test]
     fn parses_upower_peripheral_batteries_and_skips_system_batteries() {
         let mut mouse = Props::new();
@@ -267,10 +599,100 @@ mod tests {
         assert_eq!(parsed.kind, "Mouse");
         assert_eq!(parsed.percentage, 82);
         assert!(!parsed.charging);
+        assert!(!is_system_battery("/org/freedesktop/UPower/devices/mouse_dev_1", &mouse));
 
-        // Laptop system battery (PowerSupply=true) must be excluded from peripherals list.
-        let mut sys_bat = mouse;
-        sys_bat.insert("PowerSupply".into(), OwnedVariant::from(true));
-        assert!(parse_peripheral_battery("/org/freedesktop/UPower/devices/battery_BAT0", &sys_bat).is_none());
+        // Laptop system batteries (any name: BAT0, BAT1, BATT, test_battery) are system batteries, not peripherals.
+        let bat1 = sys_bat_props(BatSpec {
+            pct: 50.0,
+            state: 2,
+            energy: 25.0,
+            full: 50.0,
+            design: 55.0,
+            rate: 8.0,
+            tte: 11250,
+            cycles: 40,
+        });
+        assert!(parse_peripheral_battery("/org/freedesktop/UPower/devices/battery_BAT1", &bat1).is_none());
+        assert!(is_system_battery("/org/freedesktop/UPower/devices/battery_BAT1", &bat1));
+        assert!(is_system_battery("/org/freedesktop/UPower/devices/battery_test_battery", &bat1));
+        assert!(!is_system_battery(UPOWER_DISPLAY, &bat1));
+
+        let mut absent = bat1;
+        absent.insert("IsPresent".into(), OwnedVariant::from(false));
+        assert!(is_system_battery_slot("/org/freedesktop/UPower/devices/battery_BAT1", &absent));
+        assert!(!is_system_battery("/org/freedesktop/UPower/devices/battery_BAT1", &absent));
+    }
+
+    #[test]
+    fn aggregates_single_non_bat0_and_multiple_system_batteries() {
+        // Single non-BAT0 battery preserves exact fields including ChargeCycles.
+        let mut one = BTreeMap::new();
+        one.insert(
+            "/org/freedesktop/UPower/devices/battery_test_battery".to_owned(),
+            sys_bat_props(BatSpec {
+                pct: 50.0,
+                state: 2,
+                energy: 25.0,
+                full: 50.0,
+                design: 55.0,
+                rate: 10.0,
+                tte: 9000,
+                cycles: 12,
+            }),
+        );
+        let single = aggregate_system_batteries(&one, None);
+        assert_eq!(nonneg_f64(&single, "Percentage"), Some(50.0));
+        assert_eq!(state_of(&single), UPOWER_STATE_DISCHARGING);
+        assert_eq!(nonneg_f64(&single, "EnergyRate"), Some(10.0));
+        assert_eq!(dbus::integer(&single, "ChargeCycles"), Some(12));
+
+        // Dual batteries: BAT0 (24 Wh @ 50%, 80% health, 6 W) + BAT1 (72 Wh @ 100%, 90% health, 6 W)
+        // Energy-weighted charge = (12 + 72) / (24 + 72) = 84 / 96 = 87.5%.
+        // Total rate = 12 W -> TimeToEmpty = 84 / 12 * 3600 = 25200 s.
+        // Design-weighted health = (24 + 72) / (30 + 80) = 96 / 110 = 87.27%.
+        let mut two = BTreeMap::new();
+        two.insert(
+            "/org/freedesktop/UPower/devices/battery_BAT0".to_owned(),
+            sys_bat_props(BatSpec {
+                pct: 50.0,
+                state: 2,
+                energy: 12.0,
+                full: 24.0,
+                design: 30.0,
+                rate: 6.0,
+                tte: 7200,
+                cycles: 200,
+            }),
+        );
+        two.insert(
+            "/org/freedesktop/UPower/devices/battery_BAT1".to_owned(),
+            sys_bat_props(BatSpec {
+                pct: 100.0,
+                state: 4,
+                energy: 72.0,
+                full: 72.0,
+                design: 80.0,
+                rate: 6.0,
+                tte: 0,
+                cycles: 30,
+            }),
+        );
+        let combined = aggregate_system_batteries(&two, None);
+        assert!((nonneg_f64(&combined, "Percentage").unwrap() - 87.5).abs() < 1e-6);
+        assert_eq!(state_of(&combined), UPOWER_STATE_DISCHARGING);
+        assert!((nonneg_f64(&combined, "EnergyRate").unwrap() - 12.0).abs() < 1e-6);
+        assert_eq!(dbus::integer(&combined, "TimeToEmpty"), Some(25_200));
+        assert!((nonneg_f64(&combined, "Capacity").unwrap() - (9600.0 / 110.0)).abs() < 1e-6);
+        assert!(!combined.contains_key("ChargeCycles"), "dual batteries must not emit summed cycle counts");
+
+        // Mixed Charging + Full reports Charging; both Full reports Full.
+        two.get_mut("/org/freedesktop/UPower/devices/battery_BAT0")
+            .unwrap()
+            .insert("State".into(), OwnedVariant::from(1_u32));
+        assert_eq!(state_of(&aggregate_system_batteries(&two, None)), UPOWER_STATE_CHARGING);
+        two.get_mut("/org/freedesktop/UPower/devices/battery_BAT0")
+            .unwrap()
+            .insert("State".into(), OwnedVariant::from(4_u32));
+        assert_eq!(state_of(&aggregate_system_batteries(&two, None)), UPOWER_STATE_FULL);
     }
 }

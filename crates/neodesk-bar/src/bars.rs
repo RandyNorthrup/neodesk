@@ -508,6 +508,16 @@ impl Bars {
                 || {},
             );
             self.0.subscriptions.borrow_mut().push(subscription);
+            for signal in ["DeviceAdded", "DeviceRemoved"] {
+                let poke = coalesce.clone();
+                let sub = dbus::subscribe(
+                    bus,
+                    dbus::rule(None, Some("org.freedesktop.UPower"), Some(signal), Some("/org/freedesktop/UPower")),
+                    move |_| poke.poke(),
+                    || {},
+                );
+                self.0.subscriptions.borrow_mut().push(sub);
+            }
         }
         glib::timeout_add_local(BATTERY_REFRESH, move || {
             coalesce.poke();
