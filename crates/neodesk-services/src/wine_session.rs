@@ -231,10 +231,70 @@ impl SessionScope {
     }
 }
 
-/// Discover every running `wineserver` owned by `filter_uid` (if `Some`) in `scope` under `proc_root`.
+fn same_file(a: &Path, b: &Path) -> bool {
+    let (Ok(ma), Ok(mb)) = (fs::metadata(a), fs::metadata(b)) else {
+        return false;
+    };
+    ma.dev() == mb.dev() && ma.ino() == mb.ino()
+}
+
+/// Resolve host `(wineserver_bin, wineboot_bin)` for a running `wineserver` PID only when `/proc/<pid>/exe`
+/// refers to the exact same file inside and outside (never falling back to `PATH` so another Wine installation
+/// can never touch or upgrade a sandboxed prefix).
+fn resolve_host_wine_bins(proc_root: &Path, pid_dir: &Path) -> Option<(PathBuf, PathBuf)> {
+    let self_mnt = proc_root.join("self/ns/mnt");
+    let pid_mnt = pid_dir.join("ns/mnt");
+    if self_mnt.exists() && pid_mnt.exists() && !same_file(&self_mnt, &pid_mnt) {
+        return None;
+    }
+
+    let exe_link = pid_dir.join("exe");
+    let raw_exe = fs::read_link(&exe_link).ok()?;
+    let is_deleted = raw_exe.to_string_lossy().ends_with(" (deleted)");
+    let wineserver_bin = strip_deleted_suffix(raw_exe);
+
+    if is_deleted {
+        // After an in-place package upgrade before Restart, `/proc/<pid>/exe` ends in ` (deleted)` while
+        // the mount namespace still matches our own host session.
+        if !self_mnt.exists() || !pid_mnt.exists() || !wineserver_bin.is_file() {
+            return None;
+        }
+    } else if !same_file(&exe_link, &wineserver_bin) {
+        return None;
+    }
+
+    let wineboot_bin = wineserver_bin.parent().map(|dir| dir.join("wineboot")).filter(|p| p.is_file())?;
+    Some((wineserver_bin, wineboot_bin))
+}
+
+/// Verify that `wineserver`'s `/tmp/.wine-<uid>/server-<dev>-<ino>` socket directory is the exact same folder
+/// seen from inside the process (`/proc/<pid>/root` and `/proc/<pid>/cwd`) and from outside on the host.
+fn shares_host_server_dir(pid_dir: &Path, prefix_dir: &Path, tmp_root: &Path, server_uid: u32) -> bool {
+    let Ok(prefix_meta) = fs::metadata(prefix_dir) else {
+        return false;
+    };
+    let server_rel = format!(".wine-{server_uid}/server-{:x}-{:x}", prefix_meta.dev(), prefix_meta.ino());
+    let host_server_dir = tmp_root.join(&server_rel);
+    if fs::metadata(&host_server_dir).is_err() || fs::symlink_metadata(host_server_dir.join("socket")).is_err() {
+        return false;
+    }
+
+    let pid_root = pid_dir.join("root");
+    let tmp_rel = tmp_root.strip_prefix("/").unwrap_or(tmp_root);
+    let inside_server_dir = pid_root.join(tmp_rel).join(&server_rel);
+    if !same_file(&inside_server_dir, &host_server_dir) {
+        return false;
+    }
+
+    let pid_cwd = pid_dir.join("cwd");
+    !pid_cwd.exists() || same_file(&pid_cwd, &host_server_dir)
+}
+
+/// Discover every running host-accessible `wineserver` owned by `filter_uid` (if `Some`) in `scope` under `proc_root`.
 #[must_use]
 pub fn discover_running_prefixes_in(
     proc_root: &Path,
+    tmp_root: &Path,
     filter_uid: Option<u32>,
     home_dir: Option<&Path>,
     scope: &SessionScope,
@@ -252,8 +312,12 @@ pub fn discover_running_prefixes_in(
             continue;
         }
         let pid_dir = entry.path();
+        let Ok(pid_meta) = fs::metadata(&pid_dir) else {
+            continue;
+        };
+        let pid_uid = pid_meta.uid();
         if let Some(uid) = filter_uid
-            && fs::metadata(&pid_dir).ok().is_none_or(|meta| meta.uid() != uid)
+            && pid_uid != uid
         {
             continue;
         }
@@ -268,13 +332,12 @@ pub fn discover_running_prefixes_in(
             if !scope.matches(&env_map) || servers.contains_key(&prefix_dir) {
                 continue;
             }
-            let wineserver_bin =
-                fs::read_link(pid_dir.join("exe")).map_or_else(|_| PathBuf::from("wineserver"), strip_deleted_suffix);
-            let wineboot_bin = wineserver_bin
-                .parent()
-                .map(|dir| dir.join("wineboot"))
-                .filter(|p| p.is_file())
-                .unwrap_or_else(|| PathBuf::from("wineboot"));
+            let Some((wineserver_bin, wineboot_bin)) = resolve_host_wine_bins(proc_root, &pid_dir) else {
+                continue;
+            };
+            if !shares_host_server_dir(&pid_dir, &prefix_dir, tmp_root, pid_uid) {
+                continue;
+            }
             let mut env: Vec<(String, String)> =
                 FORWARDED_ENV_KEYS.iter().filter_map(|&k| env_map.get(k).map(|v| (k.to_owned(), v.clone()))).collect();
             if !env.iter().any(|(k, _)| k == "WINEPREFIX") {
@@ -314,7 +377,7 @@ pub fn discover_running_prefixes() -> Vec<WinePrefix> {
     let uid = fs::metadata("/proc/self").ok().map(|m| m.uid());
     let home = std::env::var_os("HOME").map(PathBuf::from);
     let scope = SessionScope::current(uid);
-    discover_running_prefixes_in(Path::new("/proc"), uid, home.as_deref(), &scope)
+    discover_running_prefixes_in(Path::new("/proc"), Path::new("/tmp"), uid, home.as_deref(), &scope)
 }
 
 const fn ending_arg(ending: Ending) -> &'static str {
@@ -374,12 +437,24 @@ fn wait_child_cancellable(child: &mut Child, shared: &SharedState, force_limit: 
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WinebootOutcome {
+    /// Helper exited `0` cleanly (or timed out after the user chose *Anyway*).
+    Clean,
+    /// An application refused session end (`wineboot --end-session` exited `1`).
+    Refused,
+    /// Helper could not execute or died abnormally (`126`, `127`, signal, or other error) without asking apps.
+    Unavailable,
+    /// Session end was cancelled or aborted.
+    Cancelled,
+}
+
 fn wait_wineboot_cancellable(
     index: usize,
     child: &mut Child,
     mut stdin: Option<std::process::ChildStdin>,
     shared: &SharedState,
-) -> Option<bool> {
+) -> WinebootOutcome {
     let mut cancel_started: Option<Instant> = None;
     let mut force_started: Option<Instant> = None;
     loop {
@@ -387,7 +462,7 @@ fn wait_wineboot_cancellable(
             drop(stdin.take());
             let _ = child.kill();
             let _ = child.wait();
-            return None;
+            return WinebootOutcome::Cancelled;
         }
         if shared.cancelled.load(Ordering::SeqCst) {
             if let Some(mut pipe) = stdin.take() {
@@ -398,7 +473,7 @@ fn wait_wineboot_cancellable(
             } else if cancel_started.is_none_or(|t| t.elapsed() >= CANCEL_GRACE) {
                 let _ = child.kill();
                 let _ = child.wait();
-                return None;
+                return WinebootOutcome::Cancelled;
             }
         } else if shared.force_continue.load(Ordering::SeqCst) {
             if force_started.is_none() {
@@ -417,18 +492,22 @@ fn wait_wineboot_cancellable(
                 drop(stdin.take());
                 let _ = child.kill();
                 let _ = child.wait();
-                return Some(true);
+                return WinebootOutcome::Clean;
             }
         }
         match child.wait_timeout(CHILD_POLL_INTERVAL) {
             Ok(Some(status)) => {
                 if shared.cancelled.load(Ordering::SeqCst) || shared.force_abort.load(Ordering::SeqCst) {
-                    return None;
+                    return WinebootOutcome::Cancelled;
                 }
-                return Some(status.success());
+                return match status.code() {
+                    Some(0) => WinebootOutcome::Clean,
+                    Some(1) => WinebootOutcome::Refused,
+                    _ => WinebootOutcome::Unavailable,
+                };
             }
             Ok(None) => {}
-            Err(_) => return Some(false),
+            Err(_) => return WinebootOutcome::Unavailable,
         }
     }
 }
@@ -489,51 +568,62 @@ fn run_prefix_wineboot(index: usize, prefix: &WinePrefix, ending: Ending, shared
         })
     });
 
-    let ok = wait_wineboot_cancellable(index, &mut child, stdin, shared);
-    let Some(succeeded) = ok else {
+    let outcome = wait_wineboot_cancellable(index, &mut child, stdin, shared);
+    if outcome == WinebootOutcome::Cancelled {
         // Cancelled: child was already killed and reaped; do not block waiting on reader_handle if a grandchild kept
         // stdout open.
         return false;
-    };
+    }
     if let Some(handle) = reader_handle {
         let _ = handle.join();
     }
-    if !succeeded {
-        // An app refused without keeping wineboot open (e.g. unpatched Wine): keep blocker visible
-        // until the user cancels or chooses Anyway (in which case run `--force` so cooperative apps still get
-        // `WM_ENDSESSION(TRUE)`).
-        if let Ok(mut guard) = shared.prefixes.lock()
-            && let Some(slot) = guard.get_mut(index)
-            && slot.reported.is_empty()
-        {
-            let who = slot.fallback_names.first().cloned().unwrap_or_else(|| "Background app".to_owned());
-            slot.reported.insert(0, Blocker { who, why: default_refusal_detail(ending).to_owned() });
+    match outcome {
+        WinebootOutcome::Clean => true,
+        WinebootOutcome::Unavailable => {
+            if let Ok(mut guard) = shared.prefixes.lock()
+                && let Some(slot) = guard.get_mut(index)
+            {
+                slot.reported.clear();
+            }
+            true
         }
-        while !shared.force_continue.load(Ordering::SeqCst) {
-            if shared.cancelled.load(Ordering::SeqCst) || shared.force_abort.load(Ordering::SeqCst) {
+        WinebootOutcome::Cancelled => false,
+        WinebootOutcome::Refused => {
+            // An app refused without keeping wineboot open (e.g. unpatched Wine): keep blocker visible
+            // until the user cancels or chooses Anyway (in which case run `--force` so cooperative apps still get
+            // `WM_ENDSESSION(TRUE)`).
+            if let Ok(mut guard) = shared.prefixes.lock()
+                && let Some(slot) = guard.get_mut(index)
+                && slot.reported.is_empty()
+            {
+                let who = slot.fallback_names.first().cloned().unwrap_or_else(|| "Background app".to_owned());
+                slot.reported.insert(0, Blocker { who, why: default_refusal_detail(ending).to_owned() });
+            }
+            while !shared.force_continue.load(Ordering::SeqCst) {
+                if shared.cancelled.load(Ordering::SeqCst) || shared.force_abort.load(Ordering::SeqCst) {
+                    return false;
+                }
+                thread::sleep(CHILD_POLL_INTERVAL);
+            }
+            let mut force_cmd = Command::new(&prefix.wineboot_bin);
+            force_cmd
+                .args(["--end-session", "--shutdown", "--force"])
+                .env("WINEBOOT_HIDE_DIALOG", "1")
+                .env("NEODESK_END_SESSION_ACTION", ending_arg(ending))
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            for (k, v) in &prefix.env {
+                force_cmd.env(k, v);
+            }
+            if let Ok(mut force_child) = force_cmd.spawn()
+                && wait_child_cancellable(&mut force_child, shared, Some(FORCE_FINISH_GRACE)).is_none()
+            {
                 return false;
             }
-            thread::sleep(CHILD_POLL_INTERVAL);
+            true
         }
-        let mut force_cmd = Command::new(&prefix.wineboot_bin);
-        force_cmd
-            .args(["--end-session", "--shutdown", "--force"])
-            .env("WINEBOOT_HIDE_DIALOG", "1")
-            .env("NEODESK_END_SESSION_ACTION", ending_arg(ending))
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        for (k, v) in &prefix.env {
-            force_cmd.env(k, v);
-        }
-        if let Ok(mut force_child) = force_cmd.spawn()
-            && wait_child_cancellable(&mut force_child, shared, Some(FORCE_FINISH_GRACE)).is_none()
-        {
-            return false;
-        }
-        return true;
     }
-    true
 }
 
 fn run_prefix_shutdown(index: usize, prefix: &WinePrefix, ending: Ending, shared: &Arc<SharedState>) {
@@ -633,11 +723,18 @@ impl WineSessionEnd {
         let mut workers = Vec::with_capacity(prefixes.len());
         for (index, prefix) in prefixes.into_iter().enumerate() {
             let shared_worker = Arc::clone(&shared);
-            if let Ok(handle) = thread::Builder::new()
+            match thread::Builder::new()
                 .name(format!("wine-session-end-{index}"))
                 .spawn(move || run_prefix_shutdown(index, &prefix, ending, &shared_worker))
             {
-                workers.push(handle);
+                Ok(handle) => workers.push(handle),
+                Err(_) => {
+                    if let Ok(mut guard) = shared.prefixes.lock()
+                        && let Some(slot) = guard.get_mut(index)
+                    {
+                        slot.done = true;
+                    }
+                }
             }
         }
         Self { shared, workers: Mutex::new(workers) }
@@ -709,8 +806,13 @@ impl Drop for WineSessionEnd {
     fn drop(&mut self) {
         self.cancel();
         if let Ok(mut handles) = self.workers.lock() {
-            for handle in handles.drain(..) {
-                let _ = handle.join();
+            let remaining: Vec<_> = handles.drain(..).filter(|h| !h.is_finished()).collect();
+            if !remaining.is_empty() {
+                let _ = thread::Builder::new().name("wine-session-end-reap".to_owned()).spawn(move || {
+                    for handle in remaining {
+                        let _ = handle.join();
+                    }
+                });
             }
         }
     }
@@ -733,24 +835,53 @@ mod tests {
         assert_eq!(parsed.reason, "Saving database");
     }
 
+    fn wire_host_wineserver(
+        pid_dir: &Path,
+        prefix_dir: &Path,
+        tmp_root: &Path,
+        host_wineserver: &Path,
+        env_bytes: &[u8],
+    ) {
+        use std::os::unix::fs::symlink;
+
+        fs::create_dir_all(pid_dir).unwrap();
+        let uid = fs::metadata(pid_dir).unwrap().uid();
+        let pfx_meta = fs::metadata(prefix_dir).unwrap();
+        let srv_dir = tmp_root.join(format!(".wine-{uid}/server-{:x}-{:x}", pfx_meta.dev(), pfx_meta.ino()));
+        fs::create_dir_all(&srv_dir).unwrap();
+        fs::write(srv_dir.join("socket"), b"").unwrap();
+        fs::write(pid_dir.join("comm"), "wineserver\n").unwrap();
+        fs::write(pid_dir.join("environ"), env_bytes).unwrap();
+        symlink(host_wineserver, pid_dir.join("exe")).unwrap();
+        symlink(Path::new("/"), pid_dir.join("root")).unwrap();
+        symlink(&srv_dir, pid_dir.join("cwd")).unwrap();
+    }
+
     #[test]
     fn discovers_running_prefixes_and_client_apps_from_proc() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let proc_root = tmp.path().join("proc");
+        let tmp_root = tmp.path().join("host-tmp");
+        let wine_bin_dir = tmp.path().join("host-wine/bin");
+        let host_wineserver = wine_bin_dir.join("wineserver");
+        let host_wineboot = wine_bin_dir.join("wineboot");
+        fs::create_dir_all(&wine_bin_dir).unwrap();
+        fs::write(&host_wineserver, b"#!/bin/sh\n").unwrap();
+        fs::write(&host_wineboot, b"#!/bin/sh\n").unwrap();
+
         let pfx_a = tmp.path().join("pfx-a");
         let pfx_b = tmp.path().join("pfx-b");
         fs::create_dir_all(&pfx_a).unwrap();
         fs::create_dir_all(&pfx_b).unwrap();
 
-        // Prefix A: wineserver + user tray app + system services.exe.
-        let ws_a = proc_root.join("100");
-        fs::create_dir_all(&ws_a).unwrap();
-        fs::write(ws_a.join("comm"), "wineserver\n").unwrap();
-        fs::write(
-            ws_a.join("environ"),
+        // Prefix A: host wineserver + user tray app + system services.exe.
+        wire_host_wineserver(
+            &proc_root.join("100"),
+            &pfx_a,
+            &tmp_root,
+            &host_wineserver,
             format!("WINEPREFIX={}\0WAYLAND_DISPLAY=wayland-0\0", pfx_a.display()).as_bytes(),
-        )
-        .unwrap();
+        );
 
         let app_a = proc_root.join("101");
         fs::create_dir_all(&app_a).unwrap();
@@ -764,38 +895,41 @@ mod tests {
         fs::write(svc_a.join("environ"), format!("WINEPREFIX={}\0", pfx_a.display()).as_bytes()).unwrap();
         fs::write(svc_a.join("cmdline"), b"C:\\windows\\system32\\services.exe\0").unwrap();
 
-        // Prefix B: idle keepalive wineserver only (no client processes).
-        let ws_b = proc_root.join("200");
-        fs::create_dir_all(&ws_b).unwrap();
-        fs::write(ws_b.join("comm"), "wineserver\n").unwrap();
-        fs::write(ws_b.join("environ"), format!("WINEPREFIX={}\0", pfx_b.display()).as_bytes()).unwrap();
+        // Prefix B: idle keepalive host wineserver only (no client processes).
+        wire_host_wineserver(
+            &proc_root.join("200"),
+            &pfx_b,
+            &tmp_root,
+            &host_wineserver,
+            format!("WINEPREFIX={}\0", pfx_b.display()).as_bytes(),
+        );
 
         // Prefix C: wineserver belonging to a different session must be skipped.
         let pfx_other = tmp.path().join("pfx-other");
         fs::create_dir_all(&pfx_other).unwrap();
-        let ws_other = proc_root.join("300");
-        fs::create_dir_all(&ws_other).unwrap();
-        fs::write(ws_other.join("comm"), "wineserver\n").unwrap();
-        fs::write(
-            ws_other.join("environ"),
+        wire_host_wineserver(
+            &proc_root.join("300"),
+            &pfx_other,
+            &tmp_root,
+            &host_wineserver,
             format!(
                 "WINEPREFIX={}\0XDG_RUNTIME_DIR=/tmp/other-session\0WAYLAND_DISPLAY=wayland-9\0",
                 pfx_other.display()
             )
             .as_bytes(),
-        )
-        .unwrap();
+        );
 
         let scope = SessionScope {
             xdg_runtime_dir: Some(PathBuf::from("/run/user/1000")),
             wayland_display: Some("wayland-0".to_owned()),
             allow_unset_runtime_dir: true,
         };
-        let found = discover_running_prefixes_in(&proc_root, None, Some(tmp.path()), &scope);
-        assert_eq!(found.len(), 2);
+        let found = discover_running_prefixes_in(&proc_root, &tmp_root, None, Some(tmp.path()), &scope);
+        assert_eq!(found.len(), 2, "must discover only host-accessible prefixes A and B: {found:?}");
         assert_eq!(found[0].prefix_dir, fs::canonicalize(&pfx_a).unwrap());
         assert!(found[0].has_clients);
         assert_eq!(found[0].app_names, vec!["TraySync"]);
+        assert_eq!(found[0].wineboot_bin, host_wineboot);
         assert_eq!(found[1].prefix_dir, fs::canonicalize(&pfx_b).unwrap());
         assert!(!found[1].has_clients);
         assert_eq!(found[1].app_names, Vec::<String>::new());
@@ -807,10 +941,161 @@ mod tests {
             allow_unset_runtime_dir: false,
         };
         assert_eq!(
-            discover_running_prefixes_in(&proc_root, None, Some(tmp.path()), &isolated).len(),
+            discover_running_prefixes_in(&proc_root, &tmp_root, None, Some(tmp.path()), &isolated).len(),
             0,
             "isolated session scope must ignore host prefixes"
         );
+    }
+
+    #[test]
+    fn skips_sandboxed_and_missing_wineboot_wineservers() {
+        use std::os::unix::fs::symlink;
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let proc_root = tmp.path().join("proc");
+        let tmp_root = tmp.path().join("host-tmp");
+        let wine_bin_dir = tmp.path().join("host-wine/bin");
+        let host_wineserver = wine_bin_dir.join("wineserver");
+        fs::create_dir_all(&wine_bin_dir).unwrap();
+        fs::write(&host_wineserver, b"#!/bin/sh\n").unwrap();
+        fs::write(wine_bin_dir.join("wineboot"), b"#!/bin/sh\n").unwrap();
+
+        // Sandbox with private /tmp (even sharing host wineserver binary!) must be skipped.
+        let pfx_sandbox_tmp = tmp.path().join("pfx-sandbox-tmp");
+        fs::create_dir_all(&pfx_sandbox_tmp).unwrap();
+        let ws_sbx = proc_root.join("400");
+        fs::create_dir_all(&ws_sbx).unwrap();
+        let uid = fs::metadata(&ws_sbx).unwrap().uid();
+        let sbx_meta = fs::metadata(&pfx_sandbox_tmp).unwrap();
+        let sbx_rel = format!(".wine-{uid}/server-{:x}-{:x}", sbx_meta.dev(), sbx_meta.ino());
+        let sbx_root = tmp.path().join("sandbox-root");
+        let sbx_srv_dir = sbx_root.join(tmp_root.strip_prefix("/").unwrap()).join(&sbx_rel);
+        fs::create_dir_all(&sbx_srv_dir).unwrap();
+        fs::write(sbx_srv_dir.join("socket"), b"").unwrap();
+        fs::write(ws_sbx.join("comm"), "wineserver\n").unwrap();
+        fs::write(ws_sbx.join("environ"), format!("WINEPREFIX={}\0", pfx_sandbox_tmp.display()).as_bytes()).unwrap();
+        symlink(&host_wineserver, ws_sbx.join("exe")).unwrap();
+        symlink(&sbx_root, ws_sbx.join("root")).unwrap();
+        symlink(&sbx_srv_dir, ws_sbx.join("cwd")).unwrap();
+
+        // Sandbox with non-host `/opt/appwine/bin/wineserver` exe must be skipped (no PATH fallback).
+        let pfx_sandbox_exe = tmp.path().join("pfx-sandbox-exe");
+        fs::create_dir_all(&pfx_sandbox_exe).unwrap();
+        wire_host_wineserver(
+            &proc_root.join("500"),
+            &pfx_sandbox_exe,
+            &tmp_root,
+            &host_wineserver,
+            format!("WINEPREFIX={}\0", pfx_sandbox_exe.display()).as_bytes(),
+        );
+        fs::remove_file(proc_root.join("500/exe")).unwrap();
+        symlink(Path::new("/opt/nonexistent-appwine/bin/wineserver"), proc_root.join("500/exe")).unwrap();
+
+        // Host wineserver without sibling wineboot must be skipped (no PATH fallback).
+        let solo_dir = tmp.path().join("solo-wine/bin");
+        fs::create_dir_all(&solo_dir).unwrap();
+        let solo_srv = solo_dir.join("wineserver");
+        fs::write(&solo_srv, b"#!/bin/sh\n").unwrap();
+        let pfx_no_boot = tmp.path().join("pfx-no-boot");
+        fs::create_dir_all(&pfx_no_boot).unwrap();
+        wire_host_wineserver(
+            &proc_root.join("600"),
+            &pfx_no_boot,
+            &tmp_root,
+            &solo_srv,
+            format!("WINEPREFIX={}\0", pfx_no_boot.display()).as_bytes(),
+        );
+
+        let scope = SessionScope {
+            xdg_runtime_dir: Some(PathBuf::from("/run/user/1000")),
+            wayland_display: Some("wayland-0".to_owned()),
+            allow_unset_runtime_dir: true,
+        };
+        let found = discover_running_prefixes_in(&proc_root, &tmp_root, None, Some(tmp.path()), &scope);
+        assert_eq!(found, Vec::new(), "sandboxed and missing-wineboot servers must all be skipped");
+    }
+
+    #[test]
+    fn unavailable_wineboot_exit_127_or_126_does_not_blame_app_or_wait() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        for code in [126, 127] {
+            let fake_boot = tmp.path().join(format!("broken-wineboot-{code}"));
+            fs::write(&fake_boot, format!("#!/bin/sh\nexit {code}\n")).unwrap();
+            fs::set_permissions(&fake_boot, fs::Permissions::from_mode(0o755)).unwrap();
+
+            let fake_srv = tmp.path().join(format!("ok-srv-{code}"));
+            fs::write(&fake_srv, "#!/bin/sh\nexit 0\n").unwrap();
+            fs::set_permissions(&fake_srv, fs::Permissions::from_mode(0o755)).unwrap();
+
+            let dir = tmp.path().join(format!("pfx-{code}"));
+            fs::create_dir_all(&dir).unwrap();
+            let runner = WineSessionEnd::start(
+                vec![WinePrefix {
+                    prefix_dir: dir.clone(),
+                    wineboot_bin: fake_boot,
+                    wineserver_bin: fake_srv,
+                    env: vec![("WINEPREFIX".to_owned(), dir.to_string_lossy().into_owned())],
+                    has_clients: true,
+                    app_names: vec!["esprobe".to_owned()],
+                }],
+                Ending::LogOut,
+            );
+            let t0 = Instant::now();
+            while !runner.is_done() {
+                assert!(t0.elapsed() < Duration::from_secs(3), "exit {code} must not block sign-out");
+                assert_eq!(runner.blockers(), Vec::new(), "exit {code} must not blame esprobe");
+                thread::sleep(Duration::from_millis(20));
+            }
+            assert_eq!(runner.blockers(), Vec::new());
+        }
+    }
+
+    #[test]
+    fn drop_does_not_block_caller_thread_while_helper_exits() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let pid_file = tmp.path().join("slow.pid");
+        let slow_boot = tmp.path().join("slow-cancel-wineboot");
+        fs::write(&slow_boot, format!("#!/bin/sh\necho $$ > {}\nexec sleep 5\n", pid_file.display())).unwrap();
+        fs::set_permissions(&slow_boot, fs::Permissions::from_mode(0o755)).unwrap();
+        let fake_srv = tmp.path().join("ok-srv");
+        fs::write(&fake_srv, "#!/bin/sh\nexit 0\n").unwrap();
+        fs::set_permissions(&fake_srv, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let dir = tmp.path().join("pfx-drop");
+        fs::create_dir_all(&dir).unwrap();
+        let runner = WineSessionEnd::start(
+            vec![WinePrefix {
+                prefix_dir: dir.clone(),
+                wineboot_bin: slow_boot,
+                wineserver_bin: fake_srv,
+                env: vec![("WINEPREFIX".to_owned(), dir.to_string_lossy().into_owned())],
+                has_clients: true,
+                app_names: vec!["SlowApp".to_owned()],
+            }],
+            Ending::LogOut,
+        );
+        let wait_start = Instant::now();
+        while !pid_file.exists() {
+            assert!(wait_start.elapsed() < Duration::from_secs(3), "slow helper did not start");
+            thread::sleep(Duration::from_millis(20));
+        }
+        let child_pid: u32 = fs::read_to_string(&pid_file).unwrap().trim().parse().unwrap();
+        let t0 = Instant::now();
+        drop(runner);
+        assert!(t0.elapsed() < Duration::from_millis(200), "Drop must not block GTK main thread");
+
+        // Wait for the detached reaper thread to terminate and reap `slow_boot` after CANCEL_GRACE so
+        // no process outlives the test binary.
+        let reap_start = Instant::now();
+        let proc_entry = PathBuf::from(format!("/proc/{child_pid}"));
+        while proc_entry.exists() {
+            assert!(reap_start.elapsed() < Duration::from_secs(3), "reaper did not kill slow_boot");
+            thread::sleep(Duration::from_millis(25));
+        }
     }
 
     #[test]
@@ -879,6 +1164,14 @@ mod tests {
         let cancel_t0 = Instant::now();
         hung_runner.cancel();
         assert!(cancel_t0.elapsed() < Duration::from_millis(500), "cancel() must return immediately");
+        // Let the worker kill and reap `hung_srv` before the test binary exits so no child outlives test-scope.sh.
+        let join_t0 = Instant::now();
+        if let Ok(mut handles) = hung_runner.workers.lock() {
+            for handle in handles.drain(..) {
+                let _ = handle.join();
+            }
+        }
+        assert!(join_t0.elapsed() < Duration::from_secs(1), "cancelled hung wineserver worker must exit promptly");
     }
 
     #[test]

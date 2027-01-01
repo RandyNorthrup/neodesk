@@ -118,9 +118,17 @@ def _build(compiler: str, source: Path, out: Path, *, console_only: bool = False
     subprocess.run(cmd, check=True)  # noqa: S603
 
 
-def _check_api_contract(bins: WineBins, work: Path, exes: TestExes) -> None:
+def _clone_prefix(template: Path, dest: Path) -> None:
+    """Clone a pre-initialized Wine prefix cleanly so each check starts fast and isolated."""
+    if dest.exists():
+        shutil.rmtree(dest)
+    shutil.copytree(template, dest, symlinks=True)
+
+
+def _check_api_contract(bins: WineBins, template: Path, work: Path, exes: TestExes) -> None:
     """Verify 64-bit and 32-bit WoW64 ShutdownBlockReasonCreate/Destroy/Query against Windows 11."""
     pfx = work / "pfx-api"
+    _clone_prefix(template, pfx)
     env = _wine_env(bins, pfx)
     try:
         subprocess.run([str(bins.wine), str(exes.gui64), "--api"], env=env, check=True, timeout=60)  # noqa: S603
@@ -129,9 +137,10 @@ def _check_api_contract(bins: WineBins, work: Path, exes: TestExes) -> None:
         _kill_prefix(bins, env, pfx)
 
 
-def _check_clean_tray_two_windows_and_msg_only(bins: WineBins, work: Path, exes: TestExes) -> None:
+def _check_clean_tray_two_windows_and_msg_only(bins: WineBins, template: Path, work: Path, exes: TestExes) -> None:
     """Verify multi-window delivery without WM_CLOSE, HKCU flush, and skipped message-only windows."""
     pfx = work / "pfx-clean"
+    _clone_prefix(template, pfx)
     state_two = work / "state-two"
     state_msg = work / "state-msg"
     state_two.mkdir()
@@ -143,7 +152,6 @@ def _check_clean_tray_two_windows_and_msg_only(bins: WineBins, work: Path, exes:
     app_two: subprocess.Popen[bytes] | None = None
     app_msg: subprocess.Popen[bytes] | None = None
     try:
-        subprocess.run([str(bins.wineboot), "-u"], env=env, check=True, timeout=60)  # noqa: S603
         app_two = subprocess.Popen([str(bins.wine), str(exes.gui64), "--tray", f"Z:{state_two}"], env=env)  # noqa: S603
         app_msg = subprocess.Popen([str(bins.wine), str(exes.gui64), "--tray", f"Z:{state_msg}"], env=env)  # noqa: S603
         _wait_for_file(state_two / "ready")
@@ -182,16 +190,16 @@ def _check_clean_tray_two_windows_and_msg_only(bins: WineBins, work: Path, exes:
         _kill_prefix(bins, env, pfx)
 
 
-def _check_hidden_false_without_reason_ignored(bins: WineBins, work: Path, exes: TestExes) -> None:
+def _check_hidden_false_without_reason_ignored(bins: WineBins, template: Path, work: Path, exes: TestExes) -> None:
     """Verify hidden-window FALSE without ShutdownBlockReasonCreate does not block sign-out."""
     pfx = work / "pfx-hidden-false"
+    _clone_prefix(template, pfx)
     state = work / "state-hidden-false"
     state.mkdir()
     (state / "refuse-no-reason").touch()
     env = _wine_env(bins, pfx)
     tray: subprocess.Popen[bytes] | None = None
     try:
-        subprocess.run([str(bins.wineboot), "-u"], env=env, check=True, timeout=60)  # noqa: S603
         tray = subprocess.Popen([str(bins.wine), str(exes.gui64), "--tray", f"Z:{state}"], env=env)  # noqa: S603
         _wait_for_file(state / "ready")
         wb_env = dict(env, NEODESK_END_SESSION_REPORT="1", NEODESK_END_SESSION_ACTION="log-out")
@@ -214,16 +222,16 @@ def _check_hidden_false_without_reason_ignored(bins: WineBins, work: Path, exes:
         _kill_prefix(bins, env, pfx)
 
 
-def _check_blocking_cancel_and_unblock(bins: WineBins, work: Path, exes: TestExes) -> None:
+def _check_blocking_cancel_and_unblock(bins: WineBins, template: Path, work: Path, exes: TestExes) -> None:
     """Verify hidden+reason blocks, survives Cancel with WM_ENDSESSION(0), and finishes after unblock."""
     pfx = work / "pfx-blk"
+    _clone_prefix(template, pfx)
     state = work / "state-blk"
     state.mkdir()
     (state / "block-reason").write_text("Uploading backup 1 of 3\n", encoding="utf-8")
     env = _wine_env(bins, pfx)
     tray: subprocess.Popen[bytes] | None = None
     try:
-        subprocess.run([str(bins.wineboot), "-u"], env=env, check=True, timeout=60)  # noqa: S603
         tray = subprocess.Popen([str(bins.wine), str(exes.gui64), "--tray", f"Z:{state}"], env=env)  # noqa: S603
         _wait_for_file(state / "ready")
         wb_env = dict(
@@ -279,13 +287,13 @@ def _check_blocking_cancel_and_unblock(bins: WineBins, work: Path, exes: TestExe
         _kill_prefix(bins, env, pfx)
 
 
-def _check_visible_refusal_and_force(bins: WineBins, work: Path, exes: TestExes) -> None:
+def _check_visible_refusal_and_force(bins: WineBins, template: Path, work: Path, exes: TestExes) -> None:
     """Verify visible-window refusal without reason blocks sign-out and --force ignores all refusals."""
     pfx = work / "pfx-vis-force"
+    _clone_prefix(template, pfx)
     env = _wine_env(bins, pfx)
     tray: subprocess.Popen[bytes] | None = None
     try:
-        subprocess.run([str(bins.wineboot), "-u"], env=env, check=True, timeout=60)  # noqa: S603
         wb_env = dict(
             env,
             NEODESK_END_SESSION_REPORT="1",
@@ -341,13 +349,13 @@ def _check_visible_refusal_and_force(bins: WineBins, work: Path, exes: TestExes)
         _kill_prefix(bins, env, pfx)
 
 
-def _check_parallel_query(bins: WineBins, work: Path, exes: TestExes) -> None:
-    """Verify two hidden apps receive WM_QUERYENDSESSION concurrently without showing waiting."""
+def _check_parallel_query(bins: WineBins, template: Path, work: Path, exes: TestExes) -> None:
+    """Verify two slow hidden apps are queried concurrently and report waiting after ~1 s."""
     pfx = work / "pfx-parallel"
+    _clone_prefix(template, pfx)
     env = _wine_env(bins, pfx)
     procs: list[subprocess.Popen[bytes]] = []
     try:
-        subprocess.run([str(bins.wineboot), "-u"], env=env, check=True, timeout=60)  # noqa: S603
         wb_env = dict(env, NEODESK_END_SESSION_REPORT="1", NEODESK_END_SESSION_ACTION="log-out")
 
         s_a = work / "state-par-a"
@@ -374,7 +382,10 @@ def _check_parallel_query(bins: WineBins, work: Path, exes: TestExes) -> None:
         pa.wait(timeout=5)
         pb.wait(timeout=5)
         _require(ok=dt_par < PARALLEL_MAX_S, detail=f"expected parallel query < {PARALLEL_MAX_S}s, took {dt_par:.2f}s")
-        _require(ok='"state":"waiting"' not in res_par.stdout, detail=f"hidden no-reason waited: {res_par.stdout}")
+        _require(
+            ok='"state":"waiting"' in res_par.stdout and '"state":"clear"' in res_par.stdout,
+            detail=f"slow hidden app (>1 s) must report waiting and clear: {res_par.stdout}",
+        )
     finally:
         for proc in procs:
             if proc.poll() is None:
@@ -382,13 +393,13 @@ def _check_parallel_query(bins: WineBins, work: Path, exes: TestExes) -> None:
         _kill_prefix(bins, env, pfx)
 
 
-def _check_5s_timeouts(bins: WineBins, work: Path, exes: TestExes) -> None:
-    """Verify 5 s query timeout without WM_ENDSESSION and 5 s end timeout."""
+def _check_5s_timeouts(bins: WineBins, template: Path, work: Path, exes: TestExes) -> None:
+    """Verify 5 s query timeout without WM_ENDSESSION, 5 s end timeout, and ~1 s hung-hidden waiting reports."""
     pfx = work / "pfx-timeout"
+    _clone_prefix(template, pfx)
     env = _wine_env(bins, pfx)
     procs: list[subprocess.Popen[bytes]] = []
     try:
-        subprocess.run([str(bins.wineboot), "-u"], env=env, check=True, timeout=60)  # noqa: S603
         wb_env = dict(env, NEODESK_END_SESSION_REPORT="1", NEODESK_END_SESSION_ACTION="log-out")
 
         s_hq = work / "state-hang-query"
@@ -398,12 +409,23 @@ def _check_5s_timeouts(bins: WineBins, work: Path, exes: TestExes) -> None:
         procs = [pq]
         _wait_for_file(s_hq / "ready")
         t0 = time.monotonic()
-        subprocess.run([str(bins.wineboot), "--end-session", "--shutdown"], env=wb_env, check=True, timeout=15)  # noqa: S603
+        res_hq = subprocess.run(  # noqa: S603
+            [str(bins.wineboot), "--end-session", "--shutdown"],
+            env=wb_env,
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
         dt_hq = time.monotonic() - t0
         pq.wait(timeout=5)
         ev_hq = (s_hq / "events.log").read_text(encoding="utf-8")
         _require(ok=HANG_MIN_S <= dt_hq <= HANG_MAX_S, detail=f"expected ~5 s query timeout, took {dt_hq:.2f} s")
         _require(ok="WM_QUERYENDSESSION" in ev_hq and "WM_ENDSESSION" not in ev_hq, detail=ev_hq)
+        _require(
+            ok='"state":"waiting"' in res_hq.stdout and '"state":"clear"' in res_hq.stdout,
+            detail=f"hung hidden app in query must report waiting and clear: {res_hq.stdout}",
+        )
 
         s_he = work / "state-hang-end"
         s_he.mkdir()
@@ -412,12 +434,23 @@ def _check_5s_timeouts(bins: WineBins, work: Path, exes: TestExes) -> None:
         procs = [pe]
         _wait_for_file(s_he / "ready")
         t0 = time.monotonic()
-        subprocess.run([str(bins.wineboot), "--end-session", "--shutdown"], env=wb_env, check=True, timeout=15)  # noqa: S603
+        res_he = subprocess.run(  # noqa: S603
+            [str(bins.wineboot), "--end-session", "--shutdown"],
+            env=wb_env,
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
         dt_he = time.monotonic() - t0
         pe.wait(timeout=5)
         ev_he = (s_he / "events.log").read_text(encoding="utf-8")
         _require(ok=HANG_MIN_S <= dt_he <= HANG_MAX_S, detail=f"expected ~5 s end timeout, took {dt_he:.2f} s")
         _require(ok="WM_ENDSESSION wparam=1" in ev_he, detail=ev_he)
+        _require(
+            ok='"state":"waiting"' in res_he.stdout and '"state":"clear"' in res_he.stdout,
+            detail=f"hung hidden app in end-session must report waiting and clear: {res_he.stdout}",
+        )
     finally:
         for proc in procs:
             if proc.poll() is None:
@@ -425,14 +458,13 @@ def _check_5s_timeouts(bins: WineBins, work: Path, exes: TestExes) -> None:
         _kill_prefix(bins, env, pfx)
 
 
-def _check_console_logoff(bins: WineBins, work: Path, exes: TestExes) -> None:
+def _check_console_logoff(bins: WineBins, template: Path, work: Path, exes: TestExes) -> None:
     """Verify pure 64/32-bit console apps get CTRL_LOGOFF_EVENT last and user32 console apps get none."""
     pfx = work / "pfx-console-logoff"
+    _clone_prefix(template, pfx)
     env = _wine_env(bins, pfx)
     procs: list[subprocess.Popen[bytes]] = []
     try:
-        subprocess.run([str(bins.wineboot), "-u"], env=env, check=True, timeout=60)  # noqa: S603
-
         s_win = work / "state-con-win"
         s_c64 = work / "state-con-64"
         s_c32 = work / "state-con-32"
@@ -477,13 +509,13 @@ def _check_console_logoff(bins: WineBins, work: Path, exes: TestExes) -> None:
         _kill_prefix(bins, env, pfx)
 
 
-def _check_console_shutdown_timeout(bins: WineBins, work: Path, exes: TestExes) -> None:
+def _check_console_shutdown_timeout(bins: WineBins, template: Path, work: Path, exes: TestExes) -> None:
     """Verify console apps receive CTRL_SHUTDOWN_EVENT (6) on shut-down and are ended at 5 s if hung."""
     pfx = work / "pfx-console-sd"
+    _clone_prefix(template, pfx)
     env = _wine_env(bins, pfx)
     p_sd: subprocess.Popen[bytes] | None = None
     try:
-        subprocess.run([str(bins.wineboot), "-u"], env=env, check=True, timeout=60)  # noqa: S603
         s_sd = work / "state-con-sd"
         s_sd.mkdir()
         (s_sd / "hang-ctrl").touch()
@@ -516,14 +548,14 @@ def _wait_for_text(path: Path, needle: str, timeout_s: float = 10.0) -> str:
     return text
 
 
-def _check_force_stdin_completes_passes(bins: WineBins, work: Path, exes: TestExes) -> None:
+def _check_force_stdin_completes_passes(bins: WineBins, template: Path, work: Path, exes: TestExes) -> None:
     """Verify stdin 'force' overrides blockers and completes Pass 2 (WM_ENDSESSION) and Pass 3 (console)."""
     pfx = work / "pfx-force-stdin"
+    _clone_prefix(template, pfx)
     env = _wine_env(bins, pfx)
     procs: list[subprocess.Popen[bytes]] = []
     wb: subprocess.Popen[str] | None = None
     try:
-        subprocess.run([str(bins.wineboot), "-u"], env=env, check=True, timeout=60)  # noqa: S603
         s_blk, s_ok, s_con = work / "state-fs-blk", work / "state-fs-ok", work / "state-fs-con"
         for state_dir in (s_blk, s_ok, s_con):
             state_dir.mkdir()
@@ -577,14 +609,14 @@ def _check_force_stdin_completes_passes(bins: WineBins, work: Path, exes: TestEx
         _kill_prefix(bins, env, pfx)
 
 
-def _check_cancel_during_pending_query(bins: WineBins, work: Path, exes: TestExes) -> None:
+def _check_cancel_during_pending_query(bins: WineBins, template: Path, work: Path, exes: TestExes) -> None:
     """Verify Cancel while an app is still processing WM_QUERYENDSESSION delivers WM_ENDSESSION(0)."""
     pfx = work / "pfx-pending-cancel"
+    _clone_prefix(template, pfx)
     env = _wine_env(bins, pfx)
     p_slow: subprocess.Popen[bytes] | None = None
     wb: subprocess.Popen[str] | None = None
     try:
-        subprocess.run([str(bins.wineboot), "-u"], env=env, check=True, timeout=60)  # noqa: S603
         s_slow = work / "state-pending-slow"
         s_slow.mkdir()
         (s_slow / "sleep-query-ms").write_text("500\n", encoding="utf-8")
@@ -623,13 +655,13 @@ def _check_cancel_during_pending_query(bins: WineBins, work: Path, exes: TestExe
         _kill_prefix(bins, env, pfx)
 
 
-def _check_destroyed_window_during_query(bins: WineBins, work: Path, exes: TestExes) -> None:
+def _check_destroyed_window_during_query(bins: WineBins, template: Path, work: Path, exes: TestExes) -> None:
     """Verify a window destroyed during WM_QUERYENDSESSION does not trigger a phantom refusal."""
     pfx = work / "pfx-destroy-query"
+    _clone_prefix(template, pfx)
     env = _wine_env(bins, pfx)
     p_des: subprocess.Popen[bytes] | None = None
     try:
-        subprocess.run([str(bins.wineboot), "-u"], env=env, check=True, timeout=60)  # noqa: S603
         s_des = work / "state-destroy-sec"
         s_des.mkdir()
         (s_des / "visible").touch()
@@ -677,18 +709,26 @@ def run_suite(wine_path: str) -> None:
         _build(gcc32, source, exes.gui32)
         _build(gcc64, source, exes.con64, console_only=True)
         _build(gcc32, source, exes.con32, console_only=True)
-        _check_api_contract(bins, work, exes)
-        _check_clean_tray_two_windows_and_msg_only(bins, work, exes)
-        _check_hidden_false_without_reason_ignored(bins, work, exes)
-        _check_blocking_cancel_and_unblock(bins, work, exes)
-        _check_visible_refusal_and_force(bins, work, exes)
-        _check_parallel_query(bins, work, exes)
-        _check_5s_timeouts(bins, work, exes)
-        _check_console_logoff(bins, work, exes)
-        _check_console_shutdown_timeout(bins, work, exes)
-        _check_force_stdin_completes_passes(bins, work, exes)
-        _check_cancel_during_pending_query(bins, work, exes)
-        _check_destroyed_window_during_query(bins, work, exes)
+
+        template = work / "pfx-template"
+        tmpl_env = _wine_env(bins, template)
+        try:
+            subprocess.run([str(bins.wineboot), "-u"], env=tmpl_env, check=True, timeout=90)  # noqa: S603
+        finally:
+            _kill_prefix(bins, tmpl_env)
+
+        _check_api_contract(bins, template, work, exes)
+        _check_clean_tray_two_windows_and_msg_only(bins, template, work, exes)
+        _check_hidden_false_without_reason_ignored(bins, template, work, exes)
+        _check_blocking_cancel_and_unblock(bins, template, work, exes)
+        _check_visible_refusal_and_force(bins, template, work, exes)
+        _check_parallel_query(bins, template, work, exes)
+        _check_5s_timeouts(bins, template, work, exes)
+        _check_console_logoff(bins, template, work, exes)
+        _check_console_shutdown_timeout(bins, template, work, exes)
+        _check_force_stdin_completes_passes(bins, template, work, exes)
+        _check_cancel_during_pending_query(bins, template, work, exes)
+        _check_destroyed_window_during_query(bins, template, work, exes)
 
 
 def main() -> int:
