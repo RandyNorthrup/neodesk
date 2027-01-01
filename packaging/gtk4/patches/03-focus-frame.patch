@@ -1,0 +1,131 @@
+gtkwindow: Show the focus as long as the keyboard is used
+
+The frame around the focused widget went away three seconds after the last
+key. The widget still had the keyboard, and Enter still pressed it, but nothing
+showed which one it was. With `gtk-keyboard-focus-visible-timeout` at 0 the
+frame stays, but then it also stays when the mouse is used, because nothing
+else hides it.
+
+Now a press of a mouse button, a pen or a finger hides the frame, and until
+then it stays. This is what Windows and web browsers do. The setting still
+works: a time above 0 hides the frame earlier.
+
+A key that is held for a click (Ctrl, to select one more item) no longer shows
+the frame when it is released.
+
+Measured with a window of five buttons: after Tab and five seconds of nothing,
+the frame was gone before and is there now.
+
+--- a/gtk/gtkmain.c
++++ b/gtk/gtkmain.c
+@@ -1624,11 +1624,20 @@
+       }
+       break;
+ 
++    case GDK_BUTTON_PRESS:
++    case GDK_TOUCH_BEGIN:
++      {
++        GtkRoot *root = gtk_widget_get_root (target_widget);
++
++        /* Before the widgets get it, so that whatever it focuses or opens shows no focus either. */
++        if (GTK_IS_WINDOW (root))
++          _gtk_window_pointer_pressed (GTK_WINDOW (root));
++      }
++      G_GNUC_FALLTHROUGH;
++
+     case GDK_KEY_PRESS:
+     case GDK_KEY_RELEASE:
+     case GDK_SCROLL:
+-    case GDK_BUTTON_PRESS:
+-    case GDK_TOUCH_BEGIN:
+     case GDK_MOTION_NOTIFY:
+     case GDK_BUTTON_RELEASE:
+     case GDK_PROXIMITY_IN:
+--- a/gtk/gtksettings.c
++++ b/gtk/gtksettings.c
+@@ -957,7 +957,7 @@
+    * GtkSettings:gtk-keyboard-focus-visible-timeout:
+    *
+    * Time in seconds that the focus is visible when using keyboard navigation. A zero value means "forever", and a negative
+-   * value means "toolkit default timeout".
++   * value means "toolkit default timeout", which is "forever", too. Using the pointer always hides the focus.
+    *
+    * Since: 4.24
+    */
+--- a/gtk/gtkwindow.c
++++ b/gtk/gtkwindow.c
+@@ -192,7 +192,6 @@
+ #define RESIZE_HANDLE_CORNER_SIZE 24 /* How resize corners extend */
+ #define MNEMONICS_DELAY 300 /* ms */
+ #define NO_CONTENT_CHILD_NAT 200 /* ms */
+-#define DEFAULT_VISIBLE_FOCUS_DURATION 3 /* s */
+ 
+ 
+ /* In case the content (excluding header bar and shadows) of the window
+@@ -257,6 +256,7 @@
+   guint    is_active                 : 1;
+   guint    mnemonics_visible         : 1;
+   guint    focus_visible             : 1;
++  guint    pointer_pressed           : 1;  /* since the last key press */
+   guint    modal                     : 1;
+   guint    resizable                 : 1;
+   guint    transient_parent_group    : 1;
+@@ -5041,6 +5041,8 @@
+ 
+   if (visible)
+     {
++      priv->pointer_pressed = FALSE;
++
+       if (priv->focus_visible)
+         priv->key_press_focus = NULL;
+       else
+@@ -5052,7 +5054,8 @@
+     }
+   else
+     {
+-      if (priv->key_press_focus == priv->focus_widget)
++      /* Ctrl was held for a click: it was the pointer that moved the focus */
++      if (priv->pointer_pressed || priv->key_press_focus == priv->focus_widget)
+         gtk_window_set_focus_visible (window, FALSE);
+       else
+         gtk_window_set_focus_visible (window, TRUE);
+@@ -5061,6 +5064,16 @@
+     }
+ }
+ 
++/* The focus is shown while the keyboard is used, and hidden when the pointer is. */
++void
++_gtk_window_pointer_pressed (GtkWindow *window)
++{
++  GtkWindowPrivate *priv = gtk_window_get_instance_private (window);
++
++  priv->pointer_pressed = TRUE;
++  gtk_window_set_focus_visible (window, FALSE);
++}
++
+ static gboolean
+ gtk_window_key_pressed (GtkWidget       *widget,
+                         guint            keyval,
+@@ -6343,10 +6356,8 @@
+       int keyboard_focus_visible_timeout;
+ 
+       g_object_get (settings, "gtk-keyboard-focus-visible-timeout", &keyboard_focus_visible_timeout, NULL);
+-      if (keyboard_focus_visible_timeout != 0)
++      if (keyboard_focus_visible_timeout > 0)
+         {
+-          if (keyboard_focus_visible_timeout < 0)
+-            keyboard_focus_visible_timeout = DEFAULT_VISIBLE_FOCUS_DURATION;
+           priv->focus_visible_timeout = g_timeout_add_seconds_once (keyboard_focus_visible_timeout, unset_focus_visible, window);
+           gdk_source_set_static_name_by_id (priv->focus_visible_timeout, "[gtk] unset_focus_visible");
+         }
+--- a/gtk/gtkwindowprivate.h
++++ b/gtk/gtkwindowprivate.h
+@@ -38,6 +38,8 @@
+                                                   GdkModifierType  state,
+                                                   gboolean         visible);
+ 
++void            _gtk_window_pointer_pressed       (GtkWindow       *window);
++
+ void            _gtk_window_set_allocation         (GtkWindow     *window,
+                                                     int            width,
+                                                     int            height,

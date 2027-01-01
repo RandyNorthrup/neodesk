@@ -30,7 +30,7 @@ use neodesk_compat_core::prefix::{
     AppManifest, GraphicsDriver, WindowsEngine, ensure_isolated_library_link, prefix_dir,
     render_registry_patch_with_dpi, save_manifest, sync_user_folder_links, write_registry_patch,
 };
-use neodesk_core::paths::XdgDirs;
+use neodesk_core::paths::{self, XdgDirs};
 
 use crate::{
     active_palette, build_windows_env, headless_wine_env, provision, run_wineserver_wait, sync_registry_if_needed,
@@ -59,7 +59,7 @@ impl Drop for MountedLoopGuard {
                 .status();
         }
         if let Some(tmp) = &self.temp_dir {
-            let _ = fs::remove_dir_all(tmp);
+            let _ = paths::remove_tree(tmp);
         }
     }
 }
@@ -122,7 +122,7 @@ fn mount_or_extract_disk_image(
     // Fallback when udisks2 loop mount is unavailable: extract via 7z.
     progress("Extracting Office installation image…");
     let extract_dir = staging_root.join("img_extract");
-    let _ = fs::remove_dir_all(&extract_dir);
+    let _ = paths::remove_tree(&extract_dir);
     fs::create_dir_all(&extract_dir).map_err(|err| format!("create image extract dir: {err}"))?;
     let status = Command::new("7z")
         .args(["x", "-y"])
@@ -134,7 +134,7 @@ fn mount_or_extract_disk_image(
         .status()
         .map_err(|err| format!("run 7z on Office image: {err}"))?;
     if !status.success() {
-        let _ = fs::remove_dir_all(&extract_dir);
+        let _ = paths::remove_tree(&extract_dir);
         return Err("could not extract Office installation image".to_owned());
     }
     let guard = MountedLoopGuard { loop_dev: None, temp_dir: Some(extract_dir.clone()) };
@@ -941,7 +941,7 @@ pub fn install_office_c2r_with_progress(
     let _ = save_office_update_state(&pfx, &update_state);
 
     save_manifest(&pfx, &manifest).map_err(|err| format!("save Office manifest.toml: {err}"))?;
-    let _ = fs::remove_dir_all(&staging_root);
+    let _ = paths::remove_tree(&staging_root);
     let _ = Command::new("update-desktop-database")
         .arg(&apps_dir)
         .stdin(Stdio::null())
@@ -1119,7 +1119,7 @@ pub fn check_and_update_office_prefix(
     let v64_cab = dl_dir.join("v64.cab");
     provision::curl_download(&format!("{base_url}/v64.cab"), &v64_cab)?;
     let v64_out = dl_dir.join("v64_xml");
-    let _ = fs::remove_dir_all(&v64_out);
+    let _ = paths::remove_tree(&v64_out);
     extract_cab(&v64_cab, &v64_out)?;
     let vd_xml = fs::read_to_string(v64_out.join("VersionDescriptor.xml"))
         .map_err(|err| format!("read VersionDescriptor.xml: {err}"))?;
@@ -1161,7 +1161,7 @@ pub fn check_and_update_office_prefix(
     let drive_c = wine_pfx.join("drive_c");
     let office_dir = drive_c.join("Program Files/Microsoft Office");
     let cabs_dir = staging_root.join("cabs");
-    let _ = fs::remove_dir_all(&cabs_dir);
+    let _ = paths::remove_tree(&cabs_dir);
     let i640_dir = cabs_dir.join("i640");
     let s640_dir = cabs_dir.join("s640");
     let lang_cab_name = format!("s64{}", state.lcid);
@@ -1235,7 +1235,7 @@ pub fn check_and_update_office_prefix(
     state.installed_version.clone_from(&downloaded_ver);
     state.last_checked_unix = now_unix_secs();
     let _ = save_office_update_state(&pfx, &state);
-    let _ = fs::remove_dir_all(&staging_root);
+    let _ = paths::remove_tree(&staging_root);
 
     let done_msg = format!("{} updated to Version {downloaded_ver}.", state.suite_name);
     progress(&done_msg);

@@ -99,6 +99,16 @@ def test_the_package_installs_the_file_chooser_portal_backend() -> None:
     assert "Exec=/usr/bin/neodesk-explorer" in service
 
 
+def test_apps_get_dark_mode_and_accent_color_from_neodesk() -> None:
+    """NeoDesk's Settings portal comes first (#412), and File Explorer, which answers, never waits for itself."""
+    data = ROOT / "data" / "portals"
+    routes = (data / "neodesk-portals.conf").read_text(encoding="utf-8").splitlines()
+    assert "org.freedesktop.impl.portal.Settings=neodesk;gtk" in routes
+    assert "org.freedesktop.impl.portal.Settings;" in (data / "neodesk.portal").read_text(encoding="utf-8")
+    main = (ROOT / "crates" / "neodesk-explorer" / "src" / "main.rs").read_text(encoding="utf-8")
+    assert main.index("gtk::disable_portals();") < main.index("gtk::init().is_err()")
+
+
 def test_the_package_is_pure_native_rust_with_no_python_dependencies() -> None:
     """Phase 6B: shipped Arch package installs only compiled Rust binaries with zero Python runtime deps."""
     text = PKGBUILD.read_text(encoding="utf-8")

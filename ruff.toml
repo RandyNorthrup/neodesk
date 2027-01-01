@@ -62,6 +62,8 @@ ignore = [
 "tests/red/check_mutants.py" = ["T201"]
 # Benchmarks print their measurements as JSON for the tests that read them.
 "benchmarks/*.py" = ["T201"]
+# The scripts of a package recipe: started one by one by the PKGBUILD, they import each other and report on stdout.
+"packaging/app-fonts/*.py" = ["INP001", "T201"]
 # Standalone bare-metal fleet certification harness (runs outside the OS binaries).
 "benchmarks/fleet_certify.py" = [
     "ANN401", "ARG001", "ARG002", "BLE001", "C901", "D101", "D102", "D103", "D107",

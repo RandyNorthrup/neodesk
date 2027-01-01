@@ -200,6 +200,24 @@ install_plangothic_fonts() {
 	sudo pacman -U --noconfirm "$pg_work"/plangothic-fonts-neodesk-*.pkg.tar.zst
 }
 
+install_app_fonts() {
+	if [ -f /usr/share/fonts/app-fonts-neodesk/NeoDeskUI.ttf ]; then
+		return 0
+	fi
+	echo "==> Installing the fonts for Windows apps (app-fonts-neodesk)..."
+	if sudo pacman -Sy --noconfirm --needed app-fonts-neodesk >/dev/null 2>&1; then
+		return 0
+	fi
+	if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/packaging/app-fonts/PKGBUILD" ]; then
+		cp -R "$SCRIPT_DIR/packaging/app-fonts" "$WORK/"
+	else
+		curl -fsSL "https://github.com/$REPO/archive/refs/heads/main.tar.gz" |
+			bsdtar -xf - -C "$WORK" --strip-components=2 '*/packaging/app-fonts'
+	fi
+	(cd "$WORK/app-fonts" && makepkg --syncdeps --noconfirm)
+	sudo pacman -U --noconfirm "$WORK"/app-fonts/app-fonts-neodesk-*.pkg.tar.zst
+}
+
 install_ggml_rpc() {
 	if [ -f /usr/lib/ggml/libggml-rpc.so ] && [ -x /usr/bin/ggml-rpc-server ]; then
 		return 0
@@ -281,6 +299,14 @@ configure_neodesk_update_repo() {
 			sudo tee -a /etc/pacman.conf >/dev/null
 	else
 		sudo sed -i '/^\[neodesk\]/,/^\[/{s/^SigLevel = Optional TrustAll$/SigLevel = Required DatabaseRequired/}' /etc/pacman.conf
+	fi
+}
+
+# Arch packages that NeoDesk builds itself because they need a fix, where they are newer than Arch's.
+install_own_builds() {
+	echo "==> Taking NeoDesk's fixed builds of system packages where they are newer..."
+	if ! sudo /usr/lib/neodesk/neodesk-helper own-builds; then
+		echo "    Not possible now. The next system update tries again."
 	fi
 }
 
@@ -525,6 +551,8 @@ configure_services() {
 
 enable_multilib_repo
 configure_neodesk_update_repo
+# The neodesk package depends on these fonts.
+install_app_fonts
 if [ "$MODE" = "source" ]; then
 	install_from_source
 else
@@ -536,6 +564,7 @@ install_win11_icons
 install_powershell
 install_plangothic_fonts
 install_ggml_rpc
+install_own_builds
 configure_services
 
 echo "==> Verifying installation..."

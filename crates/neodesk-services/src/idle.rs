@@ -3,24 +3,24 @@
 
 //! Native session idle manager (`ext-idle-notify-v1` + `systemd-logind`).
 //!
-//! Replaces `hypridle`:
 //! * Idle timeouts (`lock_minutes`, `screen_off_minutes`, `sleep_minutes`) are tracked via Wayland's
 //!   `ext-idle-notify-v1` protocol on the process's own Wayland connection, watched on the GLib main loop.
 //! * `systemd-logind` (`org.freedesktop.login1`) provides `BlockInhibited` (respecting `keep-awake.service` and
 //!   other `systemd-inhibit` holders), `PrepareForSleep` (holding a `"sleep"` `"delay"` inhibitor until the lock
-//!   screen is active before suspend), and `Session.Lock` (spawning the lock screen on `loginctl lock-session`).
-//! * Display power management uses Hyprland's Lua table dispatcher (`hl.dsp.dpms({ action = "disable" / "enable" })`),
-//!   because Hyprland reads any non-table argument as a toggle.
+//!   screen is active before suspend), a session-lifetime `"handle-power-key"` `"block"` inhibitor so NeoDesk owns
+//!   the power button while signed in, and `Session.Lock` (spawning the lock screen on `loginctl lock-session`). It is
+//!   told when the session is locked (`LockedHint`), for programs that ask it.
+//! * The screens are turned off and on with [`crate::compositor::sight::Sight::set_power`].
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::fmt::Write as _;
 use std::fs;
 use std::os::fd::{AsFd, AsRawFd};
 use std::path::Path;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use wayland_client::backend::WaylandError;
 use wayland_client::protocol::{wl_registry, wl_seat};
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle};
@@ -30,7 +30,6 @@ use wayland_protocols::ext::idle_notify::v1::client::{
 };
 use zbus::{OwnedFd, OwnedVariant};
 
-use crate::compositor::{Hyprland, hyprland_dir};
 use crate::dbus::{self, Subscription};
 use crate::log;
 
@@ -42,10 +41,6 @@ pub const MAX_MINUTES: i64 = 720;
 pub const MS_PER_MINUTE: u32 = 60_000;
 /// Safety ceiling (seconds) waiting for the lock screen before releasing a `PrepareForSleep` delay inhibitor.
 pub const SLEEP_LOCK_TIMEOUT_S: u64 = 4;
-/// Hyprland Lua dispatcher to power outputs off (table form avoids toggle behaviour).
-pub const DPMS_OFF_DISPATCHER: &str = "hl.dsp.dpms({ action = \"disable\" })";
-/// Hyprland Lua dispatcher to power outputs on (table form avoids toggle behaviour).
-pub const DPMS_ON_DISPATCHER: &str = "hl.dsp.dpms({ action = \"enable\" })";
 
 /// logind D-Bus constants.
 pub const LOGIND: &str = "org.freedesktop.login1";
@@ -60,7 +55,60 @@ const SEAT_VERSION: u32 = 1;
 const IDLE_NOTIFIER_VERSION: u32 = 1;
 const HEADER: &str = "# Written by NeoDesk Settings (Power and Lock & login). Change it there.";
 
-/// Minutes of idleness before each step (`0`: never), and whether going to sleep locks first.
+/// What pressing the PC's power button does while a NeoDesk session is running.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PowerButtonAction {
+    /// Show the frosted-glass power menu (default).
+    #[default]
+    #[serde(rename = "power-menu")]
+    PowerMenu,
+    /// Put the computer to sleep (suspend).
+    #[serde(rename = "suspend")]
+    Sleep,
+    /// Hibernate the computer.
+    #[serde(rename = "hibernate")]
+    Hibernate,
+    /// Close every app gracefully, then shut down.
+    #[serde(rename = "poweroff")]
+    ShutDown,
+    /// Lock the screen.
+    #[serde(rename = "lock")]
+    Lock,
+    /// Do nothing.
+    #[serde(rename = "ignore")]
+    Nothing,
+}
+
+impl PowerButtonAction {
+    /// Stable serialized token stored in `idle.toml` and Settings choice values.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::PowerMenu => "power-menu",
+            Self::Sleep => "suspend",
+            Self::Hibernate => "hibernate",
+            Self::ShutDown => "poweroff",
+            Self::Lock => "lock",
+            Self::Nothing => "ignore",
+        }
+    }
+
+    /// Parse a serialized token into a [`PowerButtonAction`].
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim() {
+            "power-menu" => Some(Self::PowerMenu),
+            "suspend" => Some(Self::Sleep),
+            "hibernate" => Some(Self::Hibernate),
+            "poweroff" => Some(Self::ShutDown),
+            "lock" => Some(Self::Lock),
+            "ignore" => Some(Self::Nothing),
+            _ => None,
+        }
+    }
+}
+
+/// Minutes of idleness before each step (`0`: never), whether going to sleep locks first, and what the power button does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct IdleSettings {
     /// Lock the screen after this many idle minutes (`0` = never).
@@ -71,17 +119,31 @@ pub struct IdleSettings {
     pub sleep_minutes: i64,
     /// Lock the session before suspending.
     pub lock_on_suspend: bool,
+    /// What pressing the power button does while signed in.
+    pub power_button: PowerButtonAction,
 }
 
 impl Default for IdleSettings {
     fn default() -> Self {
-        Self { lock_minutes: 10, screen_off_minutes: 15, sleep_minutes: 0, lock_on_suspend: true }
+        Self {
+            lock_minutes: 10,
+            screen_off_minutes: 15,
+            sleep_minutes: 0,
+            lock_on_suspend: true,
+            power_button: PowerButtonAction::PowerMenu,
+        }
     }
 }
 
 impl IdleSettings {
-    /// Nothing happens when idle or on suspend.
-    pub const OFF: Self = Self { lock_minutes: 0, screen_off_minutes: 0, sleep_minutes: 0, lock_on_suspend: false };
+    /// Nothing happens when idle or on suspend; the power button still shows the power menu by default.
+    pub const OFF: Self = Self {
+        lock_minutes: 0,
+        screen_off_minutes: 0,
+        sleep_minutes: 0,
+        lock_on_suspend: false,
+        power_button: PowerButtonAction::PowerMenu,
+    };
 
     /// Validate all timeouts are within `0..=MAX_MINUTES`.
     ///
@@ -118,8 +180,12 @@ impl IdleSettings {
     #[must_use]
     pub fn render_toml(&self) -> String {
         format!(
-            "{HEADER}\nlock_minutes = {}\nscreen_off_minutes = {}\nsleep_minutes = {}\nlock_on_suspend = {}\n",
-            self.lock_minutes, self.screen_off_minutes, self.sleep_minutes, self.lock_on_suspend
+            "{HEADER}\nlock_minutes = {}\nscreen_off_minutes = {}\nsleep_minutes = {}\nlock_on_suspend = {}\npower_button = \"{}\"\n",
+            self.lock_minutes,
+            self.screen_off_minutes,
+            self.sleep_minutes,
+            self.lock_on_suspend,
+            self.power_button.as_str()
         )
     }
 
@@ -139,6 +205,8 @@ impl IdleSettings {
             sleep_minutes: i64,
             #[serde(default)]
             lock_on_suspend: bool,
+            #[serde(default)]
+            power_button: PowerButtonAction,
         }
         let raw: Raw = toml::from_str(text).map_err(|err| format!("invalid idle configuration: {err}"))?;
         let settings = Self {
@@ -146,6 +214,7 @@ impl IdleSettings {
             screen_off_minutes: raw.screen_off_minutes,
             sleep_minutes: raw.sleep_minutes,
             lock_on_suspend: raw.lock_on_suspend,
+            power_button: raw.power_button,
         };
         settings.validate()?;
         Ok(settings)
@@ -205,6 +274,12 @@ pub struct Inhibitors {
 }
 
 impl Inhibitors {
+    /// Whether something keeps `stage` from happening.
+    #[must_use]
+    pub const fn hold(self, stage: IdleStage) -> bool {
+        self.idle || (self.sleep && matches!(stage, IdleStage::Sleep))
+    }
+
     /// Parse logind's `BlockInhibited` colon-separated property value.
     #[must_use]
     pub fn parse_block_inhibited(raw: &str) -> Self {
@@ -248,6 +323,8 @@ pub enum IdleEvent {
 pub enum IdleAction {
     /// Replace Wayland `ext-idle-notify-v1` timers to match `IdleSettings`.
     ReconfigureTimers(IdleSettings),
+    /// Start one Wayland `ext-idle-notify-v1` timer again from zero.
+    RestartTimer(IdleStage),
     /// Acquire a logind `"sleep"` `"delay"` inhibitor fd.
     AcquireSleepInhibitor,
     /// Release the held logind `"sleep"` `"delay"` inhibitor fd.
@@ -260,12 +337,41 @@ pub enum IdleAction {
     RequestLockSession,
     /// Spawn the configured lock screen binary.
     SpawnLocker,
+    /// Tell logind whether the session is locked.
+    SetLockedHint(bool),
     /// Turn display outputs off via DPMS.
     DpmsOff,
     /// Turn display outputs on via DPMS.
     DpmsOn,
     /// Ask logind to suspend the machine.
     Suspend,
+}
+
+/// How long after the PC woke up a press of the power button still counts as the one that woke it.
+const WAKING_PRESS: Duration = Duration::from_secs(1);
+
+/// Tells the press of the power button that only woke the PC from one that is meant for it: tablets and some laptops
+/// report both, and the first one would put the PC back to sleep.
+#[derive(Debug, Default)]
+pub struct WakingPress {
+    sleeping: bool,
+    woke_at: Option<Instant>,
+}
+
+impl WakingPress {
+    /// Follow logind's word on sleep.
+    pub fn note(&mut self, event: IdleEvent, now: Instant) {
+        if let IdleEvent::PrepareForSleep(starts) = event {
+            self.sleeping = starts;
+            self.woke_at = (!starts).then_some(now);
+        }
+    }
+
+    /// Whether a press at `now` only woke the PC, or came while it was going to sleep.
+    #[must_use]
+    pub fn is_one(&self, now: Instant) -> bool {
+        self.sleeping || self.woke_at.is_some_and(|at| now.saturating_duration_since(at) < WAKING_PRESS)
+    }
 }
 
 /// State of the `"sleep"` `"delay"` inhibitor held with `systemd-logind`.
@@ -282,6 +388,8 @@ enum SleepInhibitor {
 pub struct IdlePolicy {
     settings: IdleSettings,
     inhibitors: Inhibitors,
+    /// Stages whose time came while an inhibitor held them. The compositor says it only once, until the user is back.
+    missed: Vec<IdleStage>,
     locked: bool,
     screen_off_by_idle: bool,
     sleep_inhibitor: SleepInhibitor,
@@ -294,6 +402,7 @@ impl IdlePolicy {
         Self {
             settings,
             inhibitors: Inhibitors::default(),
+            missed: Vec::new(),
             locked,
             screen_off_by_idle: false,
             sleep_inhibitor: SleepInhibitor::Released,
@@ -312,6 +421,7 @@ impl IdlePolicy {
         match event {
             IdleEvent::Configured(settings) => {
                 self.settings = settings;
+                self.missed.clear();
                 actions.push(IdleAction::ReconfigureTimers(settings));
                 if settings.lock_on_suspend && self.sleep_inhibitor == SleepInhibitor::Released {
                     self.sleep_inhibitor = SleepInhibitor::Held;
@@ -324,30 +434,38 @@ impl IdlePolicy {
             }
             IdleEvent::InhibitorsChanged(inhibitors) => {
                 self.inhibitors = inhibitors;
+                let missed = std::mem::take(&mut self.missed);
+                let (held, free): (Vec<_>, Vec<_>) = missed.into_iter().partition(|stage| inhibitors.hold(*stage));
+                self.missed = held;
+                actions.extend(free.into_iter().map(IdleAction::RestartTimer));
+            }
+            IdleEvent::Timeout(stage) if self.inhibitors.hold(stage) => {
+                if !self.missed.contains(&stage) {
+                    self.missed.push(stage);
+                }
             }
             IdleEvent::Timeout(IdleStage::Lock) => {
-                if !self.inhibitors.idle && !self.locked && self.settings.lock_minutes > 0 {
+                if !self.locked && self.settings.lock_minutes > 0 {
                     actions.push(IdleAction::RequestLockSession);
                 }
             }
             IdleEvent::Timeout(IdleStage::ScreenOff) => {
-                if !self.inhibitors.idle && self.settings.screen_off_minutes > 0 {
+                if self.settings.screen_off_minutes > 0 {
                     self.screen_off_by_idle = true;
                     actions.push(IdleAction::DpmsOff);
                 }
             }
             IdleEvent::Timeout(IdleStage::Sleep) => {
-                if !self.inhibitors.idle && !self.inhibitors.sleep && self.settings.sleep_minutes > 0 {
+                if self.settings.sleep_minutes > 0 {
                     actions.push(IdleAction::Suspend);
                 }
             }
-            IdleEvent::Resumed(IdleStage::ScreenOff) => {
-                if self.screen_off_by_idle {
-                    self.screen_off_by_idle = false;
+            IdleEvent::Resumed(stage) => {
+                self.missed.retain(|missed| *missed != stage);
+                if stage == IdleStage::ScreenOff && std::mem::take(&mut self.screen_off_by_idle) {
                     actions.push(IdleAction::DpmsOn);
                 }
             }
-            IdleEvent::Resumed(IdleStage::Lock | IdleStage::Sleep) => {}
             IdleEvent::SessionLock => {
                 if !self.locked {
                     actions.push(IdleAction::SpawnLocker);
@@ -355,6 +473,7 @@ impl IdlePolicy {
             }
             IdleEvent::ScreenLocked => {
                 self.locked = true;
+                actions.push(IdleAction::SetLockedHint(true));
                 if self.sleep_inhibitor == SleepInhibitor::WaitingForLock {
                     self.sleep_inhibitor = SleepInhibitor::Released;
                     actions.push(IdleAction::CancelSleepLockTimeout);
@@ -363,19 +482,13 @@ impl IdlePolicy {
             }
             IdleEvent::ScreenUnlocked => {
                 self.locked = false;
+                actions.push(IdleAction::SetLockedHint(false));
             }
             IdleEvent::PrepareForSleep(true) => {
-                if self.settings.lock_on_suspend {
-                    if self.locked {
-                        if self.sleep_inhibitor != SleepInhibitor::Released {
-                            self.sleep_inhibitor = SleepInhibitor::Released;
-                            actions.push(IdleAction::ReleaseSleepInhibitor);
-                        }
-                    } else {
-                        self.sleep_inhibitor = SleepInhibitor::WaitingForLock;
-                        actions.push(IdleAction::RequestLockSession);
-                        actions.push(IdleAction::ArmSleepLockTimeout);
-                    }
+                if self.settings.lock_on_suspend && !self.locked {
+                    self.sleep_inhibitor = SleepInhibitor::WaitingForLock;
+                    actions.push(IdleAction::RequestLockSession);
+                    actions.push(IdleAction::ArmSleepLockTimeout);
                 } else if self.sleep_inhibitor != SleepInhibitor::Released {
                     self.sleep_inhibitor = SleepInhibitor::Released;
                     actions.push(IdleAction::ReleaseSleepInhibitor);
@@ -404,22 +517,6 @@ impl IdlePolicy {
     }
 }
 
-/// Set Hyprland display power (`enabled = true` turns screens on, `false` turns screens off).
-///
-/// # Errors
-/// Not under Hyprland, or Hyprland's request socket could not be reached.
-pub fn set_dpms(enabled: bool) -> Result<(), String> {
-    let runtime = std::env::var("XDG_RUNTIME_DIR").ok();
-    let signature = std::env::var("HYPRLAND_INSTANCE_SIGNATURE").ok();
-    let folder =
-        hyprland_dir(runtime.as_deref(), signature.as_deref()).ok_or_else(|| "Hyprland is not running".to_owned())?;
-    let dispatcher = if enabled { DPMS_ON_DISPATCHER } else { DPMS_OFF_DISPATCHER };
-    Hyprland::new(folder, "")
-        .request(&format!("dispatch {dispatcher}"))
-        .map(|_| ())
-        .map_err(|err| format!("Hyprland did not answer DPMS request: {err}"))
-}
-
 /// Callback invoked when Wayland or logind produces an [`IdleEvent`].
 pub type EventCallback = Rc<dyn Fn(IdleEvent)>;
 
@@ -438,8 +535,19 @@ struct WaylandInner {
 struct WaylandState {
     seat: Option<wl_seat::WlSeat>,
     notifier: Option<ExtIdleNotifierV1>,
-    notifications: Vec<ExtIdleNotificationV1>,
+    notifications: Vec<(IdleStage, ExtIdleNotificationV1)>,
     pending_events: Vec<IdleEvent>,
+}
+
+impl WaylandState {
+    /// Be told when nobody did anything for `timeout_ms`, counted from now.
+    fn arm(&mut self, handle: &QueueHandle<Self>, stage: IdleStage, timeout_ms: u32) {
+        let (Some(notifier), Some(seat)) = (&self.notifier, &self.seat) else { return };
+        if timeout_ms > 0 {
+            let notification = notifier.get_idle_notification(timeout_ms, seat, handle, stage);
+            self.notifications.push((stage, notification));
+        }
+    }
 }
 
 impl WaylandIdle {
@@ -458,22 +566,23 @@ impl WaylandIdle {
 
     /// Replace active Wayland idle timers with `timers` (`(stage, timeout_ms)`).
     pub fn set_timers(&self, timers: &[(IdleStage, u32)]) {
-        let mut wayland = self.0.wayland.borrow_mut();
-        let Some((connection, queue)) = wayland.as_mut() else { return };
+        self.replace_timers(|_| true, timers);
+    }
+
+    /// Count `stage` from zero again, up to `timeout_ms`.
+    pub fn restart_timer(&self, stage: IdleStage, timeout_ms: u32) {
+        self.replace_timers(|old| old == stage, &[(stage, timeout_ms)]);
+    }
+
+    fn replace_timers(&self, ends: impl Fn(IdleStage) -> bool, timers: &[(IdleStage, u32)]) {
+        let wayland = self.0.wayland.borrow();
+        let Some((connection, queue)) = wayland.as_ref() else { return };
         let mut state = self.0.state.borrow_mut();
-        for notification in state.notifications.drain(..) {
+        for (_, notification) in state.notifications.extract_if(.., |(stage, _)| ends(*stage)) {
             notification.destroy();
         }
-        let (Some(notifier), Some(seat)) = (state.notifier.clone(), state.seat.clone()) else {
-            let _ = connection.flush();
-            return;
-        };
-        let handle = queue.handle();
         for &(stage, timeout_ms) in timers {
-            if timeout_ms > 0 {
-                let notification = notifier.get_idle_notification(timeout_ms, &seat, &handle, stage);
-                state.notifications.push(notification);
-            }
+            state.arm(&queue.handle(), stage, timeout_ms);
         }
         if let Err(err) = connection.flush() {
             log::warn(&format!("idle manager could not flush Wayland timers: {err}"));
@@ -609,12 +718,14 @@ impl Dispatch<ExtIdleNotificationV1, IdleStage> for WaylandState {
     }
 }
 
-/// System D-Bus connection to `org.freedesktop.login1` for sleep delay inhibitors, `PrepareForSleep`,
-/// `Session.Lock` and `BlockInhibited`.
+/// System D-Bus connection to `org.freedesktop.login1` for power-key block inhibitor, sleep delay inhibitors,
+/// `PrepareForSleep`, `Session.Lock` and `BlockInhibited`.
 pub struct LogindIdle {
     bus: RefCell<Option<zbus::Connection>>,
+    power_key_inhibitor: RefCell<Option<OwnedFd>>,
     sleep_inhibitor: RefCell<Option<OwnedFd>>,
     want_sleep_inhibitor: RefCell<bool>,
+    locked: Cell<Option<bool>>,
     subscriptions: RefCell<Vec<Subscription>>,
     on_event: EventCallback,
 }
@@ -625,8 +736,10 @@ impl LogindIdle {
     pub fn start(on_event: EventCallback) -> Rc<Self> {
         let logind = Rc::new(Self {
             bus: RefCell::new(None),
+            power_key_inhibitor: RefCell::new(None),
             sleep_inhibitor: RefCell::new(None),
             want_sleep_inhibitor: RefCell::new(false),
+            locked: Cell::new(None),
             subscriptions: RefCell::new(Vec::new()),
             on_event,
         });
@@ -673,6 +786,18 @@ impl LogindIdle {
     pub fn release_sleep_inhibitor(&self) {
         *self.want_sleep_inhibitor.borrow_mut() = false;
         self.sleep_inhibitor.replace(None);
+    }
+
+    /// Tell logind whether the session is locked, for programs that ask it (`LockedHint`).
+    pub fn set_locked_hint(self: &Rc<Self>, locked: bool) {
+        self.locked.set(Some(locked));
+        let (Some(bus), Some(session)) = (self.bus.borrow().clone(), current_session_object_path()) else { return };
+        dbus::spawn(async move {
+            let method = (LOGIND, session.as_str(), LOGIND_SESSION, "SetLockedHint");
+            if let Err(err) = dbus::call_for::<_, ()>(&bus, method, &(locked,), CALL_TIMEOUT).await {
+                log::warn(&format!("logind was not told whether the session is locked: {err}"));
+            }
+        });
     }
 
     async fn attach(self: &Rc<Self>, bus: zbus::Connection) {
@@ -727,6 +852,23 @@ impl LogindIdle {
 
         self.subscriptions.replace(subs);
 
+        // Hold a handle-power-key block inhibitor for the lifetime of the desktop session so logind
+        // does not power off immediately while NeoDesk handles the power button itself. When the
+        // session exits or crashes, the kernel closes the fd and logind takes the key back.
+        match dbus::call_for::<_, (OwnedFd,)>(
+            &bus,
+            (LOGIND, LOGIND_PATH, LOGIND_MANAGER, "Inhibit"),
+            &("handle-power-key", "NeoDesk", "NeoDesk handles the power button", "block"),
+            CALL_TIMEOUT,
+        )
+        .await
+        {
+            Ok((fd,)) => {
+                self.power_key_inhibitor.replace(Some(fd));
+            }
+            Err(err) => log::warn(&format!("idle manager could not acquire handle-power-key inhibitor: {err}")),
+        }
+
         // Read initial BlockInhibited value
         if let Ok((value,)) = dbus::call_for::<_, (OwnedVariant,)>(
             &bus,
@@ -743,6 +885,9 @@ impl LogindIdle {
         // If policy already asked for the sleep inhibitor before the bus finished connecting, acquire it now.
         if *self.want_sleep_inhibitor.borrow() {
             self.acquire_sleep_inhibitor();
+        }
+        if let Some(locked) = self.locked.get() {
+            self.set_locked_hint(locked);
         }
     }
 }
@@ -790,10 +935,37 @@ mod tests {
 
     #[test]
     fn toml_round_trip_and_validation() {
-        let settings =
-            IdleSettings { lock_minutes: 5, screen_off_minutes: 10, sleep_minutes: 30, lock_on_suspend: true };
+        let settings = IdleSettings {
+            lock_minutes: 5,
+            screen_off_minutes: 10,
+            sleep_minutes: 30,
+            lock_on_suspend: true,
+            power_button: PowerButtonAction::Sleep,
+        };
         let rendered = settings.render_toml();
         assert_eq!(IdleSettings::parse_toml(&rendered), Ok(settings));
+
+        // Legacy idle.toml without power_button defaults cleanly to PowerMenu.
+        let legacy = "lock_minutes = 5\nscreen_off_minutes = 10\nsleep_minutes = 30\nlock_on_suspend = true\n";
+        assert_eq!(
+            IdleSettings::parse_toml(legacy),
+            Ok(IdleSettings { power_button: PowerButtonAction::PowerMenu, ..settings })
+        );
+
+        for action in [
+            PowerButtonAction::PowerMenu,
+            PowerButtonAction::Sleep,
+            PowerButtonAction::Hibernate,
+            PowerButtonAction::ShutDown,
+            PowerButtonAction::Lock,
+            PowerButtonAction::Nothing,
+        ] {
+            assert_eq!(PowerButtonAction::parse(action.as_str()), Some(action));
+            let s = IdleSettings { power_button: action, ..IdleSettings::OFF };
+            assert_eq!(IdleSettings::parse_toml(&s.render_toml()), Ok(s));
+        }
+        assert_eq!(PowerButtonAction::parse("reboot"), None);
+        assert!(IdleSettings::parse_toml("power_button = \"reboot\"\n").is_err());
 
         let bad_negative = IdleSettings { lock_minutes: -1, ..settings };
         assert!(bad_negative.validate().is_err());
@@ -810,8 +982,15 @@ mod tests {
         let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
         let path = dir.path().join("neodesk").join(CONFIG_FILE);
         assert_eq!(IdleSettings::read_file(&path), Ok(IdleSettings::OFF));
+        assert_eq!(IdleSettings::OFF.power_button, PowerButtonAction::PowerMenu);
 
-        let saved = IdleSettings { lock_minutes: 2, screen_off_minutes: 5, sleep_minutes: 0, lock_on_suspend: true };
+        let saved = IdleSettings {
+            lock_minutes: 2,
+            screen_off_minutes: 5,
+            sleep_minutes: 0,
+            lock_on_suspend: true,
+            power_button: PowerButtonAction::Hibernate,
+        };
         assert_eq!(IdleSettings::write_file(&path, &saved), Ok(()));
         assert_eq!(IdleSettings::read_file(&path), Ok(saved));
     }
@@ -829,16 +1008,25 @@ mod tests {
 
     #[test]
     fn idle_inhibitor_blocks_all_idle_timeouts() {
-        let settings =
-            IdleSettings { lock_minutes: 5, screen_off_minutes: 10, sleep_minutes: 30, lock_on_suspend: true };
+        let settings = IdleSettings {
+            lock_minutes: 5,
+            screen_off_minutes: 10,
+            sleep_minutes: 30,
+            lock_on_suspend: true,
+            power_button: PowerButtonAction::PowerMenu,
+        };
         let mut policy = IdlePolicy::new(settings, false);
         assert_eq!(policy.handle(IdleEvent::InhibitorsChanged(Inhibitors { idle: true, sleep: false })), []);
         assert_eq!(policy.handle(IdleEvent::Timeout(IdleStage::Lock)), []);
         assert_eq!(policy.handle(IdleEvent::Timeout(IdleStage::ScreenOff)), []);
         assert_eq!(policy.handle(IdleEvent::Timeout(IdleStage::Sleep)), []);
 
-        // Once inhibitor clears, timeouts act normally.
-        policy.handle(IdleEvent::InhibitorsChanged(Inhibitors::default()));
+        // Nobody came back meanwhile: once the inhibitor is gone, the times count from there.
+        assert_eq!(
+            policy.handle(IdleEvent::InhibitorsChanged(Inhibitors::default())),
+            [IdleStage::Lock, IdleStage::ScreenOff, IdleStage::Sleep].map(IdleAction::RestartTimer)
+        );
+        assert_eq!(policy.handle(IdleEvent::InhibitorsChanged(Inhibitors::default())), []);
         assert_eq!(policy.handle(IdleEvent::Timeout(IdleStage::Lock)), vec![IdleAction::RequestLockSession]);
         assert_eq!(policy.handle(IdleEvent::Timeout(IdleStage::ScreenOff)), vec![IdleAction::DpmsOff]);
         assert_eq!(policy.handle(IdleEvent::Resumed(IdleStage::ScreenOff)), vec![IdleAction::DpmsOn]);
@@ -847,18 +1035,76 @@ mod tests {
 
     #[test]
     fn sleep_inhibitor_blocks_only_sleep_timeout() {
-        let settings =
-            IdleSettings { lock_minutes: 5, screen_off_minutes: 10, sleep_minutes: 30, lock_on_suspend: false };
+        let settings = IdleSettings {
+            lock_minutes: 5,
+            screen_off_minutes: 10,
+            sleep_minutes: 30,
+            lock_on_suspend: false,
+            power_button: PowerButtonAction::PowerMenu,
+        };
         let mut policy = IdlePolicy::new(settings, false);
         policy.handle(IdleEvent::InhibitorsChanged(Inhibitors { idle: false, sleep: true }));
         assert_eq!(policy.handle(IdleEvent::Timeout(IdleStage::Lock)), vec![IdleAction::RequestLockSession]);
         assert_eq!(policy.handle(IdleEvent::Timeout(IdleStage::ScreenOff)), vec![IdleAction::DpmsOff]);
         assert_eq!(policy.handle(IdleEvent::Timeout(IdleStage::Sleep)), []);
+        policy.handle(IdleEvent::InhibitorsChanged(Inhibitors { idle: true, sleep: false }));
+        assert_eq!(
+            policy.handle(IdleEvent::InhibitorsChanged(Inhibitors::default())),
+            [IdleAction::RestartTimer(IdleStage::Sleep)]
+        );
+    }
+
+    #[test]
+    fn only_a_time_that_came_while_held_starts_again() {
+        let settings = IdleSettings {
+            lock_minutes: 5,
+            screen_off_minutes: 10,
+            sleep_minutes: 30,
+            lock_on_suspend: false,
+            ..IdleSettings::OFF
+        };
+        let held = IdleEvent::InhibitorsChanged(Inhibitors { idle: true, sleep: false });
+        let free = IdleEvent::InhibitorsChanged(Inhibitors::default());
+        let mut policy = IdlePolicy::new(settings, false);
+        // A program that holds the PC awake now and then must not put off the lock.
+        policy.handle(held);
+        assert_eq!(policy.handle(free), []);
+        // The user came back: the compositor counts again by itself.
+        policy.handle(held);
+        policy.handle(IdleEvent::Timeout(IdleStage::Lock));
+        policy.handle(IdleEvent::Timeout(IdleStage::ScreenOff));
+        assert_eq!(policy.handle(IdleEvent::Resumed(IdleStage::Lock)), []);
+        assert_eq!(policy.handle(free), [IdleAction::RestartTimer(IdleStage::ScreenOff)]);
+        // New settings start every time again.
+        policy.handle(held);
+        policy.handle(IdleEvent::Timeout(IdleStage::Lock));
+        policy.handle(IdleEvent::Configured(settings));
+        assert_eq!(policy.handle(free), []);
+    }
+
+    #[test]
+    fn logind_is_told_of_the_lock() {
+        let mut policy = IdlePolicy::new(IdleSettings::OFF, false);
+        assert_eq!(policy.handle(IdleEvent::ScreenLocked), [IdleAction::SetLockedHint(true)]);
+        assert_eq!(policy.handle(IdleEvent::ScreenUnlocked), [IdleAction::SetLockedHint(false)]);
+    }
+
+    #[test]
+    fn the_press_that_wakes_the_pc_does_nothing_else() {
+        let (start, mut press) = (Instant::now(), WakingPress::default());
+        let after = |ms| start + Duration::from_millis(ms);
+        assert!(!press.is_one(start), "never slept");
+        press.note(IdleEvent::PrepareForSleep(true), after(0));
+        assert!(press.is_one(after(50)), "while it goes to sleep");
+        press.note(IdleEvent::PrepareForSleep(false), after(60_000));
+        press.note(IdleEvent::ScreenUnlocked, after(60_100));
+        assert!(press.is_one(after(60_900)), "the press that woke it");
+        assert!(!press.is_one(after(61_000)), "the next one counts");
     }
 
     #[test]
     fn prepare_for_sleep_locks_before_releasing_inhibitor_and_wakes_dpms() {
-        let settings = IdleSettings { lock_minutes: 0, screen_off_minutes: 0, sleep_minutes: 0, lock_on_suspend: true };
+        let settings = IdleSettings { lock_on_suspend: true, ..IdleSettings::OFF };
         let mut policy = IdlePolicy::new(IdleSettings::OFF, false);
         assert_eq!(
             policy.handle(IdleEvent::Configured(settings)),
@@ -875,7 +1121,11 @@ mod tests {
         // Compositor confirms lock screen is covering outputs: cancel timeout and release sleep inhibitor.
         assert_eq!(
             policy.handle(IdleEvent::ScreenLocked),
-            vec![IdleAction::CancelSleepLockTimeout, IdleAction::ReleaseSleepInhibitor]
+            vec![
+                IdleAction::SetLockedHint(true),
+                IdleAction::CancelSleepLockTimeout,
+                IdleAction::ReleaseSleepInhibitor
+            ]
         );
 
         // Resume from sleep: turn screen on and re-acquire sleep inhibitor for next suspend.
@@ -887,7 +1137,7 @@ mod tests {
 
     #[test]
     fn prepare_for_sleep_releases_immediately_when_already_locked() {
-        let settings = IdleSettings { lock_minutes: 0, screen_off_minutes: 0, sleep_minutes: 0, lock_on_suspend: true };
+        let settings = IdleSettings { lock_on_suspend: true, ..IdleSettings::OFF };
         let mut policy = IdlePolicy::new(IdleSettings::OFF, true);
         policy.handle(IdleEvent::Configured(settings));
         assert_eq!(policy.handle(IdleEvent::PrepareForSleep(true)), vec![IdleAction::ReleaseSleepInhibitor]);
@@ -895,7 +1145,7 @@ mod tests {
 
     #[test]
     fn sleep_lock_timeout_releases_inhibitor_so_suspend_never_hangs() {
-        let settings = IdleSettings { lock_minutes: 0, screen_off_minutes: 0, sleep_minutes: 0, lock_on_suspend: true };
+        let settings = IdleSettings { lock_on_suspend: true, ..IdleSettings::OFF };
         let mut policy = IdlePolicy::new(IdleSettings::OFF, false);
         policy.handle(IdleEvent::Configured(settings));
         policy.handle(IdleEvent::PrepareForSleep(true));
@@ -903,9 +1153,7 @@ mod tests {
     }
 
     #[test]
-    fn dpms_dispatchers_use_hyprland_table_syntax() {
-        assert!(DPMS_OFF_DISPATCHER.contains("action = \"disable\""));
-        assert!(DPMS_ON_DISPATCHER.contains("action = \"enable\""));
+    fn session_paths_are_escaped_like_logind_does() {
         assert_eq!(session_object_path("2").as_deref(), Some("/org/freedesktop/login1/session/_32"));
         assert_eq!(session_object_path("c1").as_deref(), Some("/org/freedesktop/login1/session/c1"));
         assert_eq!(session_object_path(""), None);

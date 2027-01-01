@@ -17,6 +17,8 @@ commands:
   switcher        open or close the window switcher
   dock            wake the orb or open/close the dock
   power-menu      open or close the power menu
+  power-button    run the configured power button action (used by XF86PowerOff)
+  session         close every app, then log out, restart, or shut down
   apps            open or close All applications
   settings        open or close Settings (optionally on a page)
   devices         open Device Manager or list connected hardware (`list`)
@@ -39,6 +41,7 @@ commands:
   cluster         open Thunderbolt Supercomputer Cluster (pool multi-device CPU/RAM/GPU)
   snap            open Window Snap Zones or snap active window to a zone
   explorer        open File Explorer windows
+  open-link       open the web page of a shortcut file (.url, .webloc)
   view            open Image & PDF Preview Viewer (--markup opens inline editor)
   play            open native Video & Audio Media Player
   notes           open NeoDesk Notes
@@ -80,6 +83,12 @@ pub fn subcommand(name: &str) -> Option<&'static str> {
         }
         "dock" => "usage: neodesk dock [-h] {wake,toggle}\n\nWake the resting orb or toggle the Arc Burst dock.",
         "power-menu" => "usage: neodesk power-menu [-h]\n\nOpen or close the frosted-glass power menu.",
+        "power-button" => {
+            "usage: neodesk power-button [-h] [--locked]\n\nRun the configured power button action (Settings -> Power -> Power button; locked-screen safe with --locked)."
+        }
+        "session" => {
+            "usage: neodesk session [-h] {log-out,restart,shut-down}\n\nAsk every app to close, then end the session. Apps with unsaved work can ask what to do with it."
+        }
         "apps" => "usage: neodesk apps [-h]\n\nOpen or close the All Applications sheet.",
         "settings" => {
             "usage: neodesk settings [-h] [page]\n\nOpen or close Settings (optionally jumping directly to PAGE)."
@@ -140,6 +149,9 @@ pub fn subcommand(name: &str) -> Option<&'static str> {
         "explorer" => {
             "usage: neodesk explorer [-h] [PATH...]\n\nOpen native File Explorer (Home when no paths are given)."
         }
+        "open-link" => {
+            "usage: neodesk open-link [-h] FILE...\n\nOpen the web page that an Internet shortcut (.url) or a web location (.webloc) leads to."
+        }
         "view" => {
             "usage: neodesk view [-h] [--markup] [FILE...]\n\nOpen native Image & PDF Preview Viewer (pass --markup to expand the inline Markup & Crop toolbar)."
         }
@@ -156,7 +168,7 @@ pub fn subcommand(name: &str) -> Option<&'static str> {
             "usage: neodesk comp [-h] [float [ADDR] | --headless | --nested] [--width W] [--height H] [--scale S] [--socket NAME] [--exec CMD...]\n\nRun NeoDesk's native pure-Rust Wayland compositor (Smithay), or toggle floating mode on a window."
         }
         "compat" => {
-            "usage: neodesk compat [-h] [APP_OR_ROM] | [--configure FILE | --inspect FILE | --list | --games | --caps | --recipes | --systems | --firmware | --launch APP_ID | --uninstall APP_ID]\n\nRun or install Windows apps and native console ROMs with slide-down controls, automatic optimization profiles, and your unified game library."
+            "usage: neodesk compat [-h] [APP_OR_ROM] | [--configure FILE | --inspect FILE | --list | --games | --caps | --recipes | --systems | --firmware | --launch APP_ID [--files FILE...] | --uninstall APP_ID]\n\nRun or install Windows apps and native console ROMs with slide-down controls, automatic optimization profiles, and your unified game library."
         }
         "setup" => {
             "usage: neodesk setup [-h] [--if-needed | --check-components | --install-components]\n\nOpen the First-Run Setup Wizard, or verify/install all mandatory system components."

@@ -69,6 +69,7 @@ fn winget_index_path(dirs: &XdgDirs) -> PathBuf {
 
 pub(crate) fn pkgmgr_temp_dir(dirs: &XdgDirs, label: &str) -> Result<PathBuf, String> {
     let base = dirs.cache_home.join(paths::APP_NAME).join("pkgmgr-tmp");
+    remove_abandoned_work(&base);
     let clean = sanitize_app_id(label);
     let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
     let dir = base.join(format!("{clean}-{}-{nanos}", std::process::id()));
@@ -76,12 +77,25 @@ pub(crate) fn pkgmgr_temp_dir(dirs: &XdgDirs, label: &str) -> Result<PathBuf, St
     Ok(dir)
 }
 
+/// Delete the work folders in `base` of processes that were ended before they could do it themselves.
+fn remove_abandoned_work(base: &Path) {
+    for entry in fs::read_dir(base).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let process = name.to_str().and_then(|name| name.rsplit('-').nth(1)?.parse::<u32>().ok());
+        if process.is_some_and(|process| !Path::new("/proc").join(process.to_string()).exists()) {
+            let _ = paths::remove_tree(&entry.path());
+        }
+    }
+}
+
 /// RAII temp directory cleanup so installer payloads never accumulate on disk.
 pub(crate) struct TempWorkDir(pub(crate) PathBuf);
 
 impl Drop for TempWorkDir {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        if let Err(err) = paths::remove_tree(&self.0) {
+            err_line(&format!("could not delete {}: {err}", self.0.display()));
+        }
     }
 }
 
@@ -977,7 +991,7 @@ fn try_extract_inno_setup(installer_path: &Path, target_dir: &Path) -> bool {
         return false;
     }
     let stage = target_dir.with_extension(format!("inno.{}", std::process::id()));
-    let _ = fs::remove_dir_all(&stage);
+    let _ = paths::remove_tree(&stage);
     if fs::create_dir_all(&stage).is_err() {
         return false;
     }
@@ -991,18 +1005,18 @@ fn try_extract_inno_setup(installer_path: &Path, target_dir: &Path) -> bool {
         .status()
         .is_ok_and(|s| s.success());
     if !ok {
-        let _ = fs::remove_dir_all(&stage);
+        let _ = paths::remove_tree(&stage);
         return false;
     }
     let payload_src = if stage.join("app").is_dir() { stage.join("app") } else { stage.clone() };
     let mut exes = BTreeMap::new();
     walk_exes(&payload_src, 0, 5, &mut exes);
     if exes.is_empty() {
-        let _ = fs::remove_dir_all(&stage);
+        let _ = paths::remove_tree(&stage);
         return false;
     }
     let copied = copy_dir_recursive(&payload_src, target_dir).is_ok();
-    let _ = fs::remove_dir_all(&stage);
+    let _ = paths::remove_tree(&stage);
     copied
 }
 
@@ -1207,6 +1221,7 @@ fn finalize_pkg_registration(
     }
 
     save_manifest(pfx, &manifest).map_err(|err| format!("save manifest.toml: {err}"))?;
+    crate::open_files::refresh_later(&manifest.app_id);
 
     // Install native CLI wrapper shims for declared commands and console executables.
     let tag = format!("{}:{pkg_id}", source.as_str());
@@ -1385,14 +1400,14 @@ pub(crate) fn install_local_msix_into_prefix(
         .is_some_and(|e| e.eq_ignore_ascii_case("msixbundle") || e.eq_ignore_ascii_case("appxbundle"));
     if is_bundle {
         let bundle_tmp = target_dir.join(".neodesk-bundle-unpack");
-        let _ = fs::remove_dir_all(&bundle_tmp);
+        let _ = paths::remove_tree(&bundle_tmp);
         extract_archive_into(source_path, &bundle_tmp)?;
         let inner =
             find_first_with_ext(&bundle_tmp, "msix").or_else(|| find_first_with_ext(&bundle_tmp, "appx")).ok_or_else(
                 || format!("bundle {} contained no compatible x64/x86 .msix or .appx package", source_path.display()),
             )?;
         let res = extract_archive_into(&inner, &target_dir);
-        let _ = fs::remove_dir_all(&bundle_tmp);
+        let _ = paths::remove_tree(&bundle_tmp);
         res?;
     } else {
         extract_archive_into(source_path, &target_dir)?;
@@ -3078,7 +3093,37 @@ fn extract_nsis_electron_builder_payload(target_dir: &Path) {
     if let Some(archive) = select_electron_builder_archive(&plugins_dir)
         && extract_archive_into(&archive, target_dir).is_ok()
     {
-        let _ = fs::remove_dir_all(&plugins_dir);
+        let _ = paths::remove_tree(&plugins_dir);
+    }
+}
+
+#[cfg(test)]
+mod work_folder_tests {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    use super::*;
+
+    #[test]
+    fn unpacked_installers_are_deleted_also_when_their_folders_are_read_only() {
+        let scratch = tempfile::tempdir().expect("scratch");
+        let unpack = |name: &str| {
+            let app = scratch.path().join(name).join("payload/App");
+            fs::create_dir_all(&app).expect("folders");
+            fs::write(app.join("app.exe"), b"MZ").expect("app");
+            fs::set_permissions(&app, fs::Permissions::from_mode(0o555)).expect("read-only");
+            scratch.path().join(name)
+        };
+        let work = TempWorkDir(unpack("winget-app-1-1"));
+        let folder = work.0.clone();
+        drop(work);
+        assert!(!folder.exists());
+
+        // Those of processes that are gone, but not the one of an installation that is going on.
+        let abandoned = unpack(&format!("winget-app-{}-1", u32::MAX));
+        let mine = unpack(&format!("winget-app-{}-1", std::process::id()));
+        remove_abandoned_work(scratch.path());
+        assert!(!abandoned.exists() && mine.exists());
+        paths::remove_tree(&mine).expect("delete");
     }
 }
 

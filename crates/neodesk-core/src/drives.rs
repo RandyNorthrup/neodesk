@@ -12,6 +12,7 @@ use std::io;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 
+use crate::media::{self, MediaKind};
 use crate::paths::XdgDirs;
 
 /// Directory under `$XDG_RUNTIME_DIR` holding live `C`..`Z` (and `C:`..`Z:`) symlinks to mounted drives.
@@ -560,6 +561,12 @@ pub fn find_loop_backing_image(image_path: &Path) -> Option<PathBuf> {
     None
 }
 
+/// Programs, app packages and console games.
+const GAME_AND_APP_FILES: &[&str] = &[
+    "exe", "msi", "apk", "xapk", "apkm", "nes", "sfc", "smc", "gba", "gbc", "gb", "nds", "n64", "z64", "iso", "chd",
+    "rvz", "nsp", "xci",
+];
+
 /// Fast non-recursive top-level scan (bounded to 128 entries) to classify newly plugged removable media for `AutoPlay`.
 #[must_use]
 pub fn classify_removable_media(mount_point: &Path) -> MediaCategory {
@@ -575,14 +582,13 @@ pub fn classify_removable_media(mount_point: &Path) -> MediaCategory {
         if name == "dcim" || name == "avchd" || name == "private" {
             return MediaCategory::PhotosAndVideos;
         }
-        let ext = Path::new(&name).extension().and_then(|e| e.to_str()).unwrap_or_default();
-        match ext {
-            "jpg" | "jpeg" | "png" | "heic" | "heif" | "raw" | "cr2" | "cr3" | "nef" | "arw" | "dng" | "mp4"
-            | "mov" | "mkv" | "webm" | "avi" | "mts" => media_count += 1,
-            "mp3" | "flac" | "ogg" | "opus" | "wav" | "m4a" | "aac" => audio_count += 1,
-            "exe" | "msi" | "apk" | "xapk" | "apkm" | "nes" | "sfc" | "smc" | "gba" | "gbc" | "gb" | "nds" | "n64"
-            | "z64" | "iso" | "chd" | "rvz" | "nsp" | "xci" => game_app_count += 1,
-            _ => {}
+        match media::kind_of(Path::new(&name)) {
+            Some(MediaKind::Picture | MediaKind::Video) => media_count += 1,
+            Some(MediaKind::Audio) => audio_count += 1,
+            None => {
+                let ext = Path::new(&name).extension().and_then(|e| e.to_str()).unwrap_or_default();
+                game_app_count += usize::from(GAME_AND_APP_FILES.contains(&ext));
+            }
         }
     }
 

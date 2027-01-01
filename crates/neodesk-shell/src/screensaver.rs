@@ -27,6 +27,7 @@ use neodesk_core::theme::model as theme_model;
 use neodesk_services::compositor::sight::Sight;
 
 use crate::ui::layer;
+use crate::ui::pointing::Pointing;
 
 /// Lightweight idle evaluation heartbeat (5 seconds — ~0.00% CPU when no animation is running).
 const HEARTBEAT_S: u64 = 5;
@@ -251,23 +252,14 @@ impl ScreenSaver {
         stage.put(&badge, 0.0, 0.0);
         window.set_child(Some(&stage));
 
-        // Any pointer entry, motion, or click on THIS monitor immediately wakes ONLY this monitor!
+        // Any pointer motion or click on THIS monitor immediately wakes ONLY this monitor!
         let weak_motion = Rc::downgrade(&self.0);
         let conn_motion = connector.to_owned();
-        let motion = gtk::EventControllerMotion::new();
-        motion.connect_enter(move |_, _, _| {
-            if let Some(inner) = weak_motion.upgrade() {
+        Pointing::over(&window).connect(&window, move |pointed| {
+            if pointed && let Some(inner) = weak_motion.upgrade() {
                 Self(inner).note_activity(&conn_motion);
             }
         });
-        let weak_move = Rc::downgrade(&self.0);
-        let conn_move = connector.to_owned();
-        motion.connect_motion(move |_, _, _| {
-            if let Some(inner) = weak_move.upgrade() {
-                Self(inner).note_activity(&conn_move);
-            }
-        });
-        window.add_controller(motion);
 
         let weak_click = Rc::downgrade(&self.0);
         let conn_click = connector.to_owned();

@@ -1,7 +1,7 @@
 installed-apps — Installed apps (view-app-grid-symbolic)
 BASIC
  Apps
-  Text 'Search apps' placeholder='Name or keyword'
+  Search 'Search apps' placeholder='Name or keyword'
   Rows 'Installed apps' empty='No app matches'
     · Viewer | App Store · 2 MB |  | Modify, Uninstall (danger)
  Modify

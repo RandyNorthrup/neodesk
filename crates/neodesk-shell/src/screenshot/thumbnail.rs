@@ -17,6 +17,7 @@ use gtk4_layer_shell::{Edge, KeyboardMode, Layer};
 
 use super::pixels::{self, Pixels};
 use crate::switcher::thumb::ThumbPicture;
+use crate::ui::pointing::Pointing;
 use crate::ui::{a11y, layer};
 
 /// The layer namespace.
@@ -202,22 +203,17 @@ impl Thumbnail {
             }
         });
         frame.add_controller(swipe);
-        let hover = gtk::EventControllerMotion::new();
         let weak = Rc::downgrade(&self.0);
-        hover.connect_enter(move |_, _, _| {
-            if let Some(inner) = weak.upgrade() {
-                inner.hovered.set(true);
-                Self(inner).stop_timer();
+        Pointing::over(&self.0.window).connect(frame, move |inside| {
+            let Some(inner) = weak.upgrade() else { return };
+            inner.hovered.set(inside);
+            let thumbnail = Self(inner);
+            if inside {
+                thumbnail.stop_timer();
+            } else {
+                thumbnail.start_timer();
             }
         });
-        let weak = Rc::downgrade(&self.0);
-        hover.connect_leave(move |_| {
-            if let Some(inner) = weak.upgrade() {
-                inner.hovered.set(false);
-                Self(inner).start_timer();
-            }
-        });
-        frame.add_controller(hover);
     }
 
     /// Float `picture` (already small) for `path` on `monitor`, replacing any thumbnail shown.

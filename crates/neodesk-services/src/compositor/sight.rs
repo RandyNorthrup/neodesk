@@ -173,6 +173,24 @@ impl Sight {
         self.0.state.borrow().outputs.iter().any(|o| o.name == name && o.off)
     }
 
+    /// Turn every screen on or off. The compositor lights them again by itself when the PC is used.
+    ///
+    /// # Errors
+    /// The compositor can't be reached, or has no such switch.
+    pub fn set_power(&self, on: bool) -> Result<(), String> {
+        let wayland = self.0.wayland.borrow();
+        let (connection, _) = wayland.as_ref().ok_or("there is no connection to the compositor")?;
+        let state = self.0.state.borrow();
+        if state.power.is_none() {
+            return Err("the compositor can't turn screens off".to_owned());
+        }
+        let mode = if on { zwlr_output_power_v1::Mode::On } else { zwlr_output_power_v1::Mode::Off };
+        for power in state.outputs.iter().filter_map(|output| output.power.as_ref()) {
+            power.set_mode(mode);
+        }
+        connection.flush().map_err(|err| err.to_string())
+    }
+
     /// Whether a fullscreen window covers the panels of the output called `name`.
     #[must_use]
     pub fn fullscreen(&self, name: &str) -> bool {
@@ -320,8 +338,12 @@ impl Sight {
                 }
             }
             CompEvent::EscapePressed
+            | CompEvent::IdleInhibitorsChanged
+            | CompEvent::WindowNotResponding { .. }
+            | CompEvent::WindowResponding { .. }
             | CompEvent::WorkspaceUrgent { .. }
             | CompEvent::ShiftStateChanged { .. }
+            | CompEvent::WindowSwitching { .. }
             | CompEvent::WindowGeometryChanged { .. } => {}
         }));
     }

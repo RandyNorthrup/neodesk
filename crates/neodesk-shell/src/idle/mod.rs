@@ -7,8 +7,8 @@
 //! * `$XDG_CONFIG_HOME/neodesk/idle.toml` (live-watched via `gio::FileMonitor`),
 //! * Wayland `ext-idle-notify-v1` ([`WaylandIdle`]),
 //! * `systemd-logind` ([`LogindIdle`]),
-//! * compositor lock state ([`Sight`]),
-//! * Hyprland DPMS (`set_dpms`) and session power actions (`power_actions`).
+//! * compositor lock state and the screens' power ([`Sight`]),
+//! * session power actions (`power_actions`).
 
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
@@ -21,7 +21,8 @@ use neodesk_core::launching;
 use neodesk_core::paths::XdgDirs;
 use neodesk_services::compositor::sight::Sight;
 use neodesk_services::idle::{
-    self, CONFIG_FILE, IdleAction, IdleEvent, IdlePolicy, IdleSettings, LogindIdle, SLEEP_LOCK_TIMEOUT_S, WaylandIdle,
+    CONFIG_FILE, IdleAction, IdleEvent, IdlePolicy, IdleSettings, LogindIdle, PowerButtonAction, SLEEP_LOCK_TIMEOUT_S,
+    WakingPress, WaylandIdle,
 };
 use neodesk_services::power_actions;
 
@@ -42,6 +43,7 @@ struct Inner {
     logind: RefCell<Option<Rc<LogindIdle>>>,
     sight: Sight,
     was_locked: Cell<bool>,
+    waking: RefCell<WakingPress>,
     sleep_timeout: RefCell<Option<glib::SourceId>>,
     locker: RefCell<Option<Child>>,
     last_lock_spawn: Cell<Option<Instant>>,
@@ -69,6 +71,7 @@ impl IdleManager {
             logind: RefCell::new(None),
             sight: sight.clone(),
             was_locked: Cell::new(locked),
+            waking: RefCell::default(),
             sleep_timeout: RefCell::new(None),
             locker: RefCell::new(None),
             last_lock_spawn: Cell::new(None),
@@ -90,6 +93,7 @@ impl IdleManager {
                 Self(inner).dispatch(event);
             }
         }));
+        logind.set_locked_hint(locked);
         manager.0.logind.replace(Some(logind));
 
         let weak_sight = Rc::downgrade(&manager.0);
@@ -112,6 +116,19 @@ impl IdleManager {
     #[must_use]
     pub fn settings(&self) -> IdleSettings {
         self.0.policy.borrow().settings()
+    }
+
+    /// Configured power-button action, reading `idle.toml` fresh when valid so a change in Settings takes effect
+    /// immediately without waiting for the file-monitor settle debounce.
+    #[must_use]
+    pub fn power_button(&self) -> PowerButtonAction {
+        IdleSettings::read_file(&self.0.path).map_or_else(|_| self.settings().power_button, |s| s.power_button)
+    }
+
+    /// Whether a press of the power button that comes now only woke the PC.
+    #[must_use]
+    pub fn press_only_woke_the_pc(&self) -> bool {
+        self.0.waking.borrow().is_one(Instant::now())
     }
 
     fn watch_file(&self) {
@@ -166,6 +183,7 @@ impl IdleManager {
     }
 
     fn dispatch(&self, event: IdleEvent) {
+        self.0.waking.borrow_mut().note(event, Instant::now());
         let actions = self.0.policy.borrow_mut().handle(event);
         for action in actions {
             self.execute(action);
@@ -177,6 +195,19 @@ impl IdleManager {
             IdleAction::ReconfigureTimers(settings) => {
                 if let Some(wayland) = self.0.wayland.borrow().as_ref() {
                     wayland.set_timers(&settings.timers_ms());
+                }
+            }
+            IdleAction::RestartTimer(stage) => {
+                let timers = self.settings().timers_ms();
+                if let Some(wayland) = self.0.wayland.borrow().as_ref()
+                    && let Some((_, timeout_ms)) = timers.into_iter().find(|(which, _)| *which == stage)
+                {
+                    wayland.restart_timer(stage, timeout_ms);
+                }
+            }
+            IdleAction::SetLockedHint(locked) => {
+                if let Some(logind) = self.0.logind.borrow().as_ref() {
+                    logind.set_locked_hint(locked);
                 }
             }
             IdleAction::AcquireSleepInhibitor => {
@@ -205,12 +236,12 @@ impl IdleManager {
             IdleAction::RequestLockSession => power_actions::run(power_actions::Action::Lock),
             IdleAction::SpawnLocker => self.spawn_locker(),
             IdleAction::DpmsOff => {
-                if let Err(err) = idle::set_dpms(false) {
+                if let Err(err) = self.0.sight.set_power(false) {
                     glib::g_warning!("neodesk-shell", "idle manager could not turn screen off: {err}");
                 }
             }
             IdleAction::DpmsOn => {
-                if let Err(err) = idle::set_dpms(true) {
+                if let Err(err) = self.0.sight.set_power(true) {
                     glib::g_warning!("neodesk-shell", "idle manager could not turn screen on: {err}");
                 }
             }

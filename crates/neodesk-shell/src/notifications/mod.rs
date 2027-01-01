@@ -8,7 +8,7 @@
 //! and Do Not Disturb state, and exposes `org.neodesk.Notifications` for the bar's Notification Centre and Settings.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::{Rc, Weak};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -37,7 +37,7 @@ struct Inner {
     store: RefCell<NotificationStore>,
     stack: ToastStack,
     timers: RefCell<HashMap<u32, glib::SourceId>>,
-    hovered: RefCell<HashMap<u32, bool>>,
+    hovered: RefCell<HashSet<u32>>,
     local_actions: RefCell<HashMap<u32, LocalActionCallback>>,
     _fdo_reg: gio::RegistrationId,
     _neodesk_reg: gio::RegistrationId,
@@ -161,7 +161,7 @@ impl NotificationDaemon {
             store: RefCell::new(store),
             stack,
             timers: RefCell::new(HashMap::new()),
-            hovered: RefCell::new(HashMap::new()),
+            hovered: RefCell::new(HashSet::new()),
             local_actions: RefCell::new(HashMap::new()),
             _fdo_reg: fdo_reg,
             _neodesk_reg: neodesk_reg,
@@ -187,6 +187,12 @@ impl NotificationDaemon {
     #[must_use]
     pub fn snapshot(&self) -> StateSnapshot {
         self.inner.store.borrow().snapshot()
+    }
+
+    /// Whether a notice with this replacement tag is on screen.
+    #[must_use]
+    pub fn shows(&self, tag: &str) -> bool {
+        self.inner.store.borrow().active().iter().any(|note| note.synchronous_tag.as_deref() == Some(tag))
     }
 
     /// Post an internal NeoDesk OS interactive toast (e.g. removable-media `AutoPlay`) directly without a D-Bus hop.
@@ -420,10 +426,13 @@ impl NotificationDaemon {
     }
 
     fn set_hovered(&self, id: u32, inside: bool) {
-        self.inner.hovered.borrow_mut().insert(id, inside);
         if inside {
+            self.inner.hovered.borrow_mut().insert(id);
             self.cancel_timer(id);
-        } else if let Some(timeout_ms) = self.inner.store.borrow().active_by_id(id).map(|n| n.timeout_ms)
+            return;
+        }
+        self.inner.hovered.borrow_mut().remove(&id);
+        if let Some(timeout_ms) = self.inner.store.borrow().active_by_id(id).map(|n| n.timeout_ms)
             && timeout_ms > 0
         {
             self.arm_timer(id, timeout_ms);
@@ -437,7 +446,7 @@ impl NotificationDaemon {
             let Some(inner) = weak.upgrade() else { return };
             let daemon = Self { inner };
             daemon.inner.timers.borrow_mut().remove(&id);
-            if daemon.inner.hovered.borrow().get(&id).copied().unwrap_or(false) {
+            if daemon.inner.hovered.borrow().contains(&id) {
                 return;
             }
             daemon.close_active_with_reason(id, CLOSE_EXPIRED);

@@ -22,6 +22,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread;
 use std::time::Duration;
 
+use neodesk_core::paths;
+
 /// Loopback TCP address Windows `MobileDevice.dll` / `iTunesMobileDevice.dll` connects to.
 pub const DEFAULT_TCP_ADDR: &str = "127.0.0.1:27015";
 /// Standard Linux `usbmuxd` Unix domain socket path.
@@ -262,7 +264,7 @@ pub fn install_apple_bundle_if_applicable<S: std::hash::BuildHasher>(
     }
 
     let tmp = pfx.join(".apple-bundle-unpack");
-    let _ = fs::remove_dir_all(&tmp);
+    let _ = paths::remove_tree(&tmp);
     fs::create_dir_all(&tmp).map_err(|err| format!("create unpack dir: {err}"))?;
     progress("Unpacking Apple installer components…");
     let ok = Command::new("7z")
@@ -276,14 +278,14 @@ pub fn install_apple_bundle_if_applicable<S: std::hash::BuildHasher>(
         .status()
         .is_ok_and(|s| s.success());
     if !ok {
-        let _ = fs::remove_dir_all(&tmp);
+        let _ = paths::remove_tree(&tmp);
         return Ok(false);
     }
 
     let has_itunes_msi = tmp.join("iTunes64.msi").is_file();
     let has_icloud_msi = tmp.join("iCloud64.msi").is_file();
     if !has_itunes_msi && !has_icloud_msi {
-        let _ = fs::remove_dir_all(&tmp);
+        let _ = paths::remove_tree(&tmp);
         return Ok(false);
     }
 
@@ -308,7 +310,7 @@ pub fn install_apple_bundle_if_applicable<S: std::hash::BuildHasher>(
         let amds_msi = tmp.join("AppleMobileDeviceSupport64.msi");
         if amds_msi.is_file() {
             let admin_dir = pfx.join("pfx/drive_c/AMDSAdmin");
-            let _ = fs::remove_dir_all(&admin_dir);
+            let _ = paths::remove_tree(&admin_dir);
             let _ = Command::new("wine")
                 .args(["msiexec", "/a"])
                 .arg(crate::unix_to_wine_path(&amds_msi.to_string_lossy()))
@@ -324,7 +326,7 @@ pub fn install_apple_bundle_if_applicable<S: std::hash::BuildHasher>(
             if src.is_dir() {
                 let _ = copy_dir_contents(&src, &dst);
             }
-            let _ = fs::remove_dir_all(&admin_dir);
+            let _ = paths::remove_tree(&admin_dir);
             configure_apple_mobile_device_registry(pfx, env);
         }
     } else if has_icloud_msi {
@@ -339,7 +341,7 @@ pub fn install_apple_bundle_if_applicable<S: std::hash::BuildHasher>(
         }
     }
 
-    let _ = fs::remove_dir_all(&tmp);
+    let _ = paths::remove_tree(&tmp);
     // Kill lingering mDNSResponder / iCloudServices background services cleanly after silent setup.
     let _ = Command::new("wineserver")
         .arg("-k")

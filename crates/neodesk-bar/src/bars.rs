@@ -25,7 +25,7 @@ use crate::dbus::{self, Subscription};
 use crate::flyouts::battery::BatteryFlyout;
 use crate::flyouts::bluetooth::BluetoothFlyout;
 use crate::flyouts::clock::{self, ClockFlyout};
-use crate::flyouts::frame::{Anchor, Menu};
+use crate::flyouts::frame::{self, Anchor, Menu};
 use crate::flyouts::network::NetworkFlyout;
 use crate::flyouts::notifications::NotificationsFlyout;
 use crate::flyouts::sound::SoundFlyout;
@@ -355,9 +355,15 @@ impl Bars {
                             bar.set_preview_zoom(*pressed);
                         }
                     }
+                    // The user goes on to another window. A dialog that has the keyboard to itself doesn't notice.
+                    CompEvent::WindowSwitching { address: Some(_) } => frame::close_all(),
                     CompEvent::LockChanged { .. }
                     | CompEvent::GameModeChanged { .. }
+                    | CompEvent::IdleInhibitorsChanged
                     | CompEvent::EscapePressed
+                    | CompEvent::WindowNotResponding { .. }
+                    | CompEvent::WindowResponding { .. }
+                    | CompEvent::WindowSwitching { address: None }
                     | CompEvent::WindowGeometryChanged { .. } => {}
                 }
             }));
@@ -508,6 +514,16 @@ impl Bars {
                 || {},
             );
             self.0.subscriptions.borrow_mut().push(subscription);
+            for signal in ["DeviceAdded", "DeviceRemoved"] {
+                let poke = coalesce.clone();
+                let sub = dbus::subscribe(
+                    bus,
+                    dbus::rule(None, Some("org.freedesktop.UPower"), Some(signal), Some("/org/freedesktop/UPower")),
+                    move |_| poke.poke(),
+                    || {},
+                );
+                self.0.subscriptions.borrow_mut().push(sub);
+            }
         }
         glib::timeout_add_local(BATTERY_REFRESH, move || {
             coalesce.poke();

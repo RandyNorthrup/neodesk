@@ -681,6 +681,7 @@ window.ms-lightbox {
 
 pub fn install_style(display: &gdk::Display) {
     gtk::Settings::for_display(display).set_gtk_interface_color_scheme(gtk::InterfaceColorScheme::Dark);
+    neodesk_core::app_theme::install_tooltips(display, "slate", "msstore");
     let provider = gtk::CssProvider::new();
     provider.load_from_string(MSSTORE_CSS);
     gtk::style_context_add_provider_for_display(display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
@@ -2856,7 +2857,8 @@ impl MsStoreWindow {
 
     fn launch_app(&self, product_id: &str, title: &str) {
         let desktop = msstore::msstore_desktop_id(product_id);
-        if let Err(err) = neodesk_core::launching::spawn_here(&["gtk-launch".to_owned(), desktop]) {
+        let argv = ["gtk-launch".to_owned(), desktop.clone()];
+        if let Err(err) = neodesk_core::launching::spawn_here_for_app(&desktop, &argv) {
             self.show_notice(&format!("Could not open {title}: {err}"), true);
         }
     }

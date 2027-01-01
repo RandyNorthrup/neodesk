@@ -1,0 +1,581 @@
+From: Randy Northrup <randy.northrup@gmail.com>
+Date: Thu, 31 Dec 2026 04:11:00 -0800
+Subject: [PATCH] msi: Unpack packages as Windows does (administrative installation).
+
+"msiexec /a" makes a copy of the source tree. The files were put in folders
+with the target names, which is wrong for packages that have "target:source"
+in the Directory table. Those of Advanced Installer have "APPDIR:.", so all
+their files were in a folder APPDIR. Scoop unpacks packages this way.
+
+As on Windows, an administrative installation now also
+- takes all features and components: conditions, install levels, ADDLOCAL,
+  REMOVE and the attributes of the features don't matter, only features with
+  level 0 and those below them are left out;
+- puts assemblies in their folder, like other files;
+- does not look at the installed product, and does not change it;
+- understands ACTION=admin in any letter case.
+
+Not done: with SHORTFILENAMES=1 Windows uses the short names.
+
+The test was compared with Windows 11, and passes there.
+
+diff --git a/dlls/msi/action.c b/dlls/msi/action.c
+index 91f00ec..85007d5 100644
+--- a/dlls/msi/action.c
++++ b/dlls/msi/action.c
+@@ -773,6 +773,14 @@ static UINT ACTION_RemoveFolders( MSIPACKAGE *package )
+     return rc;
+ }
+ 
++static BOOL is_admin_install( MSIPACKAGE *package )
++{
++    WCHAR *action = msi_dup_property( package->db, L"ACTION" );
++    BOOL ret = (action && !wcsicmp( action, L"ADMIN" ));
++    free( action );
++    return ret;
++}
++
+ static UINT load_component( MSIRECORD *row, LPVOID param )
+ {
+     MSIPACKAGE *package = param;
+@@ -800,7 +808,8 @@ static UINT load_component( MSIRECORD *row, LPVOID param )
+     comp->Action = INSTALLSTATE_UNKNOWN;
+     comp->ActionRequest = INSTALLSTATE_UNKNOWN;
+ 
+-    comp->assembly = msi_load_assembly( package, comp );
++    /* an administrative installation puts assemblies in their folder, like other files */
++    if (!is_admin_install( package )) comp->assembly = msi_load_assembly( package, comp );
+     return ERROR_SUCCESS;
+ }
+ 
+@@ -1649,6 +1658,37 @@ static void follow_parent( MSIFEATURE *feature )
+     }
+ }
+ 
++/* an administrative installation unpacks all features, except for the disabled ones and what is below them */
++static void set_admin_feature_states( MSIPACKAGE *package )
++{
++    MSICOMPONENT *component;
++    MSIFEATURE *feature;
++    ComponentList *cl;
++
++    LIST_FOR_EACH_ENTRY( component, &package->components, MSICOMPONENT, entry )
++    {
++        component->Action = INSTALLSTATE_UNKNOWN;
++        component->ActionRequest = INSTALLSTATE_UNKNOWN;
++    }
++    LIST_FOR_EACH_ENTRY( feature, &package->features, MSIFEATURE, entry )
++    {
++        MSIFEATURE *cur = feature;
++
++        while (cur && cur->Level > 0)
++            cur = cur->Feature_Parent ? msi_get_loaded_feature( package, cur->Feature_Parent ) : NULL;
++
++        feature->Action = cur ? INSTALLSTATE_UNKNOWN : INSTALLSTATE_LOCAL;
++        feature->ActionRequest = feature->Action;
++        if (cur) continue;
++
++        LIST_FOR_EACH_ENTRY( cl, &feature->Components, ComponentList, entry )
++        {
++            cl->component->Action = INSTALLSTATE_LOCAL;
++            cl->component->ActionRequest = INSTALLSTATE_LOCAL;
++        }
++    }
++}
++
+ UINT MSI_SetFeatureStates(MSIPACKAGE *package)
+ {
+     int level;
+@@ -1657,6 +1697,12 @@ UINT MSI_SetFeatureStates(MSIPACKAGE *package)
+ 
+     TRACE("Checking Install Level\n");
+ 
++    if (is_admin_install( package ))
++    {
++        set_admin_feature_states( package );
++        return ERROR_SUCCESS;
++    }
++
+     level = msi_get_property_int(package->db, L"INSTALLLEVEL", 1);
+ 
+     if (msi_get_property_int( package->db, L"Preselected", 0 ))
+@@ -2186,19 +2232,13 @@ static WCHAR *get_install_location( MSIPACKAGE *package )
+     return path;
+ }
+ 
+-static BOOL is_admin_install( MSIPACKAGE *package )
+-{
+-    WCHAR *action = msi_dup_property( package->db, L"ACTION" );
+-    BOOL ret = (action && !wcscmp( action, L"ADMIN" ));
+-    free( action );
+-    return ret;
+-}
+-
+ void msi_resolve_target_folder( MSIPACKAGE *package, const WCHAR *name, BOOL load_prop )
+ {
+     FolderList *fl;
+     MSIFOLDER *folder, *parent, *child;
+     WCHAR *path, *normalized_path;
++    /* an administrative installation makes a copy of the source tree */
++    BOOL admin = is_admin_install( package );
+ 
+     TRACE("resolving %s\n", debugstr_w(name));
+ 
+@@ -2206,22 +2246,24 @@ void msi_resolve_target_folder( MSIPACKAGE *package, const WCHAR *name, BOOL loa
+ 
+     if (!wcscmp( folder->Directory, L"TARGETDIR" )) /* special resolving for target root dir */
+     {
+-        if (!(path = get_install_location( package )) &&
++        if ((admin || !(path = get_install_location( package ))) &&
+             (!load_prop || !(path = msi_dup_property( package->db, L"TARGETDIR" ))))
+         {
+             path = msi_dup_property( package->db, L"ROOTDRIVE" );
+         }
+-        if (is_admin_install( package )) load_prop = FALSE;
++        if (admin) load_prop = FALSE;
+     }
+     else if (!load_prop || !(path = msi_dup_property( package->db, folder->Directory )))
+     {
++        const WCHAR *default_name = admin ? folder->SourceLongPath : folder->TargetDefault;
++
+         if (folder->Parent && wcscmp( folder->Directory, folder->Parent ))
+         {
+             parent = msi_get_loaded_folder( package, folder->Parent );
+-            path = msi_build_directory_name( 3, parent->ResolvedTarget, folder->TargetDefault, NULL );
++            path = msi_build_directory_name( 3, parent->ResolvedTarget, default_name, NULL );
+         }
+         else
+-            path = msi_build_directory_name( 2, folder->TargetDefault, NULL );
++            path = msi_build_directory_name( 2, default_name, NULL );
+     }
+ 
+     normalized_path = msi_normalize_path( path );
+@@ -2256,6 +2298,7 @@ static UINT ACTION_CostFinalize(MSIPACKAGE *package)
+     MSICOMPONENT *comp;
+     MSIQUERY *view;
+     WCHAR *level, *primary_key, *primary_folder;
++    BOOL admin = is_admin_install( package );
+     UINT rc;
+ 
+     TRACE("Building directory properties\n");
+@@ -2264,7 +2307,7 @@ static UINT ACTION_CostFinalize(MSIPACKAGE *package)
+     TRACE("Evaluating component conditions\n");
+     LIST_FOR_EACH_ENTRY( comp, &package->components, MSICOMPONENT, entry )
+     {
+-        if (MSI_EvaluateConditionW( package, comp->Condition ) == MSICONDITION_FALSE)
++        if (!admin && MSI_EvaluateConditionW( package, comp->Condition ) == MSICONDITION_FALSE)
+         {
+             TRACE("Disabling component %s\n", debugstr_w(comp->Component));
+             comp->Enabled = FALSE;
+@@ -2278,7 +2321,7 @@ static UINT ACTION_CostFinalize(MSIPACKAGE *package)
+     ACTION_GetComponentInstallStates(package);
+     ACTION_GetFeatureInstallStates(package);
+ 
+-    if (!process_overrides( package, msi_get_property_int( package->db, L"INSTALLLEVEL", 1 ) ))
++    if (!admin && !process_overrides( package, msi_get_property_int( package->db, L"INSTALLLEVEL", 1 ) ))
+     {
+         TRACE("Evaluating feature conditions\n");
+ 
+@@ -7549,7 +7592,7 @@ static UINT ACTION_InstallAdminPackage( MSIPACKAGE *package )
+     GetTempPathW( ARRAY_SIZE(temppath), temppath );
+     if (!msi_get_temp_file_name( package, temppath, L"msi", tempfile )) return ERROR_FUNCTION_FAILED;
+     if (!msi_copy_file( package, package->localfile, tempfile, FALSE )) goto done;
+-    if ((r = MSI_OpenPackageW( tempfile, 0, &admin ))) goto done;
++    if ((r = MSI_OpenPackageW( tempfile, WINE_OPENPACKAGEFLAGS_ADMIN, &admin ))) goto done;
+     if ((r = admin_remove_cabinet_streams( admin ))) goto done;
+     if ((r = admin_update_package_info( admin ))) goto done;
+     if ((r = admin_create_dest_file( package, &filename ))) goto done;
+diff --git a/dlls/msi/msi.c b/dlls/msi/msi.c
+index 621a7a4..57f45c5 100644
+--- a/dlls/msi/msi.c
++++ b/dlls/msi/msi.c
+@@ -228,7 +228,7 @@ end:
+ UINT WINAPI MsiInstallProductW(LPCWSTR szPackagePath, LPCWSTR szCommandLine)
+ {
+     MSIPACKAGE *package = NULL;
+-    const WCHAR *reinstallmode;
++    const WCHAR *reinstallmode, *action;
+     DWORD options = 0;
+     UINT r, len;
+ 
+@@ -253,6 +253,12 @@ UINT WINAPI MsiInstallProductW(LPCWSTR szPackagePath, LPCWSTR szCommandLine)
+         }
+     }
+ 
++    if ((action = msi_get_command_line_option( szCommandLine, L"ACTION=", &len )))
++    {
++        if (*action == '"') action++;
++        if (!wcsnicmp( action, L"ADMIN", 5 ) && !iswalnum( action[5] )) options |= WINE_OPENPACKAGEFLAGS_ADMIN;
++    }
++
+     r = MSI_OpenPackageW( szPackagePath, options, &package );
+     if (r == ERROR_SUCCESS)
+     {
+diff --git a/dlls/msi/msipriv.h b/dlls/msi/msipriv.h
+index ccef3cf..235f098 100644
+--- a/dlls/msi/msipriv.h
++++ b/dlls/msi/msipriv.h
+@@ -916,6 +916,7 @@ extern UINT MSI_SetInstallLevel( MSIPACKAGE *package, int iInstallLevel );
+ 
+ /* package internals */
+ #define WINE_OPENPACKAGEFLAGS_RECACHE 0x80000000
++#define WINE_OPENPACKAGEFLAGS_ADMIN   0x40000000 /* only unpack it, whether the product is installed or not */
+ extern MSIPACKAGE *MSI_CreatePackage( MSIDATABASE * );
+ extern UINT MSI_OpenPackageW( LPCWSTR szPackage, DWORD dwOptions, MSIPACKAGE **pPackage );
+ extern UINT MSI_SetTargetPathW( MSIPACKAGE *, LPCWSTR, LPCWSTR );
+diff --git a/dlls/msi/package.c b/dlls/msi/package.c
+index 37f7981..c1c78ce 100644
+--- a/dlls/msi/package.c
++++ b/dlls/msi/package.c
+@@ -1388,7 +1388,7 @@ UINT MSI_OpenPackageW(LPCWSTR szPackage, DWORD dwOptions, MSIPACKAGE **pPackage)
+                 return ERROR_FILE_NOT_FOUND;
+             return r;
+         }
+-        r = get_local_package( db, localfile );
++        r = (dwOptions & WINE_OPENPACKAGEFLAGS_ADMIN) ? ERROR_UNKNOWN_PRODUCT : get_local_package( db, localfile );
+         if (r != ERROR_SUCCESS || GetFileAttributesW( localfile ) == INVALID_FILE_ATTRIBUTES)
+         {
+             DWORD localfile_attr;
+@@ -1483,18 +1483,21 @@ UINT MSI_OpenPackageW(LPCWSTR szPackage, DWORD dwOptions, MSIPACKAGE **pPackage)
+         return r;
+     }
+     msi_set_property( package->db, L"DATABASE", db->path, -1 );
+-    set_installed_prop( package );
++    if (dwOptions & WINE_OPENPACKAGEFLAGS_ADMIN)
++        msi_set_property( package->db, L"ProductState", L"-1", -1 );
++    else
++        set_installed_prop( package );
+     msi_set_context( package );
+ 
+     product_code = get_product_code( db );
+-    if (msi_locate_product( product_code, &context ) == ERROR_SUCCESS)
++    if (!(dwOptions & WINE_OPENPACKAGEFLAGS_ADMIN) && msi_locate_product( product_code, &context ) == ERROR_SUCCESS)
+     {
+         TRACE("product already registered\n");
+         msi_set_property( package->db, L"ProductToBeRegistered", L"1", -1 );
+     }
+     free( product_code );
+ 
+-    while (1)
++    while (!(dwOptions & WINE_OPENPACKAGEFLAGS_ADMIN))
+     {
+         WCHAR patch_code[GUID_SIZE];
+         r = MsiEnumPatchesExW( package->ProductCode, NULL, package->Context,
+diff --git a/dlls/msi/tests/install.c b/dlls/msi/tests/install.c
+index 6f4e5e0..c30ddaa 100644
+--- a/dlls/msi/tests/install.c
++++ b/dlls/msi/tests/install.c
+@@ -1461,6 +1461,120 @@ static const char ft_install_exec_seq_dat[] =
+     "UnpublishFeatures\t\t1450\n"
+     "InstallFinalize\t\t1500\n";
+ 
++static const char au_directory_dat[] =
++    "Directory\tDirectory_Parent\tDefaultDir\n"
++    "s72\tS72\tl255\n"
++    "Directory\tDirectory\n"
++    "TARGETDIR\t\tSourceDir\n"
++    "MSITESTDIR\tTARGETDIR\tmsitest\n"
++    "LONGDIR\tMSITESTDIR\tLONGNA~1|long name\n"
++    "SPLITDIR\tMSITESTDIR\ttarget:source\n"
++    "PROPDIR\tMSITESTDIR\tpropdir\n";
++
++static const char au_file_dat[] =
++    "File\tComponent_\tFileName\tFileSize\tVersion\tLanguage\tAttributes\tSequence\n"
++    "s72\ts72\tl255\ti4\tS72\tS20\tI2\ti2\n"
++    "File\tFile\n"
++    "main\tmain\tmain.txt\t100\t\t\t8192\t1\n"
++    "long\tlong\tlong.txt\t100\t\t\t8192\t2\n"
++    "split\tsplit\tsplit.txt\t100\t\t\t8192\t3\n"
++    "prop\tprop\tprop.txt\t100\t\t\t8192\t4\n"
++    "cond\tcond\tcond.txt\t100\t\t\t8192\t5\n"
++    "high\thigh\thigh.txt\t100\t\t\t8192\t6\n"
++    "hichild\thichild\thichild.txt\t100\t\t\t8192\t7\n"
++    "off\toff\toff.txt\t100\t\t\t8192\t8\n"
++    "offchild\toffchild\toffchild.txt\t100\t\t\t8192\t9\n"
++    "cond0\tcond0\tcond0.txt\t100\t\t\t8192\t10\n"
++    "cond1\tcond1\tcond1.txt\t100\t\t\t8192\t11\n";
++
++static const char au_component_dat[] =
++    "Component\tComponentId\tDirectory_\tAttributes\tCondition\tKeyPath\n"
++    "s72\tS38\ts72\ti2\tS255\tS72\n"
++    "Component\tComponent\n"
++    "main\t{8F0B0EF7-3D1C-4B44-9B11-0D6AE0C6A001}\tMSITESTDIR\t0\t\tmain\n"
++    "long\t{8F0B0EF7-3D1C-4B44-9B11-0D6AE0C6A002}\tLONGDIR\t0\t\tlong\n"
++    "split\t{8F0B0EF7-3D1C-4B44-9B11-0D6AE0C6A003}\tSPLITDIR\t0\t\tsplit\n"
++    "prop\t{8F0B0EF7-3D1C-4B44-9B11-0D6AE0C6A004}\tPROPDIR\t0\t\tprop\n"
++    "cond\t{8F0B0EF7-3D1C-4B44-9B11-0D6AE0C6A005}\tMSITESTDIR\t0\tNOSUCHPROP=1\tcond\n"
++    "high\t{8F0B0EF7-3D1C-4B44-9B11-0D6AE0C6A006}\tMSITESTDIR\t0\t\thigh\n"
++    "hichild\t{8F0B0EF7-3D1C-4B44-9B11-0D6AE0C6A007}\tMSITESTDIR\t0\t\thichild\n"
++    "off\t{8F0B0EF7-3D1C-4B44-9B11-0D6AE0C6A008}\tMSITESTDIR\t0\t\toff\n"
++    "offchild\t{8F0B0EF7-3D1C-4B44-9B11-0D6AE0C6A009}\tMSITESTDIR\t0\t\toffchild\n"
++    "cond0\t{8F0B0EF7-3D1C-4B44-9B11-0D6AE0C6A00A}\tMSITESTDIR\t0\t\tcond0\n"
++    "cond1\t{8F0B0EF7-3D1C-4B44-9B11-0D6AE0C6A00B}\tMSITESTDIR\t0\t\tcond1\n";
++
++static const char au_feature_dat[] =
++    "Feature\tFeature_Parent\tTitle\tDescription\tDisplay\tLevel\tDirectory_\tAttributes\n"
++    "s38\tS38\tL64\tL255\tI2\ti2\tS72\ti2\n"
++    "Feature\tFeature\n"
++    "main\t\t\t\t1\t1\t\t0\n"
++    "high\t\t\t\t2\t200\t\t0\n"
++    "hichild\thigh\t\t\t3\t1\t\t0\n"
++    "off\t\t\t\t4\t0\t\t0\n"
++    "offchild\toff\t\t\t5\t1\t\t0\n"
++    "cond0\t\t\t\t6\t1\t\t0\n"
++    "cond1\t\t\t\t7\t0\t\t0\n";
++
++static const char au_feature_comp_dat[] =
++    "Feature_\tComponent_\n"
++    "s38\ts72\n"
++    "FeatureComponents\tFeature_\tComponent_\n"
++    "main\tmain\n"
++    "main\tlong\n"
++    "main\tsplit\n"
++    "main\tprop\n"
++    "main\tcond\n"
++    "high\thigh\n"
++    "hichild\thichild\n"
++    "off\toff\n"
++    "offchild\toffchild\n"
++    "cond0\tcond0\n"
++    "cond1\tcond1\n";
++
++static const char au_condition_dat[] =
++    "Feature_\tLevel\tCondition\n"
++    "s38\ti2\tS255\n"
++    "Condition\tFeature_\tLevel\n"
++    "cond0\t0\t1\n"
++    "cond1\t1\t1\n";
++
++static const char au_media_dat[] =
++    "DiskId\tLastSequence\tDiskPrompt\tCabinet\tVolumeLabel\tSource\n"
++    "i2\ti4\tL64\tS255\tS32\tS72\n"
++    "Media\tDiskId\n"
++    "1\t11\t\t\tDISK1\t\n";
++
++static const char au_admin_exec_seq_dat[] =
++    "Action\tCondition\tSequence\n"
++    "s72\tS255\tI2\n"
++    "AdminExecuteSequence\tAction\n"
++    "CostInitialize\t\t800\n"
++    "FileCost\t\t900\n"
++    "CostFinalize\t\t1000\n"
++    "InstallValidate\t\t1400\n"
++    "InstallInitialize\t\t1500\n"
++    "InstallAdminPackage\t\t3900\n"
++    "InstallFiles\t\t4000\n"
++    "InstallFinalize\t\t6600\n";
++
++static const char au_install_exec_seq_dat[] =
++    "Action\tCondition\tSequence\n"
++    "s72\tS255\tI2\n"
++    "InstallExecuteSequence\tAction\n"
++    "CostInitialize\t\t800\n"
++    "FileCost\t\t900\n"
++    "CostFinalize\t\t1000\n"
++    "InstallValidate\t\t1400\n"
++    "InstallInitialize\t\t1500\n"
++    "ProcessComponents\t\t1600\n"
++    "UnpublishFeatures\t\t1800\n"
++    "RemoveFiles\t\t3500\n"
++    "InstallFiles\t\t4000\n"
++    "RegisterProduct\t\t6100\n"
++    "PublishFeatures\t\t6300\n"
++    "PublishProduct\t\t6400\n"
++    "InstallFinalize\t\t6600\n";
++
+ static const char da_custom_action_dat[] =
+     "Action\tType\tSource\tTarget\n"
+     "s72\ti2\tS64\tS0\n"
+@@ -2241,6 +2355,20 @@ static const msi_table ft_tables[] =
+     ADD_TABLE(property)
+ };
+ 
++static const msi_table au_tables[] =
++{
++    ADD_TABLE(au_media),
++    ADD_TABLE(au_directory),
++    ADD_TABLE(au_file),
++    ADD_TABLE(au_component),
++    ADD_TABLE(au_feature),
++    ADD_TABLE(au_feature_comp),
++    ADD_TABLE(au_condition),
++    ADD_TABLE(au_admin_exec_seq),
++    ADD_TABLE(au_install_exec_seq),
++    ADD_TABLE(property)
++};
++
+ static const msi_table da_tables[] =
+ {
+     ADD_TABLE(media),
+@@ -6505,6 +6633,163 @@ static void test_feature_tree(void)
+     DeleteFileA( msifile );
+ }
+ 
++static const char * const au_source_files[] =
++{
++    "msitest\\main.txt",
++    "msitest\\long name\\long.txt",
++    "msitest\\source\\split.txt",
++    "msitest\\propdir\\prop.txt",
++    "msitest\\cond.txt",
++    "msitest\\high.txt",
++    "msitest\\hichild.txt",
++    "msitest\\off.txt",
++    "msitest\\offchild.txt",
++    "msitest\\cond0.txt",
++    "msitest\\cond1.txt",
++};
++
++static void create_admin_unpack_package(void)
++{
++    unsigned int i;
++
++    CreateDirectoryA( "msitest", NULL );
++    CreateDirectoryA( "msitest\\long name", NULL );
++    CreateDirectoryA( "msitest\\source", NULL );
++    CreateDirectoryA( "msitest\\propdir", NULL );
++    for (i = 0; i < ARRAY_SIZE( au_source_files ); i++) create_file( au_source_files[i], 100 );
++    create_database( msifile, au_tables, ARRAY_SIZE( au_tables ) );
++}
++
++static void delete_admin_unpack_package(void)
++{
++    unsigned int i;
++
++    DeleteFileA( msifile );
++    for (i = 0; i < ARRAY_SIZE( au_source_files ); i++) DeleteFileA( au_source_files[i] );
++    RemoveDirectoryA( "msitest\\long name" );
++    RemoveDirectoryA( "msitest\\source" );
++    RemoveDirectoryA( "msitest\\propdir" );
++    RemoveDirectoryA( "msitest" );
++}
++
++static BOOL file_exists_in( const char *dir, const char *name )
++{
++    char path[MAX_PATH];
++
++    sprintf( path, "%s\\%s\\%s", CURR_DIR, dir, name );
++    return GetFileAttributesA( path ) != INVALID_FILE_ATTRIBUTES;
++}
++
++#define check_admin_image() check_admin_image_(__LINE__)
++static void check_admin_image_( int line )
++{
++    static const struct
++    {
++        const char *name;
++        BOOL exists;
++    }
++    tests[] =
++    {
++        { "msitest.msi", TRUE },
++        /* the folders have the names of the source, and directory properties are ignored */
++        { "msitest\\main.txt", TRUE },
++        { "msitest\\long name\\long.txt", TRUE },
++        { "msitest\\source\\split.txt", TRUE },
++        { "msitest\\target\\split.txt", FALSE },
++        { "msitest\\propdir\\prop.txt", TRUE },
++        /* conditions, the install level and the selection of features don't matter */
++        { "msitest\\cond.txt", TRUE },
++        { "msitest\\high.txt", TRUE },
++        { "msitest\\hichild.txt", TRUE },
++        { "msitest\\cond0.txt", TRUE },
++        /* only the features with level 0 and the features below them are missing */
++        { "msitest\\off.txt", FALSE },
++        { "msitest\\offchild.txt", FALSE },
++        { "msitest\\cond1.txt", FALSE },
++    };
++    static const char * const dirs[] =
++    {
++        "msitest\\long name", "msitest\\source", "msitest\\target", "msitest\\propdir", "msitest",
++    };
++    char path[MAX_PATH];
++    unsigned int i;
++
++    for (i = 0; i < ARRAY_SIZE( tests ); i++)
++    {
++        BOOL exists = file_exists_in( "adminimage", tests[i].name );
++        ok_(__FILE__, line)( exists == tests[i].exists, "%s: got %d\n", tests[i].name, exists );
++        sprintf( path, "%s\\adminimage\\%s", CURR_DIR, tests[i].name );
++        DeleteFileA( path );
++    }
++    ok_(__FILE__, line)( !file_exists_in( "adminprop", "prop.txt" ), "directory property was used\n" );
++
++    for (i = 0; i < ARRAY_SIZE( dirs ); i++)
++    {
++        sprintf( path, "%s\\adminimage\\%s", CURR_DIR, dirs[i] );
++        RemoveDirectoryA( path );
++    }
++    sprintf( path, "%s\\adminimage", CURR_DIR );
++    ok_(__FILE__, line)( RemoveDirectoryA( path ), "folder is not empty, error %lu\n", GetLastError() );
++}
++
++static void test_admin_unpack(void)
++{
++    static const char product[] = "{7DF88A48-996F-4EC8-A022-BF956F9B2CBB}";
++    char admin[3 * MAX_PATH], cmdline[4 * MAX_PATH];
++    INSTALLSTATE state;
++    UINT r;
++
++    if (!is_process_elevated())
++    {
++        skip( "process is limited\n" );
++        return;
++    }
++
++    create_admin_unpack_package();
++    MsiSetInternalUI( INSTALLUILEVEL_NONE, NULL );
++
++    sprintf( admin, "ACTION=ADMIN TARGETDIR=\"%s\\adminimage\" PROPDIR=\"%s\\adminprop\"", CURR_DIR, CURR_DIR );
++    r = MsiInstallProductA( msifile, admin );
++    ok( r == ERROR_SUCCESS, "got %u\n", r );
++    check_admin_image();
++
++    sprintf( cmdline, "%s ADDLOCAL=hichild INSTALLLEVEL=1", admin );
++    r = MsiInstallProductA( msifile, cmdline );
++    ok( r == ERROR_SUCCESS, "got %u\n", r );
++    check_admin_image();
++
++    state = MsiQueryProductStateA( product );
++    ok( state == INSTALLSTATE_UNKNOWN, "got %d\n", state );
++
++    /* unpacking doesn't depend on the installed product, and doesn't change it */
++    sprintf( cmdline, "ADDLOCAL=main TARGETDIR=\"%s\\installed\"", CURR_DIR );
++    r = MsiInstallProductA( msifile, cmdline );
++    ok( r == ERROR_SUCCESS, "got %u\n", r );
++    ok( file_exists_in( "installed", "msitest\\main.txt" ), "file not installed\n" );
++    ok( file_exists_in( "installed", "msitest\\target\\split.txt" ), "file not installed\n" );
++
++    r = MsiInstallProductA( msifile, admin );
++    ok( r == ERROR_SUCCESS, "got %u\n", r );
++    check_admin_image();
++
++    state = MsiQueryProductStateA( product );
++    ok( state == INSTALLSTATE_DEFAULT, "got %d\n", state );
++    state = MsiQueryFeatureStateA( product, "main" );
++    ok( state == INSTALLSTATE_LOCAL, "got %d\n", state );
++    state = MsiQueryFeatureStateA( product, "high" );
++    ok( state == INSTALLSTATE_ABSENT, "got %d\n", state );
++    ok( file_exists_in( "installed", "msitest\\main.txt" ), "file removed\n" );
++
++    r = MsiInstallProductA( msifile, "REMOVE=ALL" );
++    ok( r == ERROR_SUCCESS, "got %u\n", r );
++    todo_wine ok( !file_exists_in( "installed", "msitest\\main.txt" ), "file not removed\n" );
++    state = MsiQueryProductStateA( product );
++    ok( state == INSTALLSTATE_UNKNOWN, "got %d\n", state );
++
++    RemoveDirectoryA( "installed" );
++    delete_admin_unpack_package();
++}
++
+ static void check_file_matches(const char *filename, const char *text)
+ {
+     char buffer[200];
+@@ -6774,6 +7059,7 @@ START_TEST(install)
+     test_rollback();
+     test_remove_upgrade_code();
+     test_feature_tree();
++    test_admin_unpack();
+     test_deferred_action();
+     test_wow64();
+     test_source_resolution();

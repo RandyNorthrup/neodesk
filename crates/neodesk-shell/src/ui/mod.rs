@@ -12,6 +12,7 @@ pub mod layer;
 pub mod orb;
 pub mod overlay;
 pub mod pictures;
+pub mod pointing;
 pub mod prompt;
 pub mod rehearse;
 pub mod style;

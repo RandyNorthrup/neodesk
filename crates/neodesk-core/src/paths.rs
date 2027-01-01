@@ -285,9 +285,69 @@ pub fn ensure_standard_user_dirs(home: &Path) {
     ensure_gtk4_font_rendering_setting(&home.join(".config"));
 }
 
+/// Delete the folder `path` and all that is in it. Links are deleted, not followed. A folder that isn't there is fine.
+///
+/// Archives of Windows apps have folders and files that are read-only. Windows lets one add to such a folder and delete
+/// from it, Linux doesn't: if deleting stops at one, its owner gets the right to write back first.
+///
+/// # Errors
+/// Something in it can't be deleted, because it belongs to somebody else for example.
+pub fn remove_tree(path: &Path) -> io::Result<()> {
+    let deleted = match fs::remove_dir_all(path) {
+        Err(err) if err.kind() == io::ErrorKind::PermissionDenied => {
+            unlock_folders(path);
+            fs::remove_dir_all(path)
+        }
+        deleted => deleted,
+    };
+    match deleted {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+        deleted => deleted,
+    }
+}
+
+/// Give the owner of `folder` and of the folders in it all rights to them.
+fn unlock_folders(folder: &Path) {
+    let Ok(found) = fs::symlink_metadata(folder) else { return };
+    if !found.is_dir() {
+        return;
+    }
+    let mode = found.permissions().mode();
+    if mode & 0o700 != 0o700 {
+        let _ = fs::set_permissions(folder, fs::Permissions::from_mode(mode | 0o700));
+    }
+    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            unlock_folders(&entry.path());
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tree_with_read_only_folders_is_deleted_and_links_are_not_followed() {
+        let scratch = tempfile::tempdir().unwrap();
+        let (tree, outside) = (scratch.path().join("tree"), scratch.path().join("outside"));
+        fs::create_dir_all(tree.join("app/lang")).unwrap();
+        fs::create_dir(&outside).unwrap();
+        for file in [tree.join("app/setup.exe"), tree.join("app/lang/en.txt"), outside.join("mine.txt")] {
+            fs::write(&file, "x").unwrap();
+            fs::set_permissions(&file, fs::Permissions::from_mode(0o444)).unwrap();
+        }
+        std::os::unix::fs::symlink(&outside, tree.join("app/link")).unwrap();
+        for folder in [tree.join("app/lang"), tree.join("app"), tree.clone(), outside.clone()] {
+            fs::set_permissions(folder, fs::Permissions::from_mode(0o555)).unwrap();
+        }
+        remove_tree(&tree).unwrap();
+        assert!(!tree.exists());
+        assert!(outside.join("mine.txt").exists(), "what a link leads to stays");
+        assert_eq!(fs::metadata(&outside).unwrap().permissions().mode() & 0o777, 0o555, "as it was");
+        remove_tree(&tree).unwrap(); // nothing there
+        fs::set_permissions(outside, fs::Permissions::from_mode(0o755)).unwrap();
+    }
 
     fn env(pairs: &[(&str, &str)]) -> HashMap<String, String> {
         pairs.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect()

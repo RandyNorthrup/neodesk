@@ -89,6 +89,8 @@ pub const CSS: &str = "
   background: rgba(255, 255, 255, 0.14);
   border-color: rgba(255, 255, 255, 0.24);
 }
+/* The list cuts off what its rows draw outside of themselves. */
+.dm-pane button.dm-cat-btn:focus-visible, .dm-pane button.dm-dev-btn:focus-visible { outline-offset: -2px; }
 .dm-dev-name { font-size: 9.5pt; font-weight: 600; }
 .dm-dev-sub { font-size: 8pt; opacity: 0.70; }
 .dm-pill {

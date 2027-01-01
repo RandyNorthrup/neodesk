@@ -35,7 +35,7 @@ wait-timeout = "0.2"
 # The desktop process (neodesk-shell): GTK 4.24 and gtk4-layer-shell, as the Python implementation uses them, and
 # libsoup (the system's HTTP library) for the launcher's web suggestions.
 gtk = { package = "gtk4", version = "0.11", features = ["v4_24"] }
-gtk4-layer-shell = "0.9"
+gtk4-layer-shell = { version = "0.9", features = ["v1_3"] }
 soup = { package = "soup3", version = "0.9" }
 # The launcher's calculator computes as Python does: whole numbers of any size (`2^100` is exact).
 num-bigint = "0.5"
@@ -51,7 +51,7 @@ gdk-pixbuf = "0.22"
 cairo-rs = "0.22"
 pango = "0.22"
 pangocairo = "0.22"
-zbus = { version = "6.9", default-features = false, features = ["default-rt", "proxy", "service"] }
+zbus = { version = "6.12", default-features = false, features = ["default-rt", "proxy", "service"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 futures-channel = "0.3"
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
@@ -66,8 +66,9 @@ bitflags = "2"
 icu_collator = { version = "2.4", features = ["unstable"] }  # `new_root`: the root collation (English has no tailoring), infallible
 icu_properties = "2.4"
 icu_casemap = "2.4"
-# Native NeoDesk Wayland compositor (crates/neodesk-comp): Smithay 0.7 (MIT), zero C++ compositor dependency.
-smithay = { version = "0.7.0", default-features = false, features = [
+# Native NeoDesk Wayland compositor (crates/neodesk-comp): Smithay (MIT), zero C++ compositor dependency. It comes from
+# git because 0.7, the newest release, tells X11 programs neither which window is active nor that one is minimized.
+smithay = { git = "https://github.com/Smithay/smithay", rev = "0bb29c0e6719d72b8f77dfdd95d79cf0b6e78497", default-features = false, features = [
     "wayland_frontend",
     "desktop",
     "renderer_pixman",

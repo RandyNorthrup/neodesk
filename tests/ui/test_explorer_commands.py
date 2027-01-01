@@ -553,9 +553,17 @@ def test_a_program_runs_and_a_launcher_starts_its_app(tmp_path: Path) -> None:
         explorer.key("Return")
         assert explorer.wait(ran.exists), f"it ran: {explorer.shell.launches()}"
         assert ran.read_text(encoding="utf-8").strip() == str(documents), "in its folder"
+        tool_launch = next(cmd for cmd in explorer.shell.launches() if cmd[-1].endswith("/tool.sh"))
+        assert not any(arg.startswith("--unit=") for arg in tool_launch), (
+            f"raw executable keeps a random scope: {tool_launch}"
+        )
         select(explorer, "App")
         explorer.key("Return")
         assert explorer.wait(started.exists), f"its app started: {explorer.shell.launches()}"
+        app_launch = next(cmd for cmd in explorer.shell.launches() if cmd[-1].endswith("/app.desktop"))
+        assert any(re.fullmatch(r"--unit=app-neodesk-app-[0-9a-f]{12}\.scope", arg) for arg in app_launch), (
+            f"desktop entry launch names its scope: {app_launch}"
+        )
 
 
 def test_text_and_an_unmarked_launcher_open_and_do_not_run(tmp_path: Path) -> None:
@@ -573,7 +581,10 @@ def test_text_and_an_unmarked_launcher_open_and_do_not_run(tmp_path: Path) -> No
     def opened(name: str) -> bool:
         return any(cmd[-3:-1] == ["gio", "open"] and cmd[-1].endswith(name) for cmd in explorer.shell.launches())
 
-    with running(tmp_path, prepare=files, run_launched=True) as explorer:
+    app = "[Desktop Entry]\nType=Application\nName=Reader\nExec=/usr/bin/true %f\n"
+    listed = "[Default Applications]\ntext/plain=reader.desktop\napplication/x-desktop=reader.desktop\n"
+    apps = {"reader.desktop": app, "mimeapps.list": listed}
+    with running(tmp_path, prepare=files, run_launched=True, apps=apps) as explorer:
         explorer.go(explorer.home / "Documents")
         wait_title(explorer, "Documents")
         for name in ("script", "App"):

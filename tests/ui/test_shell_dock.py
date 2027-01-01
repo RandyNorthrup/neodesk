@@ -185,8 +185,9 @@ def test_a_tile_starts_its_app_and_the_dock_folds(tmp_path: Path) -> None:
         assert wait_for(probe.is_file), "Enter on a tile starts its app"
         assert probe.read_text(encoding="utf-8").strip() == "ran"
         started = shell.launches()[-1]
-        assert started[:6] == ["--user", "--scope", "--slice=app.slice", "--collect", "--quiet", "--"]
-        assert started[6:8] == ["gio", "launch"], "in its own systemd scope, through gio launch"
+        assert started[:5] == ["--user", "--scope", "--slice=app.slice", "--collect", "--quiet"]
+        assert re.fullmatch(r"--unit=app-neodesk-launch\\x2dprobe-[0-9a-f]{12}\.scope", started[5]), started
+        assert started[6:9] == ["--", "gio", "launch"], "in its own named systemd scope, through gio launch"
         assert wait_for(lambda: on_screen(shell, "Launch Probe") is None), "and the dock folds back into the orb"
         shell.request("dock", action="toggle")
         assert wait_for(lambda: on_screen(shell, "Calculator") is not None)
@@ -402,7 +403,7 @@ def test_the_animations_setting_reaches_the_running_dock(tmp_path: Path) -> None
 
 def test_the_dock_moves_to_the_monitor_its_settings_name(tmp_path: Path) -> None:
     with running(tmp_path, config(PINS, QUIET)) as shell:
-        shell._sway("create_output")
+        shell.sway("create_output")
         assert wait_for(lambda: shell.showing("Wallpaper HEADLESS-2", "frame")), "the new output has its wallpaper"
 
         def orb_on(output: str) -> bool:

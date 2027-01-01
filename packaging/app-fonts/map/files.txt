@@ -1,0 +1,165 @@
+NeoDeskAfrica.ttf|Ebrima|ebrima.ttf
+NeoDeskAfricaBold.ttf|Ebrima Bold|ebrimabd.ttf
+NeoDeskAntique.ttf|Book Antiqua|BKANT.TTF
+NeoDeskAntiqueBold.ttf|Book Antiqua Bold|ANTQUAB.TTF
+NeoDeskAntiqueItalic.ttf|Book Antiqua Italic|ANTQUAI.TTF
+NeoDeskAntiqueBoldItalic.ttf|Book Antiqua Bold Italic|ANTQUABI.TTF
+NeoDeskBlack.ttf|Arial Black|ariblk.ttf
+NeoDeskBook.ttf|Georgia|georgia.ttf
+NeoDeskBookBold.ttf|Georgia Bold|georgiab.ttf
+NeoDeskBookItalic.ttf|Georgia Italic|georgiai.ttf
+NeoDeskBookBoldItalic.ttf|Georgia Bold Italic|georgiaz.ttf
+NeoDeskBookman.ttf|Bookman Old Style|BOOKOS.TTF
+NeoDeskBookmanBold.ttf|Bookman Old Style Bold|BOOKOSB.TTF
+NeoDeskBookmanItalic.ttf|Bookman Old Style Italic|BOOKOSI.TTF
+NeoDeskBookmanBoldItalic.ttf|Bookman Old Style Bold Italic|BOOKOSBI.TTF
+NeoDeskBurma.ttf|Myanmar Text|mmrtext.ttf
+NeoDeskBurmaBold.ttf|Myanmar Text Bold|mmrtextb.ttf
+NeoDeskCandid.ttf|Candara|candara.ttf
+NeoDeskCandidBold.ttf|Candara Bold|candarab.ttf
+NeoDeskCandidItalic.ttf|Candara Italic|candarai.ttf
+NeoDeskCandidBoldItalic.ttf|Candara Bold Italic|candaraz.ttf
+NeoDeskCandidLight.ttf|Candara Light|candaral.ttf
+NeoDeskCandidLightItalic.ttf|Candara Light Italic|candarali.ttf
+NeoDeskCentury.ttf|Century|CENTURY.TTF
+NeoDeskCherokee.ttf|Gadugi|gadugi.ttf
+NeoDeskCherokeeBold.ttf|Gadugi Bold|gadugib.ttf
+NeoDeskChina.ttf|Microsoft YaHei & Microsoft YaHei UI|msyh.ttc
+NeoDeskChinaBold.ttf|Microsoft YaHei Bold & Microsoft YaHei UI Bold|msyhbd.ttc
+NeoDeskChinaLight.ttf|Microsoft YaHei Light & Microsoft YaHei UI Light|msyhl.ttc
+NeoDeskCode.ttf|Consolas|consola.ttf
+NeoDeskCodeBold.ttf|Consolas Bold|consolab.ttf
+NeoDeskCodeItalic.ttf|Consolas Italic|consolai.ttf
+NeoDeskCodeBoldItalic.ttf|Consolas Bold Italic|consolaz.ttf
+NeoDeskComic.ttf|Comic Sans MS|comic.ttf
+NeoDeskComicBold.ttf|Comic Sans MS Bold|comicbd.ttf
+NeoDeskComicItalic.ttf|Comic Sans MS Italic|comici.ttf
+NeoDeskComicBoldItalic.ttf|Comic Sans MS Bold Italic|comicz.ttf
+NeoDeskConsole.ttf|Lucida Console|lucon.TTF
+NeoDeskConstance.ttf|Constantia|constan.ttf
+NeoDeskConstanceBold.ttf|Constantia Bold|constanb.ttf
+NeoDeskConstanceItalic.ttf|Constantia Italic|constani.ttf
+NeoDeskConstanceBoldItalic.ttf|Constantia Bold Italic|constanz.ttf
+NeoDeskCorbel.ttf|Corbel|corbel.ttf
+NeoDeskCorbelBold.ttf|Corbel Bold|corbelb.ttf
+NeoDeskCorbelItalic.ttf|Corbel Italic|corbeli.ttf
+NeoDeskCorbelBoldItalic.ttf|Corbel Bold Italic|corbelz.ttf
+NeoDeskCorbelLight.ttf|Corbel Light|corbell.ttf
+NeoDeskCorbelLightItalic.ttf|Corbel Light Italic|corbelli.ttf
+NeoDeskDialog.ttf|Microsoft Sans Serif|micross.ttf
+NeoDeskDingsThree.ttf|Wingdings 3|WINGDNG3.TTF
+NeoDeskDingsTwo.ttf|Wingdings 2|WINGDNG2.TTF
+NeoDeskFluentIcons.ttf|Segoe Fluent Icons|SegoeIcons.ttf
+NeoDeskFrank.ttf|Franklin Gothic Medium|framd.ttf
+NeoDeskFrankItalic.ttf|Franklin Gothic Medium Italic|framdit.ttf
+NeoDeskGable.ttf|Gabriola|Gabriola.ttf
+NeoDeskGarald.ttf|Garamond|GARA.TTF
+NeoDeskGaraldBold.ttf|Garamond Bold|GARABD.TTF
+NeoDeskGaraldItalic.ttf|Garamond Italic|GARAIT.TTF
+NeoDeskGeometric.ttf|Century Gothic|GOTHIC.TTF
+NeoDeskGeometricBold.ttf|Century Gothic Bold|GOTHICB.TTF
+NeoDeskGeometricItalic.ttf|Century Gothic Italic|GOTHICI.TTF
+NeoDeskGeometricBoldItalic.ttf|Century Gothic Bold Italic|GOTHICBI.TTF
+NeoDeskGothic.ttf|MS Gothic & MS UI Gothic & MS PGothic|msgothic.ttc
+NeoDeskHimalaya.ttf|Microsoft Himalaya|himalaya.ttf
+NeoDeskHistoric.ttf|Segoe UI Historic|seguihis.ttf
+NeoDeskHumane.ttf|Trebuchet MS|trebuc.ttf
+NeoDeskHumaneBold.ttf|Trebuchet MS Bold|trebucbd.ttf
+NeoDeskHumaneItalic.ttf|Trebuchet MS Italic|trebucit.ttf
+NeoDeskHumaneBoldItalic.ttf|Trebuchet MS Bold Italic|trebucbi.ttf
+NeoDeskIcons.ttf|Segoe MDL2 Assets|segmdl2.ttf
+NeoDeskIndiaUI.ttf|Nirmala UI & Nirmala UI Bold & Nirmala UI Semilight & Nirmala Text & Nirmala Text Bold & Nirmala Text Semilight|Nirmala.ttc
+NeoDeskInk.ttf|Ink Free|Inkfree.ttf
+NeoDeskJapan.ttf|Yu Gothic Regular & Yu Gothic UI Semilight|YuGothR.ttc
+NeoDeskJapanBold.ttf|Yu Gothic Bold & Yu Gothic UI Semibold & Yu Gothic UI Bold|YuGothB.ttc
+NeoDeskJapanLight.ttf|Yu Gothic Light & Yu Gothic UI Light|YuGothL.ttc
+NeoDeskJapanMedium.ttf|Yu Gothic Medium & Yu Gothic UI Regular|YuGothM.ttc
+NeoDeskJava.ttf|Javanese Text|javatext.ttf
+NeoDeskKorean.ttf|Malgun Gothic|malgun.ttf
+NeoDeskKoreanBold.ttf|Malgun Gothic Bold|malgunbd.ttf
+NeoDeskKoreanLight.ttf|Malgun Gothic SemiLight|malgunsl.ttf
+NeoDeskLucid.ttf|Lucida Sans Unicode|l_10646.ttf
+NeoDeskMarker.ttf|MV Boli|mvboli.ttf
+NeoDeskMincho.ttf|MS Mincho|MSMINCHO.TTF
+NeoDeskMingExt.ttf|MingLiU-ExtB & PMingLiU-ExtB & MingLiU_HKSCS-ExtB|mingliub.ttc
+NeoDeskMongolian.ttf|Mongolian Baiti|monbaiti.ttf
+NeoDeskMono.ttf|Courier New|cour.ttf
+NeoDeskMonoBold.ttf|Courier New Bold|courbd.ttf
+NeoDeskMonoItalic.ttf|Courier New Italic|couri.ttf
+NeoDeskMonoBoldItalic.ttf|Courier New Bold Italic|courbi.ttf
+NeoDeskNarrow.ttf|Arial Narrow|ARIALN.TTF
+NeoDeskNarrowBold.ttf|Arial Narrow Bold|ARIALNB.TTF
+NeoDeskNarrowItalic.ttf|Arial Narrow Italic|ARIALNI.TTF
+NeoDeskNarrowBoldItalic.ttf|Arial Narrow Bold Italic|ARIALNBI.TTF
+NeoDeskOffice.ttf|Calibri|calibri.ttf
+NeoDeskOfficeBold.ttf|Calibri Bold|calibrib.ttf
+NeoDeskOfficeItalic.ttf|Calibri Italic|calibrii.ttf
+NeoDeskOfficeBoldItalic.ttf|Calibri Bold Italic|calibriz.ttf
+NeoDeskOfficeLight.ttf|Calibri Light|calibril.ttf
+NeoDeskOfficeLightItalic.ttf|Calibri Light Italic|calibrili.ttf
+NeoDeskPalace.ttf|Palatino Linotype|pala.ttf
+NeoDeskPalaceBold.ttf|Palatino Linotype Bold|palab.ttf
+NeoDeskPalaceItalic.ttf|Palatino Linotype Italic|palai.ttf
+NeoDeskPalaceBoldItalic.ttf|Palatino Linotype Bold Italic|palabi.ttf
+NeoDeskPaper.ttf|Cambria & Cambria Math|cambria.ttc
+NeoDeskPaperBold.ttf|Cambria Bold|cambriab.ttf
+NeoDeskPaperItalic.ttf|Cambria Italic|cambriai.ttf
+NeoDeskPaperBoldItalic.ttf|Cambria Bold Italic|cambriaz.ttf
+NeoDeskPhags.ttf|Microsoft PhagsPa|phagspa.ttf
+NeoDeskPhagsBold.ttf|Microsoft PhagsPa Bold|phagspab.ttf
+NeoDeskPoster.ttf|Impact|impact.ttf
+NeoDeskPrint.ttf|Segoe Print|segoepr.ttf
+NeoDeskPrintBold.ttf|Segoe Print Bold|segoeprb.ttf
+NeoDeskReader.ttf|Sitka Text|SitkaVF.ttf
+NeoDeskReaderItalic.ttf|Sitka Text Italic|SitkaVF-Italic.ttf
+NeoDeskRoad.ttf|Bahnschrift|bahnschrift.ttf
+NeoDeskSans.ttf|Arial|arial.ttf
+NeoDeskSansBold.ttf|Arial Bold|arialbd.ttf
+NeoDeskSansItalic.ttf|Arial Italic|ariali.ttf
+NeoDeskSansBoldItalic.ttf|Arial Bold Italic|arialbi.ttf
+NeoDeskScript.ttf|Segoe Script|segoesc.ttf
+NeoDeskScriptBold.ttf|Segoe Script Bold|segoescb.ttf
+NeoDeskSerif.ttf|Times New Roman|times.ttf
+NeoDeskSerifBold.ttf|Times New Roman Bold|timesbd.ttf
+NeoDeskSerifItalic.ttf|Times New Roman Italic|timesi.ttf
+NeoDeskSerifBoldItalic.ttf|Times New Roman Bold Italic|timesbi.ttf
+NeoDeskSong.ttf|SimSun & NSimSun|simsun.ttc
+NeoDeskSongExt.ttf|SimSun-ExtB|simsunb.ttf
+NeoDeskSongExtTwo.ttf|SimSun-ExtG|SimsunExtG.ttf
+NeoDeskSylva.ttf|Sylfaen|sylfaen.ttf
+NeoDeskTaiLe.ttf|Microsoft Tai Le|taile.ttf
+NeoDeskTaiLeBold.ttf|Microsoft Tai Le Bold|taileb.ttf
+NeoDeskTaiLue.ttf|Microsoft New Tai Lue|ntailu.ttf
+NeoDeskTaiLueBold.ttf|Microsoft New Tai Lue Bold|ntailub.ttf
+NeoDeskTaiwan.ttf|Microsoft JhengHei & Microsoft JhengHei UI|msjh.ttc
+NeoDeskTaiwanBold.ttf|Microsoft JhengHei Bold & Microsoft JhengHei UI Bold|msjhbd.ttc
+NeoDeskTaiwanLight.ttf|Microsoft JhengHei Light & Microsoft JhengHei UI Light|msjhl.ttc
+NeoDeskTerm.ttf|Cascadia Mono Regular|CascadiaMono.ttf
+NeoDeskTermCode.ttf|Cascadia Code Regular|CascadiaCode.ttf
+NeoDeskThaiUI.ttf|Leelawadee UI|leelawui.ttf
+NeoDeskThaiUIBold.ttf|Leelawadee UI Bold|leelauib.ttf
+NeoDeskThaiUISemilight.ttf|Leelawadee UI Semilight|leeluisl.ttf
+NeoDeskUI.ttf|Segoe UI|segoeui.ttf
+NeoDeskUIBold.ttf|Segoe UI Bold|segoeuib.ttf
+NeoDeskUIItalic.ttf|Segoe UI Italic|segoeuii.ttf
+NeoDeskUIBoldItalic.ttf|Segoe UI Bold Italic|segoeuiz.ttf
+NeoDeskUIBlack.ttf|Segoe UI Black|seguibl.ttf
+NeoDeskUIBlackItalic.ttf|Segoe UI Black Italic|seguibli.ttf
+NeoDeskUIEmoji.ttf|Segoe UI Emoji|seguiemj.ttf
+NeoDeskUILight.ttf|Segoe UI Light|segoeuil.ttf
+NeoDeskUILightItalic.ttf|Segoe UI Light Italic|seguili.ttf
+NeoDeskUISemibold.ttf|Segoe UI Semibold|seguisb.ttf
+NeoDeskUISemiboldItalic.ttf|Segoe UI Semibold Italic|seguisbi.ttf
+NeoDeskUISemilight.ttf|Segoe UI Semilight|segoeuisl.ttf
+NeoDeskUISemilightItalic.ttf|Segoe UI Semilight Italic|seguisli.ttf
+NeoDeskUISymbol.ttf|Segoe UI Symbol|seguisym.ttf
+NeoDeskUIVariableText.ttf|Segoe UI Variable|SegUIVar.ttf
+NeoDeskWide.ttf|Verdana|verdana.ttf
+NeoDeskWideBold.ttf|Verdana Bold|verdanab.ttf
+NeoDeskWideItalic.ttf|Verdana Italic|verdanai.ttf
+NeoDeskWideBoldItalic.ttf|Verdana Bold Italic|verdanaz.ttf
+NeoDeskYi.ttf|Microsoft Yi Baiti|msyi.ttf
+tahoma.ttf|Tahoma|tahoma.ttf
+tahomabd.ttf|Tahoma Bold|tahomabd.ttf
+webdings.ttf|Webdings|webdings.ttf
+wingding.ttf|Wingdings|wingding.ttf

@@ -180,7 +180,7 @@ pub fn apply_choices(dirs: &XdgDirs, choices: &SetupChoices) -> Result<(), Strin
     let lock_minutes = i64::from(choices.lock_timeout_s) / 60;
     let screen_off_minutes = if lock_minutes == 0 { 0 } else { lock_minutes.saturating_add(2) };
     let idle_toml = format!(
-        "lock_minutes = {lock_minutes}\nscreen_off_minutes = {screen_off_minutes}\nsleep_minutes = 0\nlock_on_suspend = {}\n",
+        "lock_minutes = {lock_minutes}\nscreen_off_minutes = {screen_off_minutes}\nsleep_minutes = 0\nlock_on_suspend = {}\npower_button = \"power-menu\"\n",
         lock_minutes > 0
     );
     fs::write(cfg_dir.join("idle.toml"), idle_toml).map_err(|err| format!("write idle.toml: {err}"))?;

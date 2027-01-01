@@ -1,16 +1,6 @@
-# Informational RustSec notices for smithay 0.7's transitive dependencies (no newer upstream release yet).
-
-[[IgnoredVulns]]
-id = "RUSTSEC-2026-0196"
-ignoreUntil = 2027-06-01
-reason = "Informational unmaintained notice for cgmath (transitive via smithay 0.7); no newer cgmath release exists."
-
-[[IgnoredVulns]]
-id = "RUSTSEC-2026-0197"
-ignoreUntil = 2027-06-01
-reason = "cgmath Matrix::swap_columns identical-index edge case (transitive via smithay 0.7); neither NeoDesk nor smithay invokes swap_columns."
+# Informational RustSec notices for the compositor's transitive dependencies (no newer upstream release yet).
 
 [[IgnoredVulns]]
 id = "RUSTSEC-2024-0436"
 ignoreUntil = 2027-06-01
-reason = "Informational unmaintained notice for compile-time proc-macro paste (transitive via smithay 0.7); no security vulnerability."
+reason = "Informational unmaintained notice for compile-time proc-macro paste (smithay's pixman uses it); no security vulnerability."

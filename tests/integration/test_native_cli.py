@@ -87,7 +87,16 @@ def test_a_blur_below_the_minimum_is_read_as_it_but_does_not_check_out(native: P
 
 def test_without_a_host_the_messages_and_codes_match(native: Path, xdg_env: paths.XdgDirs) -> None:
     env = environment(xdg_env)
-    for args in (["ping"], ["stats"], ["dock", "toggle"], ["launcher", "calc"], ["apps"], ["power-menu"]):
+    for args in (
+        ["ping"],
+        ["stats"],
+        ["dock", "toggle"],
+        ["launcher", "calc"],
+        ["apps"],
+        ["power-menu"],
+        ["power-button"],
+        ["power-button", "--locked"],
+    ):
         res = run_native(native, args, env)
         assert res.returncode == 3, (args, res.returncode, res.stderr)
         assert "not running" in res.stderr, (args, res.stderr)
@@ -144,6 +153,8 @@ def serve(socket: Path, count: int) -> tuple[threading.Thread, list[ipc.Request]
         (["dock", "wake"], "dock", {"action": "wake"}),
         (["apps"], "all-apps", {}),
         (["power-menu"], "power-menu", {}),
+        (["power-button"], "power-button", {}),
+        (["power-button", "--locked"], "power-button", {"locked": True}),
         (["settings"], "settings", {"page": ""}),
         (["settings", "network"], "settings", {"page": "network"}),
         (["launcher"], "launcher", {"query": ""}),

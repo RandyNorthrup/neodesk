@@ -80,6 +80,7 @@ mod tests {
             initial_class: cls.to_owned(),
             title: title.to_owned(),
             workspace: ws.to_owned(),
+            blocked: false,
         }
     }
 

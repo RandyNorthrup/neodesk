@@ -14,6 +14,7 @@
 //! - Atomic lock-screen isolation: when `NeoDeskComp::is_locked()` is true, normal desktop windows
 //!   are never submitted to KMS planes — only `ext-session-lock-v1` lock surfaces or solid black.
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -25,8 +26,8 @@ use neodesk_core::compositor::neodesk::WireMode;
 use neodesk_core::shortcuts::Modifiers;
 use smithay::backend::allocator::gbm::{GbmAllocator, GbmBufferFlags, GbmDevice};
 use smithay::backend::allocator::{Format, Fourcc, Modifier};
-use smithay::backend::drm::compositor::{FrameFlags, PrimaryPlaneElement};
-use smithay::backend::drm::exporter::gbm::GbmFramebufferExporter;
+use smithay::backend::drm::compositor::{DrmCompositor, FrameFlags, PrimaryPlaneElement};
+use smithay::backend::drm::exporter::gbm::{GbmFramebufferExporter, NodeFilter};
 use smithay::backend::drm::output::{DrmOutput, DrmOutputManager, DrmOutputRenderElements};
 use smithay::backend::drm::{DrmDevice, DrmDeviceFd, DrmEvent, DrmEventMetadata, DrmEventTime, DrmNode};
 use smithay::backend::egl::context::ContextPriority;
@@ -49,6 +50,7 @@ use smithay::desktop::utils::{
 };
 use smithay::desktop::{Window, layer_map_for_output};
 use smithay::input::pointer::CursorImageStatus;
+use smithay::input::tablet::{TabletDescriptor, TabletSeatTrait};
 use smithay::output::Output;
 use smithay::reexports::calloop::generic::Generic;
 use smithay::reexports::calloop::{EventLoop, Interest, Mode, PostAction};
@@ -64,11 +66,10 @@ use smithay::wayland::drm_lease::{DrmLeaseBuilder, DrmLeaseRequest, DrmLeaseStat
 use smithay::wayland::presentation::Refresh;
 use smithay::wayland::seat::WaylandFocus;
 use smithay::wayland::shell::wlr_layer::Layer;
-use smithay::wayland::tablet_manager::{TabletDescriptor, TabletSeatTrait};
 
 use crate::CompConfig;
 use crate::backend::{
-    LOCKED_BLACK_RGBA, bind_wayland, cleanup_sockets, dispatch_input, greeter_child_exited, socket_paths,
+    LOCKED_BLACK_RGBA, LayerPart, bind_wayland, cleanup_sockets, dispatch_input, greeter_child_exited, socket_paths,
     spawn_greeter_child, stop_greeter_child, surface_cursor_hotspot,
 };
 use crate::cursor::CursorThemeCache;
@@ -157,20 +158,22 @@ fn push_layer_elements<'a>(
     out: &mut Vec<DrmElement<'a>>,
     markers: &mut Vec<BlurMarker>,
 ) {
-    for layer in crate::backend::ordered_layers_front_to_back(layer_map, target) {
+    for (layer, part) in crate::backend::layer_parts_front_to_back(layer_map, target) {
         let Some(geo) = layer_map.layer_geometry(layer) else { continue };
         let origin: smithay::utils::Point<i32, Physical> = geo.loc.to_physical_precise_round(scale);
         let surface = layer.wl_surface();
-        let fullscreen_blur = layer_uses_fullscreen_glass_blur(layer.namespace());
-        for (popup, popup_offset) in smithay::desktop::PopupManager::popups_for_surface(surface) {
-            let offset: smithay::utils::Point<i32, Physical> =
-                (popup_offset - popup.geometry().loc).to_physical_precise_round(scale);
-            push_surface_tree(popup.wl_surface(), origin + offset, scale, renderer, out, markers);
+        if part == LayerPart::Popups {
+            for (popup, popup_offset) in smithay::desktop::PopupManager::popups_for_surface(surface) {
+                let offset: smithay::utils::Point<i32, Physical> =
+                    (popup_offset - popup.geometry().loc).to_physical_precise_round(scale);
+                push_surface_tree(popup.wl_surface(), origin + offset, scale, renderer, out, markers);
+            }
+            continue;
         }
         let before = markers.len();
         let surf_start = out.len();
         push_surface_tree(surface, origin, scale, renderer, out, markers);
-        if fullscreen_blur {
+        if layer_uses_fullscreen_glass_blur(layer.namespace()) {
             if let Some(m) = markers.get_mut(before) {
                 m.masked = false;
             } else {
@@ -411,19 +414,6 @@ fn push_window_elements<'a>(
     }
     let render_loc: smithay::utils::Point<i32, Physical> =
         (win_loc - geo.loc - out_geo.loc).to_physical_precise_round(scale);
-    let popup_origin = active_tr.map_or(win_loc, |tr| tr.current_rect_i32(now).loc);
-    // Popups (menus, tooltips) above the window and never clipped. `popup_offset` from Smithay's
-    // `PopupManager::popups_for_surface` is relative to the parent window's geometry origin (`win_loc`),
-    // NOT `win_loc - geo.loc` (matching `Window::render_elements` and `Window::surface_under`).
-    for (popup, popup_offset) in smithay::desktop::PopupManager::popups_for_surface(&surface) {
-        let popup_loc: smithay::utils::Point<i32, Physical> =
-            (popup_origin + popup_offset - popup.geometry().loc - out_geo.loc).to_physical_precise_round(scale);
-        out.extend(
-            render_elements_from_surface_tree(renderer, popup.wl_surface(), popup_loc, scale, 1.0, Kind::Unspecified)
-                .into_iter()
-                .map(DrmElement::Surface),
-        );
-    }
     let surfaces = render_elements_from_surface_tree(renderer, &surface, render_loc, scale, 1.0, Kind::Unspecified);
     let Some(look) = look else {
         out.extend(surfaces.into_iter().map(DrmElement::Surface));
@@ -598,10 +588,31 @@ fn build_locked_elements<'a>(
     (relocated, cursor_count)
 }
 
+/// The popups (menus, tooltips) of all windows on `output`, never clipped. They are in front of every window, as
+/// [`crate::backend::surface_under`] finds them.
+fn push_window_popups<'a>(
+    state: &NeoDeskComp,
+    output: &Output,
+    out_geo: Rectangle<i32, smithay::utils::Logical>,
+    scale: f64,
+    renderer: &mut DrmRenderer<'a>,
+    out: &mut Vec<DrmElement<'a>>,
+) {
+    for (popup, location) in crate::backend::window_popups_front_to_back(state, output) {
+        let location = (location - out_geo.loc).to_physical_precise_round(scale);
+        out.extend(
+            render_elements_from_surface_tree(renderer, popup.wl_surface(), location, scale, 1.0, Kind::Unspecified)
+                .into_iter()
+                .map(DrmElement::Surface),
+        );
+    }
+}
+
 /// Build the strict front-to-back render list for one active DRM output:
-/// 1. Pointer cursor (topmost)
+/// 1. Pointer cursor (topmost), then the picture of what is being dragged
 /// 2. `Layer::Overlay` & `Layer::Top` (bar, dock, launcher, OSD, popups)
-/// 3. Mapped app windows (popups, rounded content, border and glow) overlapping this output
+/// 3. The popups (menus, tooltips) of all app windows, then the windows (rounded content, border and glow) that
+///    overlap this output
 /// 4. `Layer::Bottom` & `Layer::Background` (wallpaper)
 ///
 /// Each `layer_map_for_output` guard is scoped tightly and dropped before any other call so it can
@@ -629,6 +640,14 @@ fn build_output_elements<'a>(
     // 1. Cursor element (crisp HiDPI system Xcursor theme or client surface with accurate hotspot).
     push_cursor_element(state, out_geo, scale, &mut caches.cursor, renderer, &mut out_elements);
     let cursor_count = out_elements.len();
+    if let Some((picture, place)) = state.drag_picture_on(out_geo) {
+        let place = place.to_physical(scale).to_i32_round();
+        out_elements.extend(
+            render_elements_from_surface_tree(renderer, picture, place, scale, 1.0, Kind::Unspecified)
+                .into_iter()
+                .map(DrmElement::Surface),
+        );
+    }
 
     // 2 & 3. Overlay and Top layers above normal windows (guard dropped immediately).
     let mut markers: Vec<BlurMarker> = Vec::new();
@@ -644,6 +663,7 @@ fn build_output_elements<'a>(
         .get_keyboard()
         .and_then(|keyboard| keyboard.current_focus())
         .and_then(|target| WaylandFocus::wl_surface(&target).map(|s| s.id()));
+    push_window_popups(state, &render_output, out_geo, scale, renderer, &mut out_elements);
     for window in state.space.elements().rev() {
         if !state.window_belongs_to_output(window, &render_output) {
             continue;
@@ -651,7 +671,7 @@ fn build_output_elements<'a>(
         let Some(win_loc) = state.space.element_location(window) else {
             continue;
         };
-        let mut bbox = window.bbox_with_popups();
+        let mut bbox = window.bbox();
         let geom_loc = window.geometry().loc;
         bbox.loc += win_loc - geom_loc;
         if !out_geo.overlaps(bbox) {
@@ -703,10 +723,10 @@ fn build_output_elements<'a>(
     if let Some(shaders) = shaders
         && !state.game_mode.enabled
         && !markers.is_empty()
-        && let Some(mode) = output.current_mode()
+        && let Some(size) = crate::state::upright_output_size(output)
     {
         let clear = Color32F::from(state.effects.backdrop_rgba);
-        apply_blur(&mut out_elements, markers, mode.size, scale, clear, shaders, &mut caches.blur, renderer);
+        apply_blur(&mut out_elements, markers, size, scale, clear, shaders, &mut caches.blur, renderer);
     }
     let relocated = out_elements
         .into_iter()
@@ -949,7 +969,7 @@ fn light_connector(
         let refresh_mhz = i32::try_from(drm_mode.vrefresh().saturating_mul(1000)).unwrap_or(60_000);
         let scale = choose_output_scale(width, height, info.size());
         let output = NeoDeskComp::new_output_object(name, &description, width, height, refresh_mhz, scale, phys_mm);
-        match gpu.output_manager.initialize_output(
+        match gpu.output_manager.lock().initialize_output(
             crtc_handle,
             drm_mode,
             &[conn_handle],
@@ -984,6 +1004,7 @@ fn light_connector(
                         pending_presentation: None,
                         pending_buffers: Vec::new(),
                         pending_redraw: true,
+                        signal: Signal::On,
                         failed_frames: 0,
                         vrr_desired: None,
                         gamma_generation: u64::MAX,
@@ -1205,9 +1226,12 @@ fn push_surface_tree_buffers(surface: &WlSurface, out: &mut Vec<smithay::backend
 /// points (`wp_linux_drm_syncobj_v1`) or `wl_buffer.release` until the GPU/KMS finishes consuming them (`H199`).
 fn collect_output_buffers(state: &NeoDeskComp, output: &Output) -> Vec<smithay::backend::renderer::utils::Buffer> {
     let mut buffers = Vec::new();
-    let (render_output, _, _) = state.render_target_for_output(output);
+    let (render_output, render_geo, _) = state.render_target_for_output(output);
     if let CursorImageStatus::Surface(cursor_surf) = &state.cursor_status {
         push_surface_tree_buffers(cursor_surf, &mut buffers);
+    }
+    if let Some((picture, _)) = state.drag_picture_on(render_geo) {
+        push_surface_tree_buffers(picture, &mut buffers);
     }
     if state.is_locked() {
         if let Some(ls) = state.lock_surfaces.get(&render_output.name()) {
@@ -1254,7 +1278,7 @@ fn collect_output_presentation_feedback(
                 ls.wl_surface(),
                 &mut feedback,
                 |_, _| Some(out_clone.clone()),
-                |surface, _| surface_presentation_feedback_flags_from_states(surface, render_states),
+                |surface, _| surface_presentation_feedback_flags_from_states(surface, None, render_states),
             );
         }
         return feedback;
@@ -1264,7 +1288,7 @@ fn collect_output_presentation_feedback(
             window.take_presentation_feedback(
                 &mut feedback,
                 |_, _| Some(out_clone.clone()),
-                |surface, _| surface_presentation_feedback_flags_from_states(surface, render_states),
+                |surface, _| surface_presentation_feedback_flags_from_states(surface, None, render_states),
             );
         }
     }
@@ -1273,7 +1297,7 @@ fn collect_output_presentation_feedback(
         layer.take_presentation_feedback(
             &mut feedback,
             |_, _| Some(out_clone.clone()),
-            |surface, _| surface_presentation_feedback_flags_from_states(surface, render_states),
+            |surface, _| surface_presentation_feedback_flags_from_states(surface, None, render_states),
         );
     }
     feedback
@@ -1332,6 +1356,7 @@ struct ActiveCrtc {
     pending_buffers: Vec<smithay::backend::renderer::utils::Buffer>,
     /// Whether new client/compositor damage arrived for this CRTC while it was waiting for `VBlank`.
     pending_redraw: bool,
+    signal: Signal,
     /// Consecutive frames the kernel refused (`queue_frame`/`render_frame` errors); reset by a good frame.
     failed_frames: u32,
     /// Last VRR state requested on this CRTC (prevents redundant KMS `use_vrr` calls and error spam).
@@ -1340,6 +1365,29 @@ struct ActiveCrtc {
     gamma_generation: u64,
     /// Whether this CRTC accepted hardware 16-bit gamma LUT programming via `drm.set_gamma`.
     hw_gamma_supported: bool,
+}
+
+/// What a monitor gets from its display controller.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Signal {
+    /// A picture.
+    On,
+    /// Nothing, so that it goes to sleep. The next frame turns the controller on again.
+    Off,
+}
+
+impl ActiveCrtc {
+    /// Stop the signal to the monitor. The last frame must have arrived (`waiting_vblank`).
+    fn turn_off(&mut self) {
+        self.pending_redraw = false;
+        if std::mem::replace(&mut self.signal, Signal::Off) == Signal::Off {
+            return;
+        }
+        self.pending_buffers.clear();
+        if let Err(err) = self.drm_output.with_compositor(DrmCompositor::clear) {
+            log_drm(&format!("{} could not be turned off: {err}", self.connector_name));
+        }
+    }
 }
 
 /// Apply the active Night Light gamma LUT (or reset to linear identity when cleared) on one DRM CRTC.
@@ -1557,7 +1605,7 @@ impl DrmRuntime {
                 rt.primary_render = Some((rn, gbm.clone(), formats.clone()));
             }
             let allocator = GbmAllocator::new(gbm.clone(), GbmBufferFlags::RENDERING | GbmBufferFlags::SCANOUT);
-            let exporter = GbmFramebufferExporter::new(gbm.clone(), Some(rn));
+            let exporter = GbmFramebufferExporter::new(gbm.clone(), rn.into());
             // Under software-renderer VM fallback (`vmwgfx` / 3D off), disable hardware cursor planes
             // and keep scanout buffers strictly linear so the cursor never turns invisible or corrupt.
             (rn, rn, sw_fallback, allocator, exporter, formats)
@@ -1590,7 +1638,7 @@ impl DrmRuntime {
                     target_formats
                 };
                 let allocator = GbmAllocator::new(gbm.clone(), GbmBufferFlags::RENDERING | GbmBufferFlags::SCANOUT);
-                let exporter = GbmFramebufferExporter::new(gbm.clone(), Some(node));
+                let exporter = GbmFramebufferExporter::new(gbm.clone(), node.into());
                 (primary_rn, node, true, allocator, exporter, formats)
             } else {
                 log_drm(&format!(
@@ -1615,7 +1663,7 @@ impl DrmRuntime {
                 // allocator to `Modifier::Linear` (NVIDIA's `gbm_bo_create_with_modifiers2` returns `EINVAL`
                 // when `GBM_BO_USE_LINEAR` is combined with an explicit modifiers list).
                 let allocator = GbmAllocator::new(primary_gbm, GbmBufferFlags::RENDERING);
-                let exporter = GbmFramebufferExporter::new(gbm.clone(), None);
+                let exporter = GbmFramebufferExporter::new(gbm.clone(), NodeFilter::None);
                 (primary_rn, primary_rn, true, allocator, exporter, formats)
             }
         } else {
@@ -2086,8 +2134,16 @@ impl DrmRuntime {
             }
             let mut gpu_resets: Vec<crtc::Handle> = Vec::new();
             for (crtc_handle, active) in &mut gpu.crtcs {
-                if active.waiting_vblank || state.protocols.is_output_powered_off(&active.output.name()) {
+                if active.waiting_vblank {
                     continue;
+                }
+                if state.protocols.is_output_powered_off(&active.output.name()) {
+                    active.turn_off();
+                    continue;
+                }
+                if std::mem::replace(&mut active.signal, Signal::On) == Signal::Off {
+                    active.pending_redraw = true;
+                    active.gamma_generation = u64::MAX; // not every driver keeps the colors over this
                 }
                 let prev_hw_gamma = active.hw_gamma_supported;
                 sync_crtc_gamma(gpu.output_manager.device(), *crtc_handle, active, state);
@@ -2249,7 +2305,7 @@ impl DrmRuntime {
                 window.send_frame(output, time, no_throttle, |_, _| Some(output.clone()));
             }
         }
-        if state.send_background_frames(output, time) {
+        if state.send_background_frames(output, time) | state.send_drag_picture_frame(output, time) {
             barrier_released = true;
         }
         let layer_map = layer_map_for_output(output);
@@ -2321,11 +2377,12 @@ impl DrmRuntime {
     fn activate(&mut self, state: &mut NeoDeskComp) {
         self.active = true;
         for gpu in self.devices.values_mut() {
-            let _ = gpu.output_manager.activate(true);
+            let _ = gpu.output_manager.lock().activate(true);
             // A connector plugged in while paused was never lit: give it a fresh chance now.
             gpu.failed_connectors.clear();
             for active in gpu.crtcs.values_mut() {
                 active.waiting_vblank = false;
+                active.signal = Signal::On;
                 active.gamma_generation = u64::MAX;
                 active.vblank_submitted_at = None;
                 active.vblank_timeouts = 0;
@@ -2339,6 +2396,7 @@ impl DrmRuntime {
             self.scan_connectors(dev_id, state);
         }
         self.sync_keyboard_leds(state, true);
+        state.notify_user_activity(); // somebody switched to this desktop
         state.needs_redraw = true;
     }
 }
@@ -2354,7 +2412,7 @@ struct DrmSources {
 /// Apply live pointer and touchpad preferences from [`crate::input_prefs::InputPreferences`] to one `libinput`
 /// device, logging any driver refusal instead of discarding errors.
 fn apply_pointer_prefs(device: &mut InputDevice, prefs: &crate::input_prefs::InputPreferences) {
-    let name = device.name().to_owned();
+    let name = device.name().into_owned();
     let is_touchpad = device.config_tap_finger_count() > 0;
     if is_touchpad {
         if let Err(err) = device.config_tap_set_enabled(prefs.tap_to_click) {
@@ -2415,7 +2473,7 @@ fn apply_pointer_prefs(device: &mut InputDevice, prefs: &crate::input_prefs::Inp
 
 /// Apply live drawing tablet / smart pencil orientation preferences to a `libinput` tablet device.
 fn apply_tablet_prefs(device: &mut InputDevice, prefs: &crate::input_prefs::InputPreferences) {
-    let name = device.name().to_owned();
+    let name = device.name().into_owned();
     if device.config_left_handed_is_available()
         && let Err(err) = device.config_left_handed_set(prefs.tablet_left_handed)
     {
@@ -2431,14 +2489,16 @@ fn input_device_added(runtime: &mut DrmRuntime, comp: &mut NeoDeskComp, device: 
         runtime.pointers.push(device.clone());
     }
     if device.has_capability(DeviceCapability::Touch) {
-        let touch =
-            crate::touch::TouchDevice { size_mm: device.size(), output_hint: device.output_name().map(str::to_owned) };
+        let touch = crate::touch::TouchDevice {
+            size_mm: device.size(),
+            output_hint: device.output_name().map(Cow::into_owned),
+        };
         comp.add_touch_device(smithay::backend::input::Device::id(device), touch);
     }
     if device.has_capability(DeviceCapability::TabletTool) {
         apply_tablet_prefs(device, &comp.input_prefs);
         runtime.tablets.push(device.clone());
-        comp.seat.tablet_seat().add_tablet::<NeoDeskComp>(&comp.display_handle, &TabletDescriptor::from(&*device));
+        comp.seat.tablet_seat().add_wp_tablet(&comp.display_handle, &TabletDescriptor::from(&*device));
     }
     if device.has_capability(DeviceCapability::Keyboard) {
         runtime.keyboards.push(device.clone());
@@ -2484,7 +2544,7 @@ fn register_drm_sources(
     let rt_udev = Rc::clone(runtime);
     event_loop
         .handle()
-        .insert_source(udev_backend, move |event, (), comp| match event {
+        .insert_source(udev_backend, move |event, _, comp| match event {
             UdevEvent::Added { device_id, path } => {
                 if let Err(err) = DrmRuntime::open_gpu(&rt_udev, device_id, &path, comp) {
                     log_drm(&format!("hotplugged DRM {} failed: {err}", path.display()));
@@ -2571,6 +2631,20 @@ pub const SESSION_USER_SERVICES: [&str; 5] = [
     "neodesk-warm.service",
     "neodesk-bar.service",
     "neodesk-indexer.service",
+    "neodesk-explorer.service",
+];
+
+/// What a compositor that ended without a logout leaves behind for the next session.
+///
+/// Its targets are still active, so that starting them again starts nothing of theirs, such as the apps that open at
+/// sign-in. Its services have no display and restart all the time, which uses up the starts that systemd allows them.
+const EARLIER_SESSION_UNITS: [&str; 7] = [
+    "neodesk-session.target",
+    "graphical-session.target",
+    "graphical-session-pre.target",
+    "xdg-desktop-autostart.target",
+    "neodesk-warm.service",
+    "neodesk-bar.service",
     "neodesk-explorer.service",
 ];
 
@@ -2661,6 +2735,15 @@ fn session_unit_commands(action: &'static str, units: &[&'static str]) -> Vec<Ve
     units.iter().map(|unit| vec!["--user", "--no-block", action, *unit]).collect()
 }
 
+/// The `systemctl` calls that bring up the session's services: first end what is left of an earlier session, and wait
+/// for that, then forget how often its services failed, then start each unit of this one.
+fn session_start_commands() -> Vec<Vec<&'static str>> {
+    let mut commands = vec![["--user", "stop"].into_iter().chain(EARLIER_SESSION_UNITS).collect()];
+    commands.push(vec!["--user", "reset-failed"]);
+    commands.extend(session_unit_commands("start", &SESSION_USER_SERVICES));
+    commands
+}
+
 /// True when an active proprietary NVIDIA DRM device is the host's primary/sole GPU
 /// (so VA-API NVDEC hardware video decoding can be enabled via `libva-nvidia-driver`
 /// without overriding Intel/AMD VA-API on hybrid laptops).
@@ -2707,13 +2790,12 @@ fn start_bare_metal_session_services(wayland_display: &str, control_socket: &Pat
     }
     export_env_pairs(&pairs);
 
-    // Start each session unit independently on a short-lived worker thread so one missing/failed
+    // Each unit is started on its own, on a short-lived worker thread, so one missing/failed
     // unit never prevents `neodesk-warm.service` (dock/wallpaper/overlays), `neodesk-bar.service`,
     // or `neodesk-explorer.service` from launching, and any systemd error is logged to the journal.
-    let commands = session_unit_commands("start", &SESSION_USER_SERVICES);
+    let commands = session_start_commands();
     let _ = std::thread::Builder::new().name("neodesk-session-start".to_owned()).spawn(move || {
         for args in commands {
-            let unit = args.last().copied().unwrap_or_default();
             let mut cmd = Command::new("systemctl");
             cmd.args(&args).stdin(Stdio::null()).stdout(Stdio::null());
             for (k, v) in &pairs {
@@ -2725,14 +2807,14 @@ fn start_bare_metal_session_services(wayland_display: &str, control_socket: &Pat
                     let stderr = String::from_utf8_lossy(&out.stderr);
                     let detail = stderr.trim();
                     let msg = if detail.is_empty() {
-                        format!("neodesk-comp: failed to start {unit}: {}\n", out.status)
+                        format!("neodesk-comp: systemctl {} failed: {}\n", args.join(" "), out.status)
                     } else {
-                        format!("neodesk-comp: failed to start {unit}: {detail}\n")
+                        format!("neodesk-comp: systemctl {} failed: {detail}\n", args.join(" "))
                     };
                     let _ = std::io::Write::write_all(&mut std::io::stderr(), msg.as_bytes());
                 }
                 Err(err) => {
-                    let msg = format!("neodesk-comp: could not run systemctl for {unit}: {err}\n");
+                    let msg = format!("neodesk-comp: could not run systemctl {}: {err}\n", args.join(" "));
                     let _ = std::io::Write::write_all(&mut std::io::stderr(), msg.as_bytes());
                 }
             }
@@ -2907,6 +2989,9 @@ pub fn run_drm(config: &CompConfig) -> Result<(), String> {
         let waiting_vblank = {
             let mut rt = runtime.borrow_mut();
             rt.apply_monitor_changes(&mut state);
+            if state.needs_redraw {
+                state.look_under_pointer();
+            }
             rt.render_all(&mut state);
             rt.any_waiting_vblank()
         };
@@ -3096,6 +3181,20 @@ mod tests {
         assert_eq!(cmds[0], vec!["--user", "--no-block", "start", "neodesk-session.target"]);
         assert_eq!(cmds[1], vec!["--user", "--no-block", "start", "neodesk-warm.service"]);
         assert_eq!(cmds[2], vec!["--user", "--no-block", "start", "neodesk-bar.service"]);
+    }
+
+    #[test]
+    fn a_session_after_a_crash_starts_from_nothing() {
+        let commands = session_start_commands();
+        let (stop, rest) = commands.split_first().expect("commands");
+        assert_eq!(stop[..2], ["--user", "stop"], "it waits for the stop, or a start would find the unit still active");
+        for unit in SESSION_USER_SERVICES.iter().filter(|unit| **unit != "neodesk-indexer.service") {
+            assert!(stop.contains(unit), "{unit} is left of the earlier session");
+        }
+        assert!(stop.contains(&"xdg-desktop-autostart.target"), "or no app opens at sign-in");
+        assert!(!stop.contains(&"neodesk-indexer.service"), "it needs no display and goes on");
+        assert_eq!(rest[0], ["--user", "reset-failed"], "systemd refuses a sixth start in ten seconds");
+        assert_eq!(rest[1..], session_unit_commands("start", &SESSION_USER_SERVICES));
     }
 
     #[test]

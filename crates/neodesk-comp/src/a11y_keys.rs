@@ -7,6 +7,9 @@
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
+use smithay::backend::input::InputTime;
+
+use crate::backend::later;
 use crate::input_prefs::InputPreferences;
 
 /// Standard Linux evdev modifier keycodes (before XKB's `+8` offset).
@@ -34,7 +37,7 @@ enum StickyState {
 #[derive(Debug, Clone, Copy)]
 struct PendingSlow {
     pressed_at: Instant,
-    time_msec: u32,
+    time: InputTime,
     delay: Duration,
 }
 
@@ -68,13 +71,13 @@ impl KeyboardA11yFilter {
         EVDEV_MODIFIERS.contains(&evdev)
     }
 
-    /// Filter one physical key transition `(xkb_keycode, pressed)` at `now` (`time_msec`).
+    /// Filter one physical key transition `(xkb_keycode, pressed)` at `now` (`time`).
     pub fn process(
         &mut self,
         xkb_keycode: u32,
         pressed: bool,
         now: Instant,
-        time_msec: u32,
+        time: InputTime,
         prefs: &InputPreferences,
     ) -> KeyFilterResult {
         if !prefs.bounce_keys && !prefs.slow_keys && !prefs.sticky_keys {
@@ -101,7 +104,7 @@ impl KeyboardA11yFilter {
         if prefs.slow_keys {
             let delay = Duration::from_millis(u64::from(prefs.slow_keys_delay_ms));
             if pressed {
-                self.pending_slow.insert(xkb_keycode, PendingSlow { pressed_at: now, time_msec, delay });
+                self.pending_slow.insert(xkb_keycode, PendingSlow { pressed_at: now, time, delay });
                 return KeyFilterResult { emit: Vec::new(), arm_slow_timer: Some(delay) };
             }
             if self.pending_slow.remove(&xkb_keycode).is_some() {
@@ -121,18 +124,17 @@ impl KeyboardA11yFilter {
         &mut self,
         now: Instant,
         prefs: &InputPreferences,
-    ) -> (Vec<(u32, bool, u32)>, Option<Duration>) {
+    ) -> (Vec<(u32, bool, InputTime)>, Option<Duration>) {
         if !prefs.slow_keys {
             self.pending_slow.clear();
             return (Vec::new(), None);
         }
-        let mut ready: Vec<(u32, u32)> = Vec::new();
+        let mut ready: Vec<(u32, InputTime)> = Vec::new();
         let mut next_wait: Option<Duration> = None;
         self.pending_slow.retain(|&kc, pending| {
             let elapsed = now.saturating_duration_since(pending.pressed_at);
             if elapsed >= pending.delay {
-                let delta = u32::try_from(elapsed.as_millis()).unwrap_or(0);
-                ready.push((kc, pending.time_msec.wrapping_add(delta)));
+                ready.push((kc, later(pending.time, elapsed)));
                 false
             } else {
                 let remaining = pending.delay.saturating_sub(elapsed);
@@ -231,23 +233,27 @@ mod tests {
     const XKB_LSHIFT: u32 = 42 + 8;
     const XKB_KEY_A: u32 = 30 + 8;
 
+    fn ms(time: u32) -> InputTime {
+        InputTime::from_millis(time)
+    }
+
     #[test]
     fn bounce_keys_suppresses_rapid_repress_and_accepts_deliberate_tap() {
         let mut filter = KeyboardA11yFilter::default();
         let prefs = InputPreferences { bounce_keys: true, bounce_keys_delay_ms: 250, ..InputPreferences::default() };
         let t0 = Instant::now();
 
-        assert_eq!(filter.process(XKB_KEY_A, true, t0, 0, &prefs).emit, vec![(XKB_KEY_A, true)]);
+        assert_eq!(filter.process(XKB_KEY_A, true, t0, ms(0), &prefs).emit, vec![(XKB_KEY_A, true)]);
         assert_eq!(
-            filter.process(XKB_KEY_A, false, t0 + Duration::from_millis(40), 40, &prefs).emit,
+            filter.process(XKB_KEY_A, false, t0 + Duration::from_millis(40), ms(40), &prefs).emit,
             vec![(XKB_KEY_A, false)]
         );
         // Accidental bounce 80 ms after release is dropped (both press and matching release).
-        assert_eq!(filter.process(XKB_KEY_A, true, t0 + Duration::from_millis(120), 120, &prefs).emit, Vec::new());
-        assert_eq!(filter.process(XKB_KEY_A, false, t0 + Duration::from_millis(150), 150, &prefs).emit, Vec::new());
+        assert_eq!(filter.process(XKB_KEY_A, true, t0 + Duration::from_millis(120), ms(120), &prefs).emit, Vec::new());
+        assert_eq!(filter.process(XKB_KEY_A, false, t0 + Duration::from_millis(150), ms(150), &prefs).emit, Vec::new());
         // Deliberate re-press 300 ms after release passes through.
         assert_eq!(
-            filter.process(XKB_KEY_A, true, t0 + Duration::from_millis(340), 340, &prefs).emit,
+            filter.process(XKB_KEY_A, true, t0 + Duration::from_millis(340), ms(340), &prefs).emit,
             vec![(XKB_KEY_A, true)]
         );
     }
@@ -258,26 +264,26 @@ mod tests {
         let prefs = InputPreferences { slow_keys: true, slow_keys_delay_ms: 300, ..InputPreferences::default() };
         let t0 = Instant::now();
 
-        let res = filter.process(XKB_KEY_A, true, t0, 10, &prefs);
+        let res = filter.process(XKB_KEY_A, true, t0, ms(10), &prefs);
         assert_eq!(res.emit, Vec::new());
         assert_eq!(res.arm_slow_timer, Some(Duration::from_millis(300)));
         // Brief tap released at 100 ms is silently discarded.
-        assert_eq!(filter.process(XKB_KEY_A, false, t0 + Duration::from_millis(100), 110, &prefs).emit, Vec::new());
+        assert_eq!(filter.process(XKB_KEY_A, false, t0 + Duration::from_millis(100), ms(110), &prefs).emit, Vec::new());
         let (emitted, next) = filter.poll_slow_keys(t0 + Duration::from_millis(400), &prefs);
         assert_eq!(emitted, Vec::new());
         assert!(next.is_none());
 
         // Held key fires cleanly after 300 ms and releases normally afterwards.
         let t1 = t0 + Duration::from_millis(500);
-        let _ = filter.process(XKB_KEY_A, true, t1, 500, &prefs);
+        let _ = filter.process(XKB_KEY_A, true, t1, ms(500), &prefs);
         let (early, remaining) = filter.poll_slow_keys(t1 + Duration::from_millis(100), &prefs);
         assert_eq!(early, Vec::new());
         assert_eq!(remaining, Some(Duration::from_millis(200)));
         let (accepted, next2) = filter.poll_slow_keys(t1 + Duration::from_millis(305), &prefs);
-        assert_eq!(accepted, vec![(XKB_KEY_A, true, 805)]);
+        assert_eq!(accepted, vec![(XKB_KEY_A, true, ms(805))]);
         assert!(next2.is_none());
         assert_eq!(
-            filter.process(XKB_KEY_A, false, t1 + Duration::from_millis(360), 860, &prefs).emit,
+            filter.process(XKB_KEY_A, false, t1 + Duration::from_millis(360), ms(860), &prefs).emit,
             vec![(XKB_KEY_A, false)]
         );
     }
@@ -289,23 +295,23 @@ mod tests {
         let t0 = Instant::now();
 
         // Single tap Shift: press forwarded, release suppressed (latched).
-        assert_eq!(filter.process(XKB_LSHIFT, true, t0, 0, &prefs).emit, vec![(XKB_LSHIFT, true)]);
-        assert_eq!(filter.process(XKB_LSHIFT, false, t0, 10, &prefs).emit, Vec::new());
+        assert_eq!(filter.process(XKB_LSHIFT, true, t0, ms(0), &prefs).emit, vec![(XKB_LSHIFT, true)]);
+        assert_eq!(filter.process(XKB_LSHIFT, false, t0, ms(10), &prefs).emit, Vec::new());
         // Next key 'a' sees Shift held, then automatically releases Shift after 'a' releases.
-        assert_eq!(filter.process(XKB_KEY_A, true, t0, 20, &prefs).emit, vec![(XKB_KEY_A, true)]);
+        assert_eq!(filter.process(XKB_KEY_A, true, t0, ms(20), &prefs).emit, vec![(XKB_KEY_A, true)]);
         assert_eq!(
-            filter.process(XKB_KEY_A, false, t0, 30, &prefs).emit,
+            filter.process(XKB_KEY_A, false, t0, ms(30), &prefs).emit,
             vec![(XKB_KEY_A, false), (XKB_LSHIFT, false)]
         );
 
         // Double tap Shift locks it across multiple keys until a 3rd tap unlocks it.
-        assert_eq!(filter.process(XKB_LSHIFT, true, t0, 40, &prefs).emit, vec![(XKB_LSHIFT, true)]);
-        assert_eq!(filter.process(XKB_LSHIFT, false, t0, 50, &prefs).emit, Vec::new());
-        assert_eq!(filter.process(XKB_LSHIFT, true, t0, 60, &prefs).emit, Vec::new());
-        assert_eq!(filter.process(XKB_LSHIFT, false, t0, 70, &prefs).emit, Vec::new());
-        assert_eq!(filter.process(XKB_KEY_A, true, t0, 80, &prefs).emit, vec![(XKB_KEY_A, true)]);
-        assert_eq!(filter.process(XKB_KEY_A, false, t0, 90, &prefs).emit, vec![(XKB_KEY_A, false)]);
+        assert_eq!(filter.process(XKB_LSHIFT, true, t0, ms(40), &prefs).emit, vec![(XKB_LSHIFT, true)]);
+        assert_eq!(filter.process(XKB_LSHIFT, false, t0, ms(50), &prefs).emit, Vec::new());
+        assert_eq!(filter.process(XKB_LSHIFT, true, t0, ms(60), &prefs).emit, Vec::new());
+        assert_eq!(filter.process(XKB_LSHIFT, false, t0, ms(70), &prefs).emit, Vec::new());
+        assert_eq!(filter.process(XKB_KEY_A, true, t0, ms(80), &prefs).emit, vec![(XKB_KEY_A, true)]);
+        assert_eq!(filter.process(XKB_KEY_A, false, t0, ms(90), &prefs).emit, vec![(XKB_KEY_A, false)]);
         // Third tap releases locked Shift.
-        assert_eq!(filter.process(XKB_LSHIFT, true, t0, 100, &prefs).emit, vec![(XKB_LSHIFT, false)]);
+        assert_eq!(filter.process(XKB_LSHIFT, true, t0, ms(100), &prefs).emit, vec![(XKB_LSHIFT, false)]);
     }
 }

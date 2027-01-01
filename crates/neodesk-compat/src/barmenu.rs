@@ -1083,6 +1083,9 @@ pub fn attach_to_bar_menu(app: &gtk::Application, dirs: &XdgDirs, session: BarMe
             if st.restore_game_mode() {
                 set_compositor_game_mode(false);
             }
+            if let BarMenuSession::Windows { manifest, .. } = &st.session {
+                crate::open_files::refresh_later(&manifest.app_id); // it may have registered types in its settings
+            }
             hold_guard.borrow_mut().take();
             if app_exit.windows().is_empty() {
                 app_exit.quit();

@@ -366,8 +366,13 @@ pub fn build_slate_overlay_css() -> String {
     let look = AppearanceConfig::default();
     let blur = u32::try_from(look.glass_blur).unwrap_or(DEFAULT_BLUR_PX);
     let radius = u32::try_from(look.corner_radius).unwrap_or(DEFAULT_RADIUS_PX);
-    let theme_css =
-        model::builtin("slate").map_or_default(|slate| neodesk_css::render(&slate, look.glass_opacity, blur, radius));
+    let theme_css = model::builtin("slate").map_or_default(|slate| {
+        format!(
+            "{}\n{}",
+            neodesk_css::render(&slate, look.glass_opacity, blur, radius),
+            neodesk_css::render_tooltip_css(&slate)
+        )
+    });
     format!("{theme_css}\n{OVERLAY_CSS}")
 }
 

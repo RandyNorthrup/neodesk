@@ -1074,7 +1074,7 @@ impl SecondaryStrip {
         let button =
             gtk4::Button::builder().child(&row).css_classes(["strip-pill"]).tooltip_text("Open File Explorer").build();
         button.update_property(&[gtk4::accessible::Property::Label("Storage")]);
-        button.connect_clicked(|_| spawn_cmd(&["neodesk-explorer"]));
+        button.connect_clicked(|_| spawn_cmd(&["neodesk-explorer", "--open"]));
         StorageWidgets { button, label, fraction, meter }
     }
 

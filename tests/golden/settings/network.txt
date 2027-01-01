@@ -3,9 +3,9 @@ BASIC
  Current connection
   Info 'Active network'
   Info 'IP & DNS'
-  Choice 'Network profile' — Controls firewalld zone: Public finds printers and hides shared files; Private allows home sharing
-    · 'public': Public (Untrusted — hides shared files)
-    · 'home': Private (Home / Work — trusted LAN)
+  Choice 'Network profile' — Public: finds printers and hides shared files. Private: allows file and home sharing
+    · 'public': Public
+    · 'home': Private
   Info 'Wi-Fi password'
   Action 'Show Wi-Fi password' — Shows or hides the current Wi-Fi network's passphrase above (use the bar Wi-Fi menu for a scannable QR code) destructive=False
   Action 'Copy Wi-Fi password' — Copies the current Wi-Fi network's passphrase to the clipboard destructive=False
@@ -33,7 +33,7 @@ BASIC
     · Office | Not connected · OpenVPN | network-vpn-symbolic | Connect, Remove (danger)
   Text 'Import a VPN file' — OpenVPN (.ovpn), WireGuard (.conf), or Cisco (.pcf) — click Browse… or enter a path placeholder='~/Downloads/office.ovpn'
   Choice 'Add a VPN connection' — Guided setup for WireGuard, OpenVPN, IKEv2, L2TP/IPsec, Cisco AnyConnect, GlobalProtect, Pulse, Fortinet, VPNC & PPTP
-    · '': Choose a VPN type to set up manually
+    · '': Choose a VPN type
     · 'wireguard': WireGuard (modern, fast)
     · 'openvpn': OpenVPN
     · 'ikev2': IKEv2 / IPsec (strongSwan)
@@ -44,23 +44,23 @@ BASIC
     · 'openconnect-fortinet': Fortinet FortiGate SSL VPN
     · 'vpnc': Cisco IPsec (VPNC)
     · 'pptp': PPTP (legacy)
-  Group 'VPN setup' empty='Pick a VPN type above or import a profile file to get started'
+  Group 'VPN setup' empty=''
  Internet sharing
   Rows 'Active shared connections' empty='Not sharing Internet'
   Choice 'Share Internet over' — Share your active Internet connection via another Wi-Fi card, Thunderbolt PC-to-PC cable, USB / USB-C adapter, Ethernet NIC, or Bluetooth tethering
-    · '': Choose an adapter to share Internet
+    · '': Choose an adapter
     · 'wifi:wlan0': Wi-Fi Hotspot — wlan0
     · 'thunderbolt:thunderbolt0': Thunderbolt PC-to-PC — thunderbolt0
     · 'usb:enp66s0u2u4': USB / USB-C Connection — enp66s0u2u4
     · 'ethernet:eth0': Ethernet NIC — eth0
     · 'bluetooth:hci0': Bluetooth Tethering (PAN) — hci0
-  Group 'Sharing options' empty='Choose an adapter above to set security, privacy & access levels and start sharing'
+  Group 'Sharing options' empty=''
   Choice 'Hotspot profiles' — Save & call reusable profiles (Guest with limits & isolation, Private with full permissions & max speed, or create new custom profiles)
-    · '': Choose a hotspot profile to edit or start
+    · '': Choose a profile
     · 'guest': Guest — Isolated · Client isolation · 25M↓/10M↑ · Max 5 devices · 120m limit
     · 'private': Private — Full access · 2.4 GHz · Unlimited speed
     · '__new__': + Create new hotspot profile…
-  Group 'Hotspot profile settings' empty='Select Guest, Private, or + Create new hotspot profile… above to customize limits & thresholds'
+  Group 'Hotspot profile settings' empty=''
  Login pages
   Action 'Open the Wi-Fi login page' — For hotel, café and airport networks that ask you to sign in destructive=False
 ADVANCED
@@ -84,10 +84,10 @@ ADVANCED
     · 'unknown': Decide automatically
     · 'yes': Metered
     · 'no': Not metered
-  Choice 'Network profile (firewall)' — Assigns a firewalld zone whenever this network connects
+  Choice 'Network profile (firewall)' — Public: finds printers and hides shared files. Private: allows file and home sharing
     · '': Default (Public)
-    · 'public': Public (Untrusted)
-    · 'home': Private (Home / Work)
+    · 'public': Public
+    · 'home': Private
   Choice 'Wi-Fi hardware address' — A random address makes this computer harder to track between networks
     · '': NetworkManager's default
     · 'permanent': The adapter's own

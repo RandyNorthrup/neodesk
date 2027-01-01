@@ -12,6 +12,7 @@ pub mod a11y_keys;
 pub mod backend;
 pub mod blur;
 pub mod capture_render;
+pub mod closing;
 pub mod cursor;
 pub mod decor;
 pub mod drm;
@@ -19,14 +20,20 @@ pub mod effects;
 #[cfg(test)]
 mod gpu_test;
 pub mod handlers;
+mod hover;
 pub mod input_prefs;
 pub mod ipc;
 pub mod layout;
+mod menus;
 pub mod protocols;
+mod screens_off;
 pub mod smooth_scroll;
 pub mod state;
 pub mod stop_signals;
+pub mod switching;
 pub mod touch;
+pub mod virtual_keyboard;
+pub mod x11_active;
 pub mod xwayland;
 
 use std::path::PathBuf;

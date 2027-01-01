@@ -19,15 +19,28 @@ use std::process::{Child, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use neodesk_core::compositor::neodesk::{Event, NeoDeskComp, Reply, Request};
+use neodesk_core::compositor::neodesk::{Event, NeoDeskComp, Reply, Request, WireIdleInhibitor};
 use neodesk_core::compositor::{Backend, Mode, MonitorConfig};
+use smithay::reexports::x11rb::connection::Connection as _;
+use smithay::reexports::x11rb::protocol::xproto::{
+    AtomEnum, ChangeGCAux, ClientMessageEvent, ConnectionExt as _, CreateGCAux, CreateWindowAux, EventMask, PropMode,
+    Rectangle as X11Rectangle, WindowClass,
+};
+use smithay::reexports::x11rb::rust_connection::RustConnection;
+use smithay::reexports::x11rb::wrapper::ConnectionExt as _;
+use wayland_client::globals::{GlobalListContents, registry_queue_init};
 use wayland_client::protocol::{
-    wl_buffer, wl_compositor, wl_keyboard, wl_output, wl_pointer, wl_region, wl_registry, wl_seat, wl_shm, wl_shm_pool,
-    wl_surface,
+    wl_buffer, wl_callback, wl_compositor, wl_data_device, wl_data_device_manager, wl_data_offer, wl_data_source,
+    wl_keyboard, wl_output, wl_pointer, wl_region, wl_registry, wl_seat, wl_shm, wl_shm_pool, wl_subcompositor,
+    wl_subsurface, wl_surface,
 };
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle};
 use wayland_protocols::ext::foreign_toplevel_list::v1::client::{
     ext_foreign_toplevel_handle_v1::ExtForeignToplevelHandleV1, ext_foreign_toplevel_list_v1::ExtForeignToplevelListV1,
+};
+use wayland_protocols::ext::idle_notify::v1::client::{
+    ext_idle_notification_v1::{self, ExtIdleNotificationV1},
+    ext_idle_notifier_v1::ExtIdleNotifierV1,
 };
 use wayland_protocols::ext::image_capture_source::v1::client::{
     ext_foreign_toplevel_image_capture_source_manager_v1::ExtForeignToplevelImageCaptureSourceManagerV1,
@@ -44,13 +57,21 @@ use wayland_protocols::ext::session_lock::v1::client::{
 use wayland_protocols::wp::alpha_modifier::v1::client::{wp_alpha_modifier_surface_v1, wp_alpha_modifier_v1};
 use wayland_protocols::wp::fifo::v1::client::{wp_fifo_manager_v1, wp_fifo_v1};
 use wayland_protocols::wp::fractional_scale::v1::client::{wp_fractional_scale_manager_v1, wp_fractional_scale_v1};
+use wayland_protocols::wp::idle_inhibit::zv1::client::{
+    zwp_idle_inhibit_manager_v1::ZwpIdleInhibitManagerV1, zwp_idle_inhibitor_v1::ZwpIdleInhibitorV1,
+};
 use wayland_protocols::wp::security_context::v1::client::{wp_security_context_manager_v1, wp_security_context_v1};
 use wayland_protocols::xdg::activation::v1::client::{xdg_activation_token_v1, xdg_activation_v1};
+use wayland_protocols::xdg::dialog::v1::client::{xdg_dialog_v1, xdg_wm_dialog_v1};
 use wayland_protocols::xdg::shell::client::{xdg_popup, xdg_positioner, xdg_surface, xdg_toplevel, xdg_wm_base};
 use wayland_protocols::xdg::system_bell::v1::client::xdg_system_bell_v1;
 use wayland_protocols::xdg::toplevel_icon::v1::client::{xdg_toplevel_icon_manager_v1, xdg_toplevel_icon_v1};
 use wayland_protocols::xdg::toplevel_tag::v1::client::xdg_toplevel_tag_manager_v1;
 use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_layer_surface_v1};
+use wayland_protocols_wlr::output_power_management::v1::client::{
+    zwlr_output_power_manager_v1::ZwlrOutputPowerManagerV1,
+    zwlr_output_power_v1::{self, ZwlrOutputPowerV1},
+};
 use wayland_protocols_wlr::screencopy::v1::client::{
     zwlr_screencopy_frame_v1::{self, ZwlrScreencopyFrameV1},
     zwlr_screencopy_manager_v1::ZwlrScreencopyManagerV1,
@@ -102,6 +123,19 @@ fn spawn_headless_with(
     scale: &str,
     extra: &[&str],
 ) -> Result<(CompGuard, PathBuf, PathBuf), Box<dyn Error>> {
+    spawn_headless_in(runtime, config_home, state_home, wayland_name, scale, extra, &[])
+}
+
+/// [`spawn_headless_with`] with more environment variables.
+fn spawn_headless_in(
+    runtime: &Path,
+    config_home: &Path,
+    state_home: &Path,
+    wayland_name: &str,
+    scale: &str,
+    extra: &[&str],
+    environment: &[(&str, &str)],
+) -> Result<(CompGuard, PathBuf, PathBuf), Box<dyn Error>> {
     std::fs::create_dir_all(runtime)?;
     std::fs::create_dir_all(config_home)?;
     std::fs::create_dir_all(state_home)?;
@@ -132,6 +166,7 @@ fn spawn_headless_with(
         .env_remove("WAYLAND_DISPLAY")
         .env_remove("DISPLAY")
         .env_remove("HYPRLAND_INSTANCE_SIGNATURE")
+        .envs(environment.iter().copied())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()?;
@@ -219,6 +254,7 @@ fn headless_compositor_serves_backend_events_shortcuts_and_cleans_up_sockets() -
         initial_class: String::new(),
         title: String::new(),
         workspace: "1".to_owned(),
+        blocked: false,
     };
     assert!(client.focus_window(&missing_win).is_err());
     assert!(client.minimise_window(&missing_win).is_err());
@@ -235,11 +271,14 @@ fn headless_compositor_serves_backend_events_shortcuts_and_cleans_up_sockets() -
 #[derive(Default)]
 struct ProtoClient {
     compositor: Option<wl_compositor::WlCompositor>,
+    subcompositor: Option<wl_subcompositor::WlSubcompositor>,
     shm: Option<wl_shm::WlShm>,
     output: Option<wl_output::WlOutput>,
     seat: Option<wl_seat::WlSeat>,
     xdg_wm_base: Option<xdg_wm_base::XdgWmBase>,
+    layer_shell: Option<zwlr_layer_shell_v1::ZwlrLayerShellV1>,
     activation: Option<xdg_activation_v1::XdgActivationV1>,
+    dialogs: Option<xdg_wm_dialog_v1::XdgWmDialogV1>,
     lock_mgr: Option<ext_session_lock_manager_v1::ExtSessionLockManagerV1>,
     fifo_mgr: Option<wp_fifo_manager_v1::WpFifoManagerV1>,
     alpha_mgr: Option<wp_alpha_modifier_v1::WpAlphaModifierV1>,
@@ -247,15 +286,42 @@ struct ProtoClient {
     system_bell: Option<xdg_system_bell_v1::XdgSystemBellV1>,
     toplevel_icon_mgr: Option<xdg_toplevel_icon_manager_v1::XdgToplevelIconManagerV1>,
     toplevel_tag_mgr: Option<xdg_toplevel_tag_manager_v1::XdgToplevelTagManagerV1>,
+    idle_inhibit_mgr: Option<ZwpIdleInhibitManagerV1>,
+    idle_notifier: Option<ExtIdleNotifierV1>,
+    idle_idled: usize,
+    idle_resumed: usize,
     advertised_globals: Vec<String>,
     last_activation_token: Option<String>,
     configure_count: u32,
     last_configure_size: (i32, i32),
     last_configure_states: Vec<u32>,
+    active_toplevels: std::collections::HashSet<wayland_client::backend::ObjectId>,
     close_count: u32,
     locked_count: u32,
     lock_surface_configure_count: u32,
     keyboard_enter_count: u32,
+    /// The surface that has the keyboard.
+    keyboard_focus: Option<wayland_client::backend::ObjectId>,
+}
+
+impl Dispatch<wl_keyboard::WlKeyboard, ()> for ProtoClient {
+    fn event(
+        state: &mut Self,
+        _: &wl_keyboard::WlKeyboard,
+        event: wl_keyboard::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_keyboard::Event::Enter { surface, .. } => {
+                state.keyboard_enter_count += 1;
+                state.keyboard_focus = Some(surface.id());
+            }
+            wl_keyboard::Event::Leave { .. } => state.keyboard_focus = None,
+            _ => {}
+        }
+    }
 }
 
 impl Dispatch<wl_registry::WlRegistry, ()> for ProtoClient {
@@ -271,11 +337,14 @@ impl Dispatch<wl_registry::WlRegistry, ()> for ProtoClient {
             state.advertised_globals.push(interface.clone());
             match interface.as_str() {
                 "wl_compositor" => state.compositor = Some(registry.bind(name, version.min(5), qh, ())),
+                "wl_subcompositor" => state.subcompositor = Some(registry.bind(name, 1, qh, ())),
                 "wl_output" => state.output = Some(registry.bind(name, version.min(4), qh, ())),
                 "wl_seat" => state.seat = Some(registry.bind(name, version.min(7), qh, ())),
                 "wl_shm" => state.shm = Some(registry.bind(name, 1, qh, ())),
                 "xdg_wm_base" => state.xdg_wm_base = Some(registry.bind(name, version.min(5), qh, ())),
+                "zwlr_layer_shell_v1" => state.layer_shell = Some(registry.bind(name, version.min(4), qh, ())),
                 "xdg_activation_v1" => state.activation = Some(registry.bind(name, 1, qh, ())),
+                "xdg_wm_dialog_v1" => state.dialogs = Some(registry.bind(name, 1, qh, ())),
                 "ext_session_lock_manager_v1" => state.lock_mgr = Some(registry.bind(name, 1, qh, ())),
                 "wp_fifo_manager_v1" => state.fifo_mgr = Some(registry.bind(name, 1, qh, ())),
                 "wp_alpha_modifier_v1" => state.alpha_mgr = Some(registry.bind(name, 1, qh, ())),
@@ -283,6 +352,8 @@ impl Dispatch<wl_registry::WlRegistry, ()> for ProtoClient {
                 "xdg_system_bell_v1" => state.system_bell = Some(registry.bind(name, 1, qh, ())),
                 "xdg_toplevel_icon_manager_v1" => state.toplevel_icon_mgr = Some(registry.bind(name, 1, qh, ())),
                 "xdg_toplevel_tag_manager_v1" => state.toplevel_tag_mgr = Some(registry.bind(name, 1, qh, ())),
+                "zwp_idle_inhibit_manager_v1" => state.idle_inhibit_mgr = Some(registry.bind(name, 1, qh, ())),
+                "ext_idle_notifier_v1" => state.idle_notifier = Some(registry.bind(name, 1, qh, ())),
                 _ => {}
             }
         }
@@ -506,7 +577,7 @@ impl Dispatch<xdg_surface::XdgSurface, ()> for ProtoClient {
 impl Dispatch<xdg_toplevel::XdgToplevel, ()> for ProtoClient {
     fn event(
         state: &mut Self,
-        _: &xdg_toplevel::XdgToplevel,
+        toplevel: &xdg_toplevel::XdgToplevel,
         event: xdg_toplevel::Event,
         (): &(),
         _: &Connection,
@@ -517,6 +588,11 @@ impl Dispatch<xdg_toplevel::XdgToplevel, ()> for ProtoClient {
                 state.last_configure_size = (width, height);
                 state.last_configure_states =
                     states.as_chunks::<4>().0.iter().copied().map(u32::from_ne_bytes).collect();
+                if state.last_configure_states.contains(&u32::from(xdg_toplevel::State::Activated)) {
+                    state.active_toplevels.insert(toplevel.id());
+                } else {
+                    state.active_toplevels.remove(&toplevel.id());
+                }
             }
             xdg_toplevel::Event::Close => {
                 state.close_count += 1;
@@ -669,7 +745,7 @@ fn xdg_toplevel_maps_minimises_restores_moves_and_receives_close() -> TestResult
 /// One mapped test window and the protocol objects that keep it alive.
 struct TestWindow {
     surface: wl_surface::WlSurface,
-    _xdg_surface: xdg_surface::XdgSurface,
+    xdg_surface: xdg_surface::XdgSurface,
     toplevel: xdg_toplevel::XdgToplevel,
     buffer: wl_buffer::WlBuffer,
     _file: std::fs::File,
@@ -715,25 +791,14 @@ fn map_test_surface(
     surface.attach(Some(&buffer), 0, 0);
     surface.commit();
     queue.roundtrip(proto)?;
-    Ok(TestWindow { surface, _xdg_surface: xdg_surface, toplevel, buffer, _file: file })
+    Ok(TestWindow { surface, xdg_surface, toplevel, buffer, _file: file })
 }
 
 wayland_client::delegate_noop!(ProtoClient: ignore wl_region::WlRegion);
-
-impl Dispatch<wl_keyboard::WlKeyboard, ()> for ProtoClient {
-    fn event(
-        state: &mut Self,
-        _: &wl_keyboard::WlKeyboard,
-        event: wl_keyboard::Event,
-        (): &(),
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        if let wl_keyboard::Event::Enter { .. } = event {
-            state.keyboard_enter_count += 1;
-        }
-    }
-}
+wayland_client::delegate_noop!(ProtoClient: ignore xdg_wm_dialog_v1::XdgWmDialogV1);
+wayland_client::delegate_noop!(ProtoClient: ignore xdg_dialog_v1::XdgDialogV1);
+wayland_client::delegate_noop!(SmoothScrollClient: ignore xdg_wm_dialog_v1::XdgWmDialogV1);
+wayland_client::delegate_noop!(SmoothScrollClient: ignore xdg_dialog_v1::XdgDialogV1);
 
 /// An app that ends while it has the keyboard, with its window destroyed before its surface and its keyboard (`#345`).
 ///
@@ -795,6 +860,122 @@ fn shown_workspaces(client: &NeoDeskComp) -> Result<Vec<(String, String)>, Box<d
     let mut shown: Vec<(String, String)> = list.into_iter().filter(|w| w.active).map(|w| (w.monitor, w.name)).collect();
     shown.sort();
     Ok(shown)
+}
+
+#[test]
+fn a_window_minimises_when_its_app_asks_and_comes_back_with_its_dialogs() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let runtime = tmp.path().join("run");
+    let name = "wayland-neodesk-minimise";
+    let (mut guard, control, _) =
+        spawn_headless(&runtime, &tmp.path().join("config"), &tmp.path().join("state"), name, "1")?;
+    let client = NeoDeskComp::new(&control);
+    let conn = Connection::from_socket(UnixStream::connect(runtime.join(name))?)?;
+    let mut queue = conn.new_event_queue::<ProtoClient>();
+    let qh = queue.handle();
+    let _registry = conn.display().get_registry(&qh, ());
+    let mut proto = ProtoClient::default();
+    queue.roundtrip(&mut proto)?;
+    let places = || -> Result<Vec<(String, String)>, Box<dyn Error>> {
+        let mut places: Vec<_> = client.windows()?.into_iter().map(|w| (w.title, w.workspace)).collect();
+        places.sort();
+        Ok(places)
+    };
+    let at = |editor: &str, dialog: &str, player: &str| {
+        [("dialog", dialog), ("editor", editor), ("player", player)].map(|(a, b)| (a.to_owned(), b.to_owned())).to_vec()
+    };
+    let away = neodesk_core::compositor::MINIMISED_WORKSPACE;
+
+    let editor = map_test_window(&mut proto, &mut queue, &qh, "editor")?;
+    let player = map_test_window(&mut proto, &mut queue, &qh, "player")?;
+    let dialog = map_test_window(&mut proto, &mut queue, &qh, "dialog")?;
+    dialog.toplevel.set_parent(Some(&editor.toplevel));
+    queue.roundtrip(&mut proto)?;
+    assert_eq!(places()?, at("1", "1", "1"));
+    assert_eq!(proto.active_toplevels, [dialog.toplevel.id()].into());
+    let beside_editor = frame_of(&client, "player")?;
+
+    editor.toplevel.set_minimized();
+    queue.roundtrip(&mut proto)?;
+    assert_eq!(places()?, at(away, away, "1"), "its dialog goes with it");
+    assert_ne!(frame_of(&client, "player")?, beside_editor, "the other window gets the place");
+    queue.roundtrip(&mut proto)?;
+    // Wine takes "active" as the sign that its window is no longer minimised.
+    assert_eq!(proto.active_toplevels, [player.toplevel.id()].into(), "a minimised window is not active");
+
+    let editor_window = client.windows()?.into_iter().find(|w| w.title == "editor").ok_or("no window")?;
+    client.restore_window(&editor_window)?;
+    queue.roundtrip(&mut proto)?;
+    assert_eq!(places()?, at("1", "1", "1"), "its dialog comes back with it");
+    assert_eq!(proto.active_toplevels, [dialog.toplevel.id()].into(), "and has the keyboard, as before");
+
+    // A game asks when it loses the keyboard. With its workspace out of sight, it is to come back with the workspace.
+    client.switch_workspace("2")?;
+    queue.roundtrip(&mut proto)?;
+    assert_eq!(proto.active_toplevels, [].into(), "nothing is active on an empty workspace");
+    player.toplevel.set_minimized();
+    queue.roundtrip(&mut proto)?;
+    assert_eq!(places()?, at("1", "1", "1"));
+    client.switch_workspace("1")?;
+    queue.roundtrip(&mut proto)?;
+    assert_eq!(proto.active_toplevels, [dialog.toplevel.id()].into());
+
+    // The same goes for the lock screen.
+    let lock = proto.lock_mgr.as_ref().ok_or("missing ext_session_lock_manager_v1")?.lock(&qh, ());
+    queue.roundtrip(&mut proto)?;
+    queue.roundtrip(&mut proto)?;
+    assert_eq!(proto.active_toplevels, [].into(), "nothing is active behind the lock screen");
+    player.toplevel.set_minimized();
+    queue.roundtrip(&mut proto)?;
+    assert_eq!(places()?, at("1", "1", "1"));
+    lock.unlock_and_destroy();
+    queue.roundtrip(&mut proto)?;
+    queue.roundtrip(&mut proto)?;
+    assert_eq!(proto.active_toplevels, [dialog.toplevel.id()].into());
+
+    // A message that doesn't say which window it belongs to: a window of the same app with a fixed size.
+    let notice = map_test_window(&mut proto, &mut queue, &qh, "notice")?;
+    notice.toplevel.set_min_size(160, 60);
+    notice.toplevel.set_max_size(160, 60);
+    notice.surface.commit();
+    queue.roundtrip(&mut proto)?;
+    for (ask, expected) in [(true, away), (false, "1")] {
+        if ask {
+            editor.toplevel.set_minimized();
+        } else {
+            client.restore_window(&editor_window)?;
+        }
+        queue.roundtrip(&mut proto)?;
+        let mut all = at(expected, expected, "1");
+        all.insert(2, ("notice".to_owned(), expected.to_owned()));
+        assert_eq!(places()?, all);
+    }
+    queue.roundtrip(&mut proto)?;
+    assert_eq!(proto.active_toplevels, [notice.toplevel.id()].into(), "it had the keyboard last");
+    // The app takes the message away meanwhile.
+    editor.toplevel.set_minimized();
+    queue.roundtrip(&mut proto)?;
+    notice.surface.attach(None, 0, 0);
+    notice.surface.commit();
+    queue.roundtrip(&mut proto)?;
+    client.restore_window(&editor_window)?;
+    queue.roundtrip(&mut proto)?;
+    assert_eq!(proto.active_toplevels, [dialog.toplevel.id()].into(), "a window that isn't there gets no keyboard");
+    proto.active_toplevels.clear();
+    notice.toplevel.destroy();
+    queue.roundtrip(&mut proto)?;
+
+    for window in [&player, &editor] {
+        window.toplevel.set_minimized();
+    }
+    queue.roundtrip(&mut proto)?;
+    assert_eq!(places()?, at(away, away, away));
+    queue.roundtrip(&mut proto)?;
+    assert_eq!(proto.active_toplevels, [].into(), "nothing is left to be active");
+
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
 }
 
 #[test]
@@ -1329,6 +1510,55 @@ impl Dispatch<wl_registry::WlRegistry, ()> for GlobalCollector {
     }
 }
 
+impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for GlobalCollector {
+    fn event(
+        _: &mut Self,
+        _: &wl_registry::WlRegistry,
+        _: wl_registry::Event,
+        _: &GlobalListContents,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+/// The memory process `pid` has written to, in kB.
+fn allocated_kb(pid: u32) -> Result<u64, Box<dyn Error>> {
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status"))?;
+    let size = status.lines().find_map(|line| line.strip_prefix("RssAnon:")).ok_or("no RssAnon")?;
+    Ok(size.trim().trim_end_matches(" kB").parse()?)
+}
+
+/// Mesa asks for a new list of protocols every time it looks at a window, and gives it back through `wl_fixes`.
+#[test]
+fn lists_of_protocols_that_are_given_back_leave_no_memory_behind() -> TestResult {
+    const LISTS: u32 = 4000;
+    const KEPT_KB: u64 = 4096; // 4000 lists that stay are 14 MB
+    let tmp = tempfile::tempdir()?;
+    let runtime = tmp.path().join("run");
+    let wayland_name = "wayland-neodesk-registries";
+    let (mut guard, control_sock, _) =
+        spawn_headless(&runtime, &tmp.path().join("config"), &tmp.path().join("state"), wayland_name, "1")?;
+    let conn = Connection::from_socket(UnixStream::connect(runtime.join(wayland_name))?)?;
+    let take_and_give_back = |lists: u32| -> TestResult {
+        for _ in 0..lists {
+            registry_queue_init::<GlobalCollector>(&conn)?.0.destroy();
+        }
+        conn.roundtrip()?;
+        Ok(())
+    };
+
+    take_and_give_back(LISTS / 10)?; // what the compositor allocates once
+    let before = allocated_kb(guard.child.id())?;
+    take_and_give_back(LISTS)?;
+    let grown = allocated_kb(guard.child.id())?.saturating_sub(before);
+    assert!(grown < KEPT_KB, "{LISTS} lists of protocols left {grown} kB in the compositor");
+
+    NeoDeskComp::new(&control_sock).exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}
+
 #[test]
 fn advertises_complete_desktop_and_gaming_wayland_protocols() -> TestResult {
     let tmp = tempfile::tempdir()?;
@@ -1373,6 +1603,7 @@ fn advertises_complete_desktop_and_gaming_wayland_protocols() -> TestResult {
         "wp_presentation",
         "wp_viewporter",
         "wp_single_pixel_buffer_manager_v1",
+        "wl_fixes",
         "zwlr_screencopy_manager_v1",
         "zwlr_output_manager_v1",
         "zwlr_output_power_manager_v1",
@@ -1567,6 +1798,17 @@ fn wlr_layer_shell_sends_initial_configure_to_wallpaper_and_bar() -> TestResult 
         lc.configures
     );
 
+    // 3. A monitor that is turned, or gets another scale, gives both their new size at once, without a commit of
+    // theirs.
+    lc.configures.clear();
+    client.configure_monitor(&headless_1(|m| m.transform = Some(1)))?;
+    queue.roundtrip(&mut lc)?;
+    assert_eq!(lc.configures, [(800, 30), (800, 1280)], "turned by 90 degrees");
+    lc.configures.clear();
+    client.configure_monitor(&headless_1(|m| (m.transform, m.scale) = (Some(0), Some(2.0))))?;
+    queue.roundtrip(&mut lc)?;
+    assert_eq!(lc.configures, [(640, 30), (640, 400)], "upright again, at 200 percent");
+
     bar_layer.destroy();
     bar_surf.destroy();
     wp_layer.destroy();
@@ -1576,6 +1818,23 @@ fn wlr_layer_shell_sends_initial_configure_to_wallpaper_and_bar() -> TestResult 
     client.exit_session()?;
     assert!(guard.child.wait()?.success());
     Ok(())
+}
+
+/// A change of the first headless monitor.
+fn headless_1(change: impl FnOnce(&mut MonitorConfig)) -> MonitorConfig {
+    let mut config = MonitorConfig {
+        name: "HEADLESS-1".to_owned(),
+        enabled: true,
+        mode: None,
+        position: None,
+        scale: None,
+        transform: None,
+        vrr: None,
+        mirror_of: None,
+        primary: None,
+    };
+    change(&mut config);
+    config
 }
 
 #[derive(Default)]
@@ -2387,6 +2646,100 @@ fn screencopy_captures_whole_output_and_regions_on_idle_screen() -> TestResult {
     Ok(())
 }
 
+/// Where the point `(x, y)` of the upright picture (`width` x `height`) is on the panel of a monitor that is turned
+/// by `transform` (a `wl_output` number): counterclockwise, mirrored left to right before that from 4 on.
+fn on_the_panel(transform: i64, (x, y): (i32, i32), (width, height): (i32, i32)) -> (i32, i32) {
+    let (right, below) = (width - 1 - x, height - 1 - y);
+    match transform {
+        1 => (y, right),
+        2 => (right, below),
+        3 => (below, x),
+        4 => (right, y),
+        5 => (y, x),
+        6 => (x, below),
+        7 => (below, right),
+        _ => (x, y),
+    }
+}
+
+#[test]
+fn screencopy_of_a_turned_monitor_is_complete_and_turned_with_it() -> TestResult {
+    use std::os::fd::AsFd as _;
+    use std::os::unix::fs::FileExt as _;
+
+    const GREEN: [u8; 4] = [0x30, 0xc0, 0x20, 0xff]; // blue, green, red
+    const MODE: (i32, i32) = (1280, 800);
+
+    let tmp = tempfile::tempdir()?;
+    let (runtime, config_home, state_home) =
+        (tmp.path().join("run"), tmp.path().join("config"), tmp.path().join("state"));
+    let wayland_name = "wayland-neodesk-screencopy-turned";
+    let (mut guard, control_sock, _) = spawn_headless(&runtime, &config_home, &state_home, wayland_name, "1")?;
+    let socket_path = runtime.join(wayland_name);
+    let client = NeoDeskComp::new(&control_sock);
+
+    // A small green panel near the bottom right corner of the upright picture: 100 x 40, 60 and 20 from the edges.
+    let conn = Connection::from_socket(UnixStream::connect(&socket_path)?)?;
+    let mut queue = conn.new_event_queue::<OverlayFocusClient>();
+    let qh = queue.handle();
+    let _registry = conn.display().get_registry(&qh, ());
+    let mut lc = OverlayFocusClient::default();
+    queue.roundtrip(&mut lc)?;
+    let surface = lc.compositor.as_ref().ok_or("missing wl_compositor")?.create_surface(&qh, ());
+    let shell = lc.layer_shell.as_ref().ok_or("missing zwlr_layer_shell_v1")?;
+    let top = zwlr_layer_shell_v1::Layer::Top;
+    let layer = shell.get_layer_surface(&surface, None, top, "corner".to_owned(), &qh, ());
+    layer.set_anchor(zwlr_layer_surface_v1::Anchor::Bottom | zwlr_layer_surface_v1::Anchor::Right);
+    layer.set_size(100, 40);
+    layer.set_margin(0, 60, 20, 0);
+    surface.commit();
+    queue.roundtrip(&mut lc)?;
+    let file = tempfile::tempfile()?;
+    file.write_all_at(&GREEN.repeat(100 * 40), 0)?;
+    let pool = lc.shm.as_ref().ok_or("missing wl_shm")?.create_pool(file.as_fd(), 100 * 40 * 4, &qh, ());
+    let buffer = pool.create_buffer(0, 100, 40, 400, wl_shm::Format::Argb8888, &qh, ());
+    surface.attach(Some(&buffer), 0, 0);
+    surface.commit();
+    queue.roundtrip(&mut lc)?;
+
+    let green = |shot: &ScreencopyResult, (x, y): (i32, i32)| -> Result<bool, Box<dyn Error>> {
+        let at = (usize::try_from(y)? * usize::try_from(shot.width)? + usize::try_from(x)?) * 4;
+        Ok(shot.pixels[at..at + 3] == GREEN[..3])
+    };
+    for transform in 0..8_i64 {
+        client.configure_monitor(&headless_1(|m| m.transform = Some(transform)))?;
+        let upright = if transform % 2 == 0 { MODE } else { (MODE.1, MODE.0) };
+        let (left, top) = (upright.0 - 160, upright.1 - 60); // of the green panel
+        let whole = screencopy_blocking(&socket_path, "HEADLESS-1", None, false)?;
+        assert_eq!((whole.width, whole.height), (1280, 800), "the panel's own pixels, transform {transform}");
+        for (point, inside) in [
+            ((left, top), true),
+            ((left + 99, top), true),
+            ((left, top + 39), true),
+            ((left + 99, top + 39), true),
+            ((left - 1, top), false),
+            ((left, top - 1), false),
+            ((left + 100, top + 39), false),
+            ((left + 99, top + 40), false),
+        ] {
+            let found = green(&whole, on_the_panel(transform, point, upright))?;
+            assert_eq!(found, inside, "transform {transform}, {point:?} of the upright picture {upright:?}");
+        }
+        // The left half of the green panel with as much of what is left of it: green on the side that was right.
+        let part = screencopy_blocking(&socket_path, "HEADLESS-1", Some((left - 50, top, 100, 40)), false)?;
+        let size = if transform % 2 == 0 { (100, 40) } else { (40, 100) };
+        assert_eq!((part.width, part.height), size, "a region, transform {transform}");
+        for (point, inside) in [((49, 0), false), ((50, 0), true), ((49, 39), false), ((99, 39), true)] {
+            let found = green(&part, on_the_panel(transform, point, (100, 40)))?;
+            assert_eq!(found, inside, "transform {transform}, {point:?} of the region");
+        }
+    }
+
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}
+
 #[test]
 fn locked_session_refuses_window_and_output_captures_immediately() -> TestResult {
     use std::os::unix::fs::FileExt as _;
@@ -3110,6 +3463,10 @@ fn fixed_size_dialogs_and_tiny_helper_windows_preserve_geometry() -> TestResult 
     q_main.roundtrip(&mut pm)?;
     assert_eq!(pm.last_configure_size, size_before_tiny, "1x1 helper window must not shrink tiled windows");
 
+    // The desktop hears that it is a helper: the end of the session doesn't wait for a window that nobody sees.
+    let helpers: Vec<_> = client.wire_windows()?.into_iter().filter(|w| w.auxiliary).map(|w| w.title).collect();
+    assert_eq!(helpers, [""], "only the helper is one");
+
     client.exit_session()?;
     assert!(guard.child.wait()?.success());
     Ok(())
@@ -3126,6 +3483,15 @@ struct PointerCoordClient {
     last_pointer_surface: Option<wayland_client::backend::ObjectId>,
     last_pointer_coords: Option<(f64, f64)>,
     popup_configures: Vec<(wayland_client::backend::ObjectId, i32, i32, i32, i32)>,
+    popups_done: Vec<wayland_client::backend::ObjectId>,
+    layer_shell: Option<zwlr_layer_shell_v1::ZwlrLayerShellV1>,
+    motions: usize,
+    /// Mouse buttons that were pressed (true) or let go.
+    buttons: Vec<(u32, bool)>,
+    outputs: Vec<wl_output::WlOutput>,
+    power_mgr: Option<ZwlrOutputPowerManagerV1>,
+    /// Whether each of the outputs is on, as far as the app was told.
+    powered: Vec<Option<bool>>,
 }
 
 impl Dispatch<wl_registry::WlRegistry, ()> for PointerCoordClient {
@@ -3148,12 +3514,51 @@ impl Dispatch<wl_registry::WlRegistry, ()> for PointerCoordClient {
                 }
                 "xdg_wm_base" => state.xdg_wm_base = Some(registry.bind(name, version.min(5), qh, ())),
                 "zwlr_virtual_pointer_manager_v1" => state.vptr_mgr = Some(registry.bind(name, version.min(2), qh, ())),
+                "zwlr_layer_shell_v1" => state.layer_shell = Some(registry.bind(name, version.min(4), qh, ())),
+                "wl_output" => state.outputs.push(registry.bind(name, 1, qh, ())),
+                "zwlr_output_power_manager_v1" => state.power_mgr = Some(registry.bind(name, 1, qh, ())),
                 _ => {}
             }
         }
     }
 }
 
+impl Dispatch<wl_output::WlOutput, ()> for PointerCoordClient {
+    fn event(
+        _: &mut Self,
+        _: &wl_output::WlOutput,
+        _: wl_output::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+impl Dispatch<ZwlrOutputPowerManagerV1, ()> for PointerCoordClient {
+    fn event(
+        _: &mut Self,
+        _: &ZwlrOutputPowerManagerV1,
+        _: <ZwlrOutputPowerManagerV1 as Proxy>::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+impl Dispatch<ZwlrOutputPowerV1, usize> for PointerCoordClient {
+    fn event(
+        state: &mut Self,
+        _: &ZwlrOutputPowerV1,
+        event: zwlr_output_power_v1::Event,
+        which: &usize,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let zwlr_output_power_v1::Event::Mode { mode } = event {
+            state.powered[*which] = Some(mode == wayland_client::WEnum::Value(zwlr_output_power_v1::Mode::On));
+        }
+    }
+}
 impl Dispatch<wl_compositor::WlCompositor, ()> for PointerCoordClient {
     fn event(
         _: &mut Self,
@@ -3235,6 +3640,10 @@ impl Dispatch<wl_pointer::WlPointer, ()> for PointerCoordClient {
             }
             wl_pointer::Event::Motion { surface_x, surface_y, .. } => {
                 state.last_pointer_coords = Some((surface_x, surface_y));
+                state.motions += 1;
+            }
+            wl_pointer::Event::Button { button, state: step, .. } => {
+                state.buttons.push((button, step == wayland_client::WEnum::Value(wl_pointer::ButtonState::Pressed)));
             }
             _ => {}
         }
@@ -3299,8 +3708,37 @@ impl Dispatch<xdg_popup::XdgPopup, ()> for PointerCoordClient {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let xdg_popup::Event::Configure { x, y, width, height } = event {
-            state.popup_configures.push((popup.id(), x, y, width, height));
+        match event {
+            xdg_popup::Event::Configure { x, y, width, height } => {
+                state.popup_configures.push((popup.id(), x, y, width, height));
+            }
+            xdg_popup::Event::PopupDone => state.popups_done.push(popup.id()),
+            _ => {}
+        }
+    }
+}
+impl Dispatch<zwlr_layer_shell_v1::ZwlrLayerShellV1, ()> for PointerCoordClient {
+    fn event(
+        _: &mut Self,
+        _: &zwlr_layer_shell_v1::ZwlrLayerShellV1,
+        _: zwlr_layer_shell_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+impl Dispatch<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, ()> for PointerCoordClient {
+    fn event(
+        _: &mut Self,
+        layer: &zwlr_layer_surface_v1::ZwlrLayerSurfaceV1,
+        event: zwlr_layer_surface_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let zwlr_layer_surface_v1::Event::Configure { serial, .. } = event {
+            layer.ack_configure(serial);
         }
     }
 }
@@ -3325,6 +3763,454 @@ impl Dispatch<ZwlrVirtualPointerV1, ()> for PointerCoordClient {
         _: &QueueHandle<Self>,
     ) {
     }
+}
+
+/// An app with a window and menus, each in one color, and a pointer of its own.
+struct MenuApp {
+    state: PointerCoordClient,
+    queue: EventQueue<PointerCoordClient>,
+    pointer: ZwlrVirtualPointerV1,
+    window: xdg_surface::XdgSurface,
+    files: Vec<tempfile::NamedTempFile>,
+}
+
+type Menu = (wl_surface::WlSurface, xdg_surface::XdgSurface, xdg_popup::XdgPopup);
+
+/// What a menu belongs to.
+#[derive(Clone, Copy)]
+enum MenuOf<'a> {
+    Window,
+    Menu(&'a Menu),
+    Panel(&'a zwlr_layer_surface_v1::ZwlrLayerSurfaceV1),
+}
+
+impl MenuApp {
+    fn open(socket: &Path, title: &str, size: (i32, i32), bgra: [u8; 4]) -> Result<Self, Box<dyn Error>> {
+        let conn = Connection::from_socket(UnixStream::connect(socket)?)?;
+        let mut queue = conn.new_event_queue::<PointerCoordClient>();
+        let qh = queue.handle();
+        let _registry = conn.display().get_registry(&qh, ());
+        let mut state = PointerCoordClient::default();
+        queue.roundtrip(&mut state)?;
+        let pointer = state.vptr_mgr.as_ref().ok_or("no virtual pointer")?.create_virtual_pointer(None, &qh, ());
+        let surface = state.compositor.as_ref().ok_or("no wl_compositor")?.create_surface(&qh, ());
+        let window = state.xdg_wm_base.as_ref().ok_or("no xdg_wm_base")?.get_xdg_surface(&surface, &qh, ());
+        let toplevel = window.get_toplevel(&qh, ());
+        toplevel.set_app_id(format!("org.neodesk.{title}"));
+        toplevel.set_title(title.to_owned());
+        surface.commit();
+        queue.roundtrip(&mut state)?;
+        let mut app = Self { state, queue, pointer, window, files: Vec::new() };
+        app.show(&surface, size, bgra)?;
+        Ok(app)
+    }
+
+    /// Fill `surface` with one color.
+    fn show(&mut self, surface: &wl_surface::WlSurface, (w, h): (i32, i32), bgra: [u8; 4]) -> TestResult {
+        let qh = self.queue.handle();
+        let file = tempfile::NamedTempFile::new()?;
+        std::fs::write(file.path(), bgra.repeat(usize::try_from(w * h)?))?;
+        let shm = self.state.shm.as_ref().ok_or("no wl_shm")?;
+        let pool = shm.create_pool(std::os::fd::AsFd::as_fd(file.as_file()), w * h * 4, &qh, ());
+        let buffer = pool.create_buffer(0, w, h, w * 4, wl_shm::Format::Argb8888, &qh, ());
+        surface.attach(Some(&buffer), 0, 0);
+        surface.commit();
+        self.files.push(file);
+        self.queue.roundtrip(&mut self.state)?;
+        Ok(())
+    }
+
+    /// Open a 160x120 menu at `(x, y)` of `parent`.
+    fn menu(
+        &mut self,
+        parent: MenuOf<'_>,
+        (x, y): (i32, i32),
+        bgra: [u8; 4],
+        grab: bool,
+    ) -> Result<Menu, Box<dyn Error>> {
+        let qh = self.queue.handle();
+        let xdg = self.state.xdg_wm_base.clone().ok_or("no xdg_wm_base")?;
+        let positioner = xdg.create_positioner(&qh, ());
+        positioner.set_size(160, 120);
+        positioner.set_anchor_rect(x, y, 1, 1);
+        positioner.set_anchor(xdg_positioner::Anchor::TopLeft);
+        positioner.set_gravity(xdg_positioner::Gravity::BottomRight);
+        let surface = self.state.compositor.as_ref().ok_or("no wl_compositor")?.create_surface(&qh, ());
+        let xdg_surface = xdg.get_xdg_surface(&surface, &qh, ());
+        let above = match parent {
+            MenuOf::Window => Some(&self.window),
+            MenuOf::Menu(menu) => Some(&menu.1),
+            MenuOf::Panel(_) => None,
+        };
+        let popup = xdg_surface.get_popup(above, &positioner, &qh, ());
+        if let MenuOf::Panel(panel) = parent {
+            panel.get_popup(&popup);
+        }
+        if grab {
+            popup.grab(self.state.seat.as_ref().ok_or("no wl_seat")?, 1);
+        }
+        surface.commit();
+        self.queue.roundtrip(&mut self.state)?;
+        self.show(&surface, (160, 120), bgra)?;
+        Ok((surface, xdg_surface, popup))
+    }
+
+    /// Show a panel of one color that covers `anchor`'s edges, and reserves `reserved` pixels there.
+    fn panel(
+        &mut self,
+        (place, namespace): (zwlr_layer_shell_v1::Layer, &str),
+        anchor: zwlr_layer_surface_v1::Anchor,
+        (size, reserved): ((i32, i32), i32),
+        bgra: [u8; 4],
+    ) -> Result<(wl_surface::WlSurface, zwlr_layer_surface_v1::ZwlrLayerSurfaceV1), Box<dyn Error>> {
+        let qh = self.queue.handle();
+        let surface = self.state.compositor.as_ref().ok_or("no wl_compositor")?.create_surface(&qh, ());
+        let shell = self.state.layer_shell.as_ref().ok_or("no layer shell")?;
+        let layer = shell.get_layer_surface(&surface, None, place, namespace.to_owned(), &qh, ());
+        layer.set_size(u32::try_from(size.0)?, u32::try_from(size.1)?);
+        layer.set_anchor(anchor);
+        layer.set_exclusive_zone(reserved);
+        surface.commit();
+        self.queue.roundtrip(&mut self.state)?;
+        self.show(&surface, size, bgra)?;
+        Ok((surface, layer))
+    }
+
+    fn click(&mut self, (x, y): (i32, i32)) -> TestResult {
+        self.pointer.motion_absolute(10, u32::try_from(x)?, u32::try_from(y)?, 1280, 800);
+        self.pointer.frame();
+        for state in [wl_pointer::ButtonState::Pressed, wl_pointer::ButtonState::Released] {
+            self.pointer.button(10, 0x110, state);
+            self.pointer.frame();
+        }
+        self.queue.roundtrip(&mut self.state)?;
+        Ok(())
+    }
+
+    /// Follow the power of every screen.
+    fn follow_power(&mut self) -> Result<Vec<ZwlrOutputPowerV1>, Box<dyn Error>> {
+        let qh = self.queue.handle();
+        let manager = self.state.power_mgr.as_ref().ok_or("no output power")?;
+        let outputs = self.state.outputs.iter().enumerate();
+        let powers = outputs.map(|(which, output)| manager.get_output_power(output, &qh, which)).collect();
+        self.state.powered = vec![None; self.state.outputs.len()];
+        self.queue.roundtrip(&mut self.state)?;
+        Ok(powers)
+    }
+
+    /// Press or let go of the left mouse button, and return what the app hears of it.
+    fn button(&mut self, pressed: bool) -> Result<Vec<(u32, bool)>, Box<dyn Error>> {
+        let step = if pressed { wl_pointer::ButtonState::Pressed } else { wl_pointer::ButtonState::Released };
+        self.pointer.button(10, 0x110, step);
+        self.pointer.frame();
+        self.queue.roundtrip(&mut self.state)?;
+        Ok(std::mem::take(&mut self.state.buttons))
+    }
+
+    /// Wait for the frame in which the compositor looks what is under the pointer.
+    fn pointed_at(&mut self, surface: Option<&wayland_client::backend::ObjectId>) -> TestResult {
+        let until = Instant::now() + Duration::from_secs(5);
+        while self.state.last_pointer_surface.as_ref() != surface {
+            if Instant::now() > until {
+                return Err(format!("the pointer is at {:?}", self.state.last_pointer_surface).into());
+            }
+            thread::sleep(Duration::from_millis(20));
+            self.queue.roundtrip(&mut self.state)?;
+        }
+        Ok(())
+    }
+
+    /// The popups that the compositor closed since the last call.
+    fn closed(&mut self) -> Result<Vec<wayland_client::backend::ObjectId>, Box<dyn Error>> {
+        self.queue.roundtrip(&mut self.state)?;
+        Ok(std::mem::take(&mut self.state.popups_done))
+    }
+}
+
+#[test]
+fn menus_are_in_front_of_every_window_and_close_with_a_click_into_another_app() -> TestResult {
+    const BLUE: [u8; 4] = [240, 40, 20, 255];
+    const RED: [u8; 4] = [30, 40, 240, 255];
+    const GREEN: [u8; 4] = [20, 230, 30, 255];
+    const WHITE: [u8; 4] = [255, 255, 255, 255];
+    let tmp = tempfile::tempdir()?;
+    let runtime = tmp.path().join("run");
+    let name = "wayland-neodesk-menus";
+    let (mut guard, control, _) = spawn_headless_with(
+        &runtime,
+        &tmp.path().join("config"),
+        &tmp.path().join("state"),
+        name,
+        "1",
+        &["--width", "1280", "--height", "800"],
+    )?;
+    let socket = runtime.join(name);
+    let client = NeoDeskComp::new(&control);
+    let mut app = MenuApp::open(&socket, "MenuApp", (600, 780), BLUE)?;
+    let mut other = MenuApp::open(&socket, "OtherApp", (600, 780), RED)?;
+    app.queue.roundtrip(&mut app.state)?;
+    let (x, y, width, _) = frame_of(&client, "MenuApp")?;
+    let (other_x, ..) = frame_of(&client, "OtherApp")?;
+    assert!(other_x >= x + width, "the windows stand side by side, the menu's app on the left");
+    let color_at = |(x, y): (i32, i32)| -> Result<[u8; 4], Box<dyn Error>> {
+        thread::sleep(Duration::from_millis(60));
+        let shot = screencopy_blocking(&socket, "HEADLESS-1", None, false)?;
+        let at = usize::try_from((y * i32::try_from(shot.width)? + x) * 4)?;
+        Ok([shot.pixels[at], shot.pixels[at + 1], shot.pixels[at + 2], shot.pixels[at + 3]])
+    };
+
+    // The menu reaches over the other app's window, which is in front of its own one.
+    let menu = app.menu(MenuOf::Window, (width - 40, 80), GREEN, true)?;
+    let over_other = (x + width + 60, y + 100);
+    assert_eq!(color_at(over_other)?, GREEN, "a menu is in front of every window");
+    app.click(over_other)?;
+    assert_eq!(app.state.last_pointer_surface, Some(menu.0.id()), "and gets the clicks there");
+    app.click((x + 50, y + 300))?;
+    assert_eq!(app.closed()?, [], "a click into its own app is the app's to handle");
+
+    // A menu of the menu closes with it, and first.
+    let nested = app.menu(MenuOf::Menu(&menu), (100, 60), WHITE, true)?;
+    let in_other = (other_x + 400, y + 500);
+    other.click(in_other)?;
+    assert_eq!(app.closed()?, [nested.2.id(), menu.2.id()]);
+    assert_eq!(color_at(over_other)?, RED, "they are gone at once");
+    assert!(other.state.last_pointer_surface.is_some(), "and the other app got the click");
+    for (surface, xdg_surface, popup) in [nested, menu] {
+        popup.destroy();
+        xdg_surface.destroy();
+        surface.destroy();
+    }
+
+    // The keyboard goes to another app, for example with Alt+Tab, or to nothing on an empty workspace.
+    for to_empty_workspace in [false, true] {
+        app.click((x + 50, y + 300))?;
+        let menu = app.menu(MenuOf::Window, (width - 40, 80), GREEN, true)?;
+        assert_eq!(app.closed()?, []);
+        if to_empty_workspace {
+            client.switch_workspace("5")?;
+            client.switch_workspace("1")?;
+        } else {
+            let windows = client.windows()?;
+            client.focus_window(windows.iter().find(|window| window.title == "OtherApp").ok_or("no window")?)?;
+        }
+        assert_eq!(app.closed()?, [menu.2.id()], "to an empty workspace: {to_empty_workspace}");
+    }
+
+    // The bar and the desktop close it, though they don't take the keyboard. A panel in front of everything, such as
+    // the on-screen keyboard, leaves it open. A tooltip, for which its app asked for nothing, stays in any case.
+    for (place, closes) in [(zwlr_layer_shell_v1::Layer::Top, true), (zwlr_layer_shell_v1::Layer::Overlay, false)] {
+        app.click((x + 50, y + 300))?;
+        let menu = app.menu(MenuOf::Window, (width - 40, 80), GREEN, true)?;
+        let tooltip = app.menu(MenuOf::Window, (20, 300), WHITE, false)?;
+        let corner = zwlr_layer_surface_v1::Anchor::Bottom | zwlr_layer_surface_v1::Anchor::Right;
+        let (panel, layer) = other.panel((place, "panel"), corner, ((200, 100), 0), WHITE)?;
+        other.click((1180, 750))?;
+        assert_eq!(app.closed()?, if closes { vec![menu.2.id()] } else { vec![] }, "{place:?}");
+        assert_eq!(color_at((x + 40, y + 320))?, WHITE, "a tooltip is up to its app");
+        for (surface, xdg_surface, popup) in [tooltip, menu] {
+            popup.destroy();
+            xdg_surface.destroy();
+            surface.destroy();
+        }
+        layer.destroy();
+        panel.destroy();
+        app.queue.roundtrip(&mut app.state)?;
+        other.queue.roundtrip(&mut other.state)?;
+    }
+
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}
+
+/// The idle manager could not turn screens off, and nothing but the idle manager turned them on again (#436).
+#[test]
+fn a_press_lights_the_screens_and_no_app_gets_it() -> TestResult {
+    const LEFT: u32 = 0x110;
+    let tmp = tempfile::tempdir()?;
+    let runtime = tmp.path().join("run");
+    let name = "wayland-neodesk-screens-off";
+    let (mut guard, control, _) = spawn_headless_with(
+        &runtime,
+        &tmp.path().join("config"),
+        &tmp.path().join("state"),
+        name,
+        "1",
+        &["--width", "1280", "--height", "800", "--output", "1920x1080"],
+    )?;
+    let client = NeoDeskComp::new(&control);
+    let mut app = MenuApp::open(&runtime.join(name), "App", (600, 780), [240, 40, 20, 255])?;
+    let (x, y, ..) = frame_of(&client, "App")?;
+    let powers = app.follow_power()?;
+    assert_eq!(app.state.powered, [Some(true), Some(true)]);
+    app.click((x + 50, y + 300))?;
+    assert_eq!(std::mem::take(&mut app.state.buttons), [(LEFT, true), (LEFT, false)]);
+
+    // One screen is still lit: the PC is used there, and the other one stays off.
+    powers[1].set_mode(zwlr_output_power_v1::Mode::Off);
+    assert_eq!(app.button(true)?, [(LEFT, true)]);
+    assert_eq!(app.button(false)?, [(LEFT, false)]);
+    assert_eq!(app.state.powered, [Some(true), Some(false)]);
+
+    // None is lit: the press lights them, and the app hears neither of it nor of its end.
+    powers[0].set_mode(zwlr_output_power_v1::Mode::Off);
+    app.queue.roundtrip(&mut app.state)?;
+    assert_eq!(app.state.powered, [Some(false), Some(false)]);
+    assert_eq!(app.button(true)?, []);
+    assert_eq!(app.state.powered, [Some(true), Some(true)]);
+    assert_eq!(app.button(false)?, []);
+    assert_eq!(app.button(true)?, [(LEFT, true)], "the next press is the app's");
+    // Turned off while it is held: its end is the app's too, and lights nothing.
+    for power in &powers {
+        power.set_mode(zwlr_output_power_v1::Mode::Off);
+    }
+    assert_eq!(app.button(false)?, [(LEFT, false)]);
+    assert_eq!(app.state.powered, [Some(false), Some(false)]);
+
+    // A program that ends is nobody at the PC; the mouse that moves is.
+    let other = MenuApp::open(&runtime.join(name), "Other", (600, 780), [30, 40, 240, 255])?;
+    other.pointer.destroy();
+    drop(other);
+    app.queue.roundtrip(&mut app.state)?;
+    assert_eq!(app.state.powered, [Some(false), Some(false)]);
+    app.pointer.motion(10, 3.0, 0.0);
+    app.pointer.frame();
+    app.queue.roundtrip(&mut app.state)?;
+    assert_eq!(app.state.powered, [Some(true), Some(true)]);
+
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}
+
+/// The pointer kept the shape of a window that was gone, and a new window's button under it didn't light up (#440).
+#[test]
+fn a_window_under_a_still_pointer_is_told_of_it() -> TestResult {
+    const WHITE: [u8; 4] = [255, 255, 255, 255];
+    let tmp = tempfile::tempdir()?;
+    let runtime = tmp.path().join("run");
+    let name = "wayland-neodesk-hover";
+    let (mut guard, control, _) = spawn_headless_with(
+        &runtime,
+        &tmp.path().join("config"),
+        &tmp.path().join("state"),
+        name,
+        "1",
+        &["--width", "1280", "--height", "800"],
+    )?;
+    let client = NeoDeskComp::new(&control);
+    let mut app = MenuApp::open(&runtime.join(name), "App", (600, 780), [240, 40, 20, 255])?;
+    let mut other = MenuApp::open(&runtime.join(name), "Other", (600, 780), [30, 40, 240, 255])?;
+    app.click((300, 700))?;
+    app.state.buttons.clear();
+    let window = app.state.last_pointer_surface.clone();
+    assert!(window.is_some(), "the pointer is on the window");
+
+    // Another workspace is shown, and this one again.
+    client.switch_workspace("5")?;
+    app.pointed_at(None)?;
+    client.switch_workspace("1")?;
+    app.pointed_at(window.as_ref())?;
+
+    // A panel of another app opens under the pointer.
+    let corner = zwlr_layer_surface_v1::Anchor::Bottom | zwlr_layer_surface_v1::Anchor::Left;
+    let open =
+        |other: &mut MenuApp| other.panel((zwlr_layer_shell_v1::Layer::Top, "panel"), corner, ((600, 700), 0), WHITE);
+    let (panel, layer) = open(&mut other)?;
+    other.pointed_at(Some(&panel.id()))?;
+    app.pointed_at(None)?;
+    assert_eq!(other.state.last_pointer_coords, Some((300.0, 600.0)));
+
+    // It moves: another place of it is under the pointer, which it hears once and not with every frame.
+    other.state.motions = 0;
+    layer.set_margin(0, 0, 30, 20);
+    panel.commit();
+    for _ in 0..10 {
+        other.show(&panel, (600, 700), WHITE)?;
+        thread::sleep(Duration::from_millis(30));
+    }
+    other.queue.roundtrip(&mut other.state)?;
+    assert_eq!(other.state.last_pointer_coords, Some((280.0, 630.0)));
+    assert_eq!(other.state.motions, 1);
+
+    // It closes, and what was below it has the pointer again.
+    layer.destroy();
+    panel.destroy();
+    other.queue.roundtrip(&mut other.state)?;
+    other.state.last_pointer_surface = None; // a surface that is gone is not left
+    app.pointed_at(window.as_ref())?;
+
+    // While a mouse button is held, the app where it went down keeps the pointer.
+    assert_eq!(app.button(true)?.len(), 1);
+    let (panel, _layer) = open(&mut other)?;
+    thread::sleep(Duration::from_millis(200));
+    other.queue.roundtrip(&mut other.state)?;
+    assert_eq!(other.state.last_pointer_surface, None);
+    app.pointed_at(window.as_ref())?;
+    assert_eq!(app.button(false)?.len(), 1);
+    other.pointed_at(Some(&panel.id()))?;
+
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}
+
+/// The tray's tooltips lay behind the strip below the bar (#370).
+#[test]
+fn a_tooltip_of_the_bar_is_in_front_of_the_strip_below_it_and_nothing_covers_the_password_prompt() -> TestResult {
+    const BAR: [u8; 4] = [240, 40, 20, 255];
+    const STRIP: [u8; 4] = [30, 40, 240, 255];
+    const TOOLTIP: [u8; 4] = [20, 230, 30, 255];
+    const PROMPT: [u8; 4] = [255, 255, 255, 255];
+    let tmp = tempfile::tempdir()?;
+    let runtime = tmp.path().join("run");
+    let name = "wayland-neodesk-bar-popups";
+    let (mut guard, control, _) = spawn_headless_with(
+        &runtime,
+        &tmp.path().join("config"),
+        &tmp.path().join("state"),
+        name,
+        "1",
+        &["--width", "1280", "--height", "800"],
+    )?;
+    let socket = runtime.join(name);
+    let mut app = MenuApp::open(&socket, "Behind", (600, 700), [90, 90, 90, 255])?;
+    let color_at = |(x, y): (i32, i32)| -> Result<[u8; 4], Box<dyn Error>> {
+        thread::sleep(Duration::from_millis(60));
+        let shot = screencopy_blocking(&socket, "HEADLESS-1", None, false)?;
+        let at = usize::try_from((y * i32::try_from(shot.width)? + x) * 4)?;
+        Ok([shot.pixels[at], shot.pixels[at + 1], shot.pixels[at + 2], shot.pixels[at + 3]])
+    };
+
+    let top = zwlr_layer_surface_v1::Anchor::Top;
+    let (bar_surface, bar) = app.panel((zwlr_layer_shell_v1::Layer::Top, "bar"), top, ((1280, 30), 30), BAR)?;
+    let (strip_surface, _strip) =
+        app.panel((zwlr_layer_shell_v1::Layer::Top, "strip"), top, ((1280, 30), 30), STRIP)?;
+    assert_eq!((color_at((600, 15))?, color_at((600, 45))?), (BAR, STRIP), "the strip is below the bar");
+    let tooltip = app.menu(MenuOf::Panel(&bar), (560, 25), TOOLTIP, false)?;
+    assert_eq!(color_at((600, 45))?, TOOLTIP, "in front of the strip");
+    assert_eq!(color_at((600, 100))?, TOOLTIP, "and of the windows");
+    app.click((600, 45))?;
+    assert_eq!(app.state.last_pointer_surface, Some(tooltip.0.id()), "the pointer finds what is drawn");
+    app.click((300, 45))?;
+    assert_eq!(app.state.last_pointer_surface, Some(strip_surface.id()));
+    app.click((300, 15))?;
+    assert_eq!(app.state.last_pointer_surface, Some(bar_surface.id()));
+
+    // Panels in front of everything: a menu of Settings, but the password prompt is in front of that.
+    let overlay = zwlr_layer_shell_v1::Layer::Overlay;
+    let middle = zwlr_layer_surface_v1::Anchor::empty();
+    let (_settings_surface, settings) = app.panel((overlay, "neodesk-settings"), middle, ((800, 600), -1), BAR)?;
+    let (prompt_surface, _prompt) = app.panel((overlay, "neodesk-polkit"), middle, ((400, 300), -1), PROMPT)?;
+    let _menu = app.menu(MenuOf::Panel(&settings), (120, 200), TOOLTIP, false)?;
+    assert_eq!(color_at((380, 400))?, TOOLTIP, "beside the prompt");
+    assert_eq!(color_at((500, 400))?, PROMPT, "nothing covers the prompt");
+    app.click((500, 400))?;
+    assert_eq!(app.state.last_pointer_surface, Some(prompt_surface.id()), "or takes its clicks");
+
+    NeoDeskComp::new(&control).exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
 }
 
 #[test]
@@ -3947,8 +4833,13 @@ struct OverlayFocusClient {
     keyboard: Option<wl_keyboard::WlKeyboard>,
     pointer: Option<wl_pointer::WlPointer>,
     keyboard_focus: Option<wayland_client::backend::ObjectId>,
+    /// How often one of the surfaces lost the keyboard.
+    keyboard_losses: u32,
     pointer_focus: Option<wayland_client::backend::ObjectId>,
     configured: Vec<(wayland_client::backend::ObjectId, u32)>,
+    keys: Vec<(u32, u32)>,
+    /// The compositor closed an overlay.
+    closed: bool,
 }
 
 impl Dispatch<wl_registry::WlRegistry, ()> for OverlayFocusClient {
@@ -4073,6 +4964,8 @@ impl Dispatch<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, ()> for OverlayFocusCli
         if let zwlr_layer_surface_v1::Event::Configure { serial, .. } = event {
             layer.ack_configure(serial);
             state.configured.push((layer.id(), serial));
+        } else if matches!(event, zwlr_layer_surface_v1::Event::Closed) {
+            state.closed = true;
         }
     }
 }
@@ -4089,6 +4982,10 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for OverlayFocusClient {
             wl_keyboard::Event::Enter { surface, .. } => state.keyboard_focus = Some(surface.id()),
             wl_keyboard::Event::Leave { surface, .. } if state.keyboard_focus.as_ref() == Some(&surface.id()) => {
                 state.keyboard_focus = None;
+                state.keyboard_losses += 1;
+            }
+            wl_keyboard::Event::Key { key, state: wayland_client::WEnum::Value(pressed), .. } => {
+                state.keys.push((key, u32::from(pressed)));
             }
             _ => {}
         }
@@ -4231,6 +5128,126 @@ fn polkit_overlay_keeps_keyboard_and_pointer_focus_over_settings_overlay() -> Te
     assert_eq!(st.keyboard_focus, Some(s_surf.id()), "Closing Polkit modal restores focus to Settings");
 
     vptr.destroy();
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}
+
+#[test]
+fn a_key_reaches_a_panel_at_once_while_no_window_is_open() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let (runtime, config_home, state_home) =
+        (dir.path().join("run"), dir.path().join("config"), dir.path().join("state"));
+    let wayland_name = "wayland-neodesk-panel-key";
+    let (mut guard, control_sock, _) = spawn_headless(&runtime, &config_home, &state_home, wayland_name, "1")?;
+    let client = NeoDeskComp::new(&control_sock);
+
+    let conn = Connection::from_socket(UnixStream::connect(runtime.join(wayland_name))?)?;
+    let mut queue: EventQueue<OverlayFocusClient> = conn.new_event_queue();
+    let qh = queue.handle();
+    let _registry = conn.display().get_registry(&qh, ());
+    let mut panel = OverlayFocusClient::default();
+    queue.roundtrip(&mut panel)?;
+    queue.roundtrip(&mut panel)?;
+    let surface = panel.compositor.as_ref().ok_or("missing wl_compositor")?.create_surface(&qh, ());
+    let shell = panel.layer_shell.as_ref().ok_or("missing zwlr_layer_shell_v1")?;
+    let overlay = zwlr_layer_shell_v1::Layer::Overlay;
+    let layer = shell.get_layer_surface(&surface, None, overlay, "neodesk-power-menu".to_owned(), &qh, ());
+    layer.set_size(400, 300);
+    layer.set_keyboard_interactivity(zwlr_layer_surface_v1::KeyboardInteractivity::Exclusive);
+    surface.commit();
+    queue.roundtrip(&mut panel)?;
+    let file = tempfile::tempfile()?;
+    file.set_len(400 * 300 * 4)?;
+    let shm = panel.shm.as_ref().ok_or("missing wl_shm")?;
+    let pool = shm.create_pool(std::os::fd::AsFd::as_fd(&file), 400 * 300 * 4, &qh, ());
+    let buffer = pool.create_buffer(0, 400, 300, 1600, wl_shm::Format::Argb8888, &qh, ());
+    surface.attach(Some(&buffer), 0, 0);
+    surface.commit();
+    queue.roundtrip(&mut panel)?;
+    assert_eq!(panel.keyboard_focus, Some(surface.id()));
+    thread::sleep(Duration::from_millis(300)); // the frame of that commit is over: nothing else wakes the compositor
+
+    // Only listening: a request of the panel would make the compositor send what it holds back.
+    client.inject_key(28, true)?;
+    client.inject_key(28, false)?;
+    let sent = Instant::now();
+    while panel.keys.len() < 2 && sent.elapsed() < Duration::from_secs(1) {
+        if let Some(events) = queue.prepare_read() {
+            let _ = events.read();
+        }
+        queue.dispatch_pending(&mut panel)?;
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(panel.keys, [(28, 1), (28, 0)], "Enter reached the panel within a second");
+
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}
+
+#[test]
+fn the_launcher_keeps_the_keyboard_while_windows_open_and_close() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let (runtime, config_home, state_home) =
+        (dir.path().join("run"), dir.path().join("config"), dir.path().join("state"));
+    let wayland_name = "wayland-neodesk-launcher-keyboard";
+    let (mut guard, control_sock, _) = spawn_headless(&runtime, &config_home, &state_home, wayland_name, "1")?;
+    let client = NeoDeskComp::new(&control_sock);
+
+    // The launcher: a layer surface that has the keyboard to itself.
+    let conn = Connection::from_socket(UnixStream::connect(runtime.join(wayland_name))?)?;
+    let mut queue: EventQueue<OverlayFocusClient> = conn.new_event_queue();
+    let qh = queue.handle();
+    let _registry = conn.display().get_registry(&qh, ());
+    let mut desktop = OverlayFocusClient::default();
+    queue.roundtrip(&mut desktop)?;
+    queue.roundtrip(&mut desktop)?;
+    let surface = desktop.compositor.as_ref().ok_or("missing wl_compositor")?.create_surface(&qh, ());
+    let shell = desktop.layer_shell.as_ref().ok_or("missing zwlr_layer_shell_v1")?;
+    let overlay = zwlr_layer_shell_v1::Layer::Overlay;
+    let launcher = shell.get_layer_surface(&surface, None, overlay, "neodesk-launcher".to_owned(), &qh, ());
+    launcher.set_size(400, 300);
+    launcher.set_keyboard_interactivity(zwlr_layer_surface_v1::KeyboardInteractivity::Exclusive);
+    surface.commit();
+    queue.roundtrip(&mut desktop)?;
+    let file = tempfile::tempfile()?;
+    file.set_len(400 * 300 * 4)?;
+    let shm = desktop.shm.as_ref().ok_or("missing wl_shm")?;
+    let pool = shm.create_pool(std::os::fd::AsFd::as_fd(&file), 400 * 300 * 4, &qh, ());
+    let buffer = pool.create_buffer(0, 400, 300, 1600, wl_shm::Format::Argb8888, &qh, ());
+    surface.attach(Some(&buffer), 0, 0);
+    surface.commit();
+    queue.roundtrip(&mut desktop)?;
+    assert_eq!(desktop.keyboard_focus, Some(surface.id()));
+
+    // An app opens a window and a second one and closes the second. The launcher draws nothing meanwhile.
+    let apps = Connection::from_socket(UnixStream::connect(runtime.join(wayland_name))?)?;
+    let mut app_queue = apps.new_event_queue::<ProtoClient>();
+    let app_qh = app_queue.handle();
+    let _app_registry = apps.display().get_registry(&app_qh, ());
+    let mut app = ProtoClient::default();
+    app_queue.roundtrip(&mut app)?;
+    let _keyboard = app.seat.as_ref().ok_or("missing wl_seat")?.get_keyboard(&app_qh, ());
+    let first = map_test_window(&mut app, &mut app_queue, &app_qh, "First")?;
+    let second = map_test_window(&mut app, &mut app_queue, &app_qh, "Second")?;
+    assert_eq!(client.active_window()?.map(|w| w.title).as_deref(), Some("Second"), "the active window");
+    second.toplevel.destroy();
+    second.xdg_surface.destroy();
+    second.surface.destroy();
+    app_queue.roundtrip(&mut app)?;
+    assert_eq!(client.active_window()?.map(|w| w.title).as_deref(), Some("First"), "the active window");
+    queue.roundtrip(&mut desktop)?;
+    assert_eq!((desktop.keyboard_focus.clone(), desktop.keyboard_losses), (Some(surface.id()), 0), "the launcher");
+    assert_eq!(app.keyboard_focus, None, "no key goes to the app");
+
+    // With the launcher closed the active window gets the keyboard.
+    launcher.destroy();
+    surface.destroy();
+    queue.roundtrip(&mut desktop)?;
+    app_queue.roundtrip(&mut app)?;
+    assert_eq!(app.keyboard_focus, Some(first.surface.id()));
+
     client.exit_session()?;
     assert!(guard.child.wait()?.success());
     Ok(())
@@ -4857,6 +5874,15 @@ fn xdg_toplevel_icon_abrupt_client_disconnect_never_panics_compositor() -> TestR
     Ok(())
 }
 
+/// What one `wl_pointer.frame` says about vertical scrolling.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+struct VerticalScroll {
+    source: Option<wl_pointer::AxisSource>,
+    px: f64,
+    units: i32,
+    stopped: bool,
+}
+
 #[derive(Default)]
 struct SmoothScrollClient {
     compositor: Option<wl_compositor::WlCompositor>,
@@ -4866,8 +5892,22 @@ struct SmoothScrollClient {
     pointer: Option<wl_pointer::WlPointer>,
     vptr_mgr: Option<ZwlrVirtualPointerManagerV1>,
     configured: bool,
-    axis_values: Vec<f64>,
-    axis_stops: usize,
+    /// The scrolling of each `wl_pointer.frame`, and what came of the next one so far.
+    scrolls: Vec<VerticalScroll>,
+    scroll: VerticalScroll,
+    /// Serial of the last button press.
+    press_serial: Option<u32>,
+    data_manager: Option<wl_data_device_manager::WlDataDeviceManager>,
+    /// `wl_surface.frame` callbacks that came.
+    frames: usize,
+    /// How many drags were canceled, and how many ended with a drop.
+    drags_canceled: usize,
+    drops: usize,
+    dialogs: Option<xdg_wm_dialog_v1::XdgWmDialogV1>,
+    /// The surface under the pointer.
+    pointer_focus: Option<wayland_client::backend::ObjectId>,
+    /// The size each window was asked for last.
+    sizes: std::collections::HashMap<wayland_client::backend::ObjectId, (i32, i32)>,
 }
 
 impl Dispatch<wl_registry::WlRegistry, ()> for SmoothScrollClient {
@@ -4885,7 +5925,9 @@ impl Dispatch<wl_registry::WlRegistry, ()> for SmoothScrollClient {
                 "wl_shm" => state.shm = Some(reg.bind(name, 1, qh, ())),
                 "xdg_wm_base" => state.wm_base = Some(reg.bind(name, version.min(2), qh, ())),
                 "wl_seat" => state.seat = Some(reg.bind(name, version.min(8), qh, ())),
+                "xdg_wm_dialog_v1" => state.dialogs = Some(reg.bind(name, 1, qh, ())),
                 "zwlr_virtual_pointer_manager_v1" => state.vptr_mgr = Some(reg.bind(name, version.min(2), qh, ())),
+                "wl_data_device_manager" => state.data_manager = Some(reg.bind(name, version.min(3), qh, ())),
                 _ => {}
             }
         }
@@ -4970,13 +6012,16 @@ impl Dispatch<xdg_surface::XdgSurface, ()> for SmoothScrollClient {
 }
 impl Dispatch<xdg_toplevel::XdgToplevel, ()> for SmoothScrollClient {
     fn event(
-        _: &mut Self,
-        _: &xdg_toplevel::XdgToplevel,
-        _: xdg_toplevel::Event,
+        state: &mut Self,
+        toplevel: &xdg_toplevel::XdgToplevel,
+        event: xdg_toplevel::Event,
         (): &(),
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
+        if let xdg_toplevel::Event::Configure { width, height, .. } = event {
+            state.sizes.insert(toplevel.id(), (width, height));
+        }
     }
 }
 impl Dispatch<wl_seat::WlSeat, ()> for SmoothScrollClient {
@@ -5011,13 +6056,37 @@ impl Dispatch<wl_pointer::WlPointer, ()> for SmoothScrollClient {
                 value,
                 ..
             } => {
-                state.axis_values.push(value);
+                state.scroll.px += value;
+            }
+            wl_pointer::Event::AxisSource { axis_source } => {
+                state.scroll.source = axis_source.into_result().ok();
+            }
+            wl_pointer::Event::AxisValue120 {
+                axis: wayland_client::WEnum::Value(wl_pointer::Axis::VerticalScroll),
+                value120,
+            } => {
+                state.scroll.units += value120;
             }
             wl_pointer::Event::AxisStop {
                 axis: wayland_client::WEnum::Value(wl_pointer::Axis::VerticalScroll),
                 ..
             } => {
-                state.axis_stops += 1;
+                state.scroll.stopped = true;
+            }
+            wl_pointer::Event::Enter { surface, .. } => state.pointer_focus = Some(surface.id()),
+            wl_pointer::Event::Leave { .. } => state.pointer_focus = None,
+            wl_pointer::Event::Frame => {
+                let scroll = std::mem::take(&mut state.scroll);
+                if scroll != VerticalScroll::default() {
+                    state.scrolls.push(scroll);
+                }
+            }
+            wl_pointer::Event::Button {
+                serial,
+                state: wayland_client::WEnum::Value(wl_pointer::ButtonState::Pressed),
+                ..
+            } => {
+                state.press_serial = Some(serial);
             }
             _ => {}
         }
@@ -5044,6 +6113,226 @@ impl Dispatch<ZwlrVirtualPointerV1, ()> for SmoothScrollClient {
         _: &QueueHandle<Self>,
     ) {
     }
+}
+
+impl Dispatch<wl_data_device_manager::WlDataDeviceManager, ()> for SmoothScrollClient {
+    fn event(
+        _: &mut Self,
+        _: &wl_data_device_manager::WlDataDeviceManager,
+        _: wl_data_device_manager::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+impl Dispatch<wl_data_source::WlDataSource, ()> for SmoothScrollClient {
+    fn event(
+        state: &mut Self,
+        _: &wl_data_source::WlDataSource,
+        event: wl_data_source::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_data_source::Event::Cancelled => state.drags_canceled += 1,
+            wl_data_source::Event::DndDropPerformed => state.drops += 1,
+            _ => {}
+        }
+    }
+}
+impl Dispatch<wl_data_offer::WlDataOffer, ()> for SmoothScrollClient {
+    fn event(
+        _: &mut Self,
+        _: &wl_data_offer::WlDataOffer,
+        _: wl_data_offer::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+impl Dispatch<wl_data_device::WlDataDevice, ()> for SmoothScrollClient {
+    fn event(
+        _: &mut Self,
+        _: &wl_data_device::WlDataDevice,
+        _: wl_data_device::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+
+    wayland_client::event_created_child!(Self, wl_data_device::WlDataDevice, [
+        wl_data_device::EVT_DATA_OFFER_OPCODE => (wl_data_offer::WlDataOffer, ())
+    ]);
+}
+impl Dispatch<wl_callback::WlCallback, ()> for SmoothScrollClient {
+    fn event(
+        state: &mut Self,
+        _: &wl_callback::WlCallback,
+        _: wl_callback::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        state.frames += 1;
+    }
+}
+
+#[test]
+#[allow(clippy::too_many_lines)] // one drag to a drop, one that is canceled
+fn the_picture_of_a_drag_follows_the_pointer_until_the_drop() -> TestResult {
+    use std::os::fd::AsFd as _;
+    use std::os::unix::fs::FileExt as _;
+
+    const GREEN: [u8; 4] = [0x30, 0xc0, 0x20, 0xff]; // blue, green, red
+    const BTN_LEFT: u32 = 0x110;
+    const KEY_ESC: u32 = 1;
+    const FULL: i32 = 1280 * 800 * 4;
+
+    let tmp = tempfile::tempdir()?;
+    let (runtime, config_home, state_home) =
+        (tmp.path().join("run"), tmp.path().join("config"), tmp.path().join("state"));
+    let wayland_name = "wayland-neodesk-drag-picture";
+    let (mut guard, control_sock, _) = spawn_headless_with(
+        &runtime,
+        &config_home,
+        &state_home,
+        wayland_name,
+        "1",
+        &["--output", "1280x800@1"].repeat(2),
+    )?;
+    let socket_path = runtime.join(wayland_name);
+    let conn = Connection::from_socket(UnixStream::connect(&socket_path)?)?;
+    let mut queue = conn.new_event_queue::<SmoothScrollClient>();
+    let qh = queue.handle();
+    let mut st = SmoothScrollClient::default();
+    let _reg = conn.display().get_registry(&qh, ());
+    queue.roundtrip(&mut st)?;
+    queue.roundtrip(&mut st)?;
+    let comp = st.compositor.as_ref().ok_or("missing wl_compositor")?.clone();
+    let vptr = st.vptr_mgr.as_ref().ok_or("missing vptr_mgr")?.create_virtual_pointer(None, &qh, ());
+
+    // A black window, and a green picture of 100 x 40.
+    let file = tempfile::tempfile()?;
+    file.set_len(u64::try_from(FULL + 100 * 40 * 4)?)?;
+    file.write_all_at(&GREEN.repeat(100 * 40), u64::try_from(FULL)?)?;
+    let shm = st.shm.as_ref().ok_or("missing wl_shm")?;
+    let pool = shm.create_pool(file.as_fd(), FULL + 100 * 40 * 4, &qh, ());
+    let surf = comp.create_surface(&qh, ());
+    let wm = st.wm_base.as_ref().ok_or("missing xdg_wm_base")?;
+    let _toplevel = wm.get_xdg_surface(&surf, &qh, ()).get_toplevel(&qh, ());
+    surf.commit();
+    queue.roundtrip(&mut st)?;
+    surf.attach(Some(&pool.create_buffer(0, 1280, 800, 1280 * 4, wl_shm::Format::Xrgb8888, &qh, ())), 0, 0);
+    surf.commit();
+    queue.roundtrip(&mut st)?;
+
+    let to = |x: u32, y: u32| {
+        vptr.motion_absolute(10, x, y, 1280, 800);
+        vptr.frame();
+    };
+    // Where the picture's corners are on a monitor, None when it is not there.
+    let shown_on = |output: &str| -> Result<Option<[usize; 4]>, Box<dyn Error>> {
+        let shot = screencopy_blocking(&socket_path, output, None, false)?;
+        let (greens, _) = shot.pixels.as_chunks::<4>();
+        let at = |i: usize| (i % 1280, i / 1280);
+        let green: Vec<_> =
+            greens.iter().enumerate().filter(|(_, p)| p[..3] == GREEN[..3]).map(|(i, _)| at(i)).collect();
+        let (Some(first), Some(last)) = (green.first(), green.last()) else { return Ok(None) };
+        assert_eq!(green.len(), (last.0 - first.0 + 1) * 40, "all of it, from {first:?} to {last:?}");
+        Ok(Some([first.0, first.1, last.0, last.1]))
+    };
+    let shown = || shown_on("HEADLESS-1");
+
+    to(300, 400);
+    vptr.button(11, BTN_LEFT, wl_pointer::ButtonState::Pressed);
+    vptr.frame();
+    queue.roundtrip(&mut st)?;
+    let manager = st.data_manager.as_ref().ok_or("missing wl_data_device_manager")?.clone();
+    let source = manager.create_data_source(&qh, ());
+    source.offer("text/plain".to_owned());
+    let device = manager.get_data_device(st.seat.as_ref().ok_or("missing wl_seat")?, &qh, ());
+    let picture = comp.create_surface(&qh, ());
+    device.start_drag(Some(&source), &surf, Some(&picture), st.press_serial.ok_or("the window got no click")?);
+    picture.attach(Some(&pool.create_buffer(FULL, 100, 40, 400, wl_shm::Format::Argb8888, &qh, ())), 0, 0);
+    picture.damage_buffer(0, 0, 100, 40);
+    picture.frame(&qh, ());
+    picture.commit();
+    queue.roundtrip(&mut st)?;
+    assert_eq!(shown()?, Some([300, 400, 399, 439]), "at the pointer");
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while st.frames == 0 && Instant::now() < deadline {
+        queue.roundtrip(&mut st)?;
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(st.frames, 1, "the app can go on drawing the picture");
+
+    to(700, 200);
+    queue.roundtrip(&mut st)?;
+    assert_eq!(shown()?, Some([700, 200, 799, 239]), "it follows the pointer");
+    picture.offset(-30, -10);
+    picture.commit();
+    queue.roundtrip(&mut st)?;
+    assert_eq!(shown()?, Some([670, 190, 769, 229]), "the app moves it: the point it was taken at");
+    to(1270, 200);
+    queue.roundtrip(&mut st)?;
+    assert_eq!(shown()?, Some([1240, 190, 1279, 229]), "the left part of it at the edge to the next monitor");
+    assert_eq!(shown_on("HEADLESS-2")?, Some([0, 190, 59, 229]), "and the rest there");
+    to(700, 200);
+    queue.roundtrip(&mut st)?;
+    assert_eq!(shown_on("HEADLESS-2")?, None);
+
+    vptr.button(12, BTN_LEFT, wl_pointer::ButtonState::Released);
+    vptr.frame();
+    queue.roundtrip(&mut st)?;
+    assert_eq!(shown()?, None, "gone with the drop");
+
+    // Esc cancels the next one: at once, and letting go of the button drops nothing.
+    let client = NeoDeskComp::new(&control_sock);
+    vptr.button(13, BTN_LEFT, wl_pointer::ButtonState::Pressed);
+    vptr.frame();
+    queue.roundtrip(&mut st)?;
+    let source = manager.create_data_source(&qh, ());
+    source.offer("text/plain".to_owned());
+    let picture = comp.create_surface(&qh, ());
+    device.start_drag(Some(&source), &surf, Some(&picture), st.press_serial.ok_or("the window got no click")?);
+    picture.attach(Some(&pool.create_buffer(FULL, 100, 40, 400, wl_shm::Format::Argb8888, &qh, ())), 0, 0);
+    picture.commit();
+    (st.drags_canceled, st.drops) = (0, 0);
+    queue.roundtrip(&mut st)?;
+    assert_eq!(shown()?, Some([700, 200, 799, 239]));
+    client.inject_key(KEY_ESC, true)?;
+    client.inject_key(KEY_ESC, false)?;
+    queue.roundtrip(&mut st)?;
+    assert_eq!((shown()?, st.drags_canceled, st.drops), (None, 1, 0));
+    vptr.button(14, BTN_LEFT, wl_pointer::ButtonState::Released);
+    vptr.frame();
+    queue.roundtrip(&mut st)?;
+    assert_eq!((st.drags_canceled, st.drops), (1, 0), "it was over before the button was let go");
+
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}
+
+/// The steps of one turn of the wheel, up to the one that makes them `done`.
+fn wait_for_scroll(
+    queue: &mut EventQueue<SmoothScrollClient>,
+    st: &mut SmoothScrollClient,
+    done: impl Fn(&[VerticalScroll]) -> bool,
+) -> Result<Vec<VerticalScroll>, Box<dyn Error>> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline && !done(&st.scrolls) {
+        queue.roundtrip(st)?;
+        thread::sleep(Duration::from_millis(12));
+    }
+    // Nothing may come after the end.
+    thread::sleep(Duration::from_millis(60));
+    queue.roundtrip(st)?;
+    Ok(std::mem::take(&mut st.scrolls))
 }
 
 #[test]
@@ -5094,49 +6383,67 @@ fn smooth_scroll_default_on_eases_wheel_and_live_reloads_off() -> TestResult {
     vptr.frame();
     queue.roundtrip(&mut st)?;
 
-    // 1. Default config has smooth_scroll = true: a single 45.0 px discrete wheel notch MUST ease
-    //    across multiple sub-frames and conserve 100% of total scroll distance.
-    vptr.axis(20, wl_pointer::Axis::VerticalScroll, 45.0);
-    vptr.frame();
-    let deadline = Instant::now() + Duration::from_millis(450);
-    while Instant::now() < deadline && st.axis_stops == 0 {
-        queue.roundtrip(&mut st)?;
-        thread::sleep(Duration::from_millis(12));
-    }
-    let smooth_frames = st.axis_values.len();
-    let smooth_total: f64 = st.axis_values.iter().sum();
-    assert!(
-        smooth_frames >= 4,
-        "default smooth_scroll=true must deliver multiple eased axis frames, got {smooth_frames} ({:?})",
-        st.axis_values
-    );
-    assert!(
-        (smooth_total - 45.0).abs() < 0.05,
-        "smooth_scroll must conserve total scroll delta (expected 45.0, got {smooth_total:.3})"
-    );
-    assert!(st.axis_stops >= 1, "smooth_scroll must emit wl_pointer::axis_stop upon settling");
+    let units = |scrolls: &[VerticalScroll]| scrolls.iter().map(|s| s.units).sum::<i32>();
 
-    // 2. Persist smooth_scroll = false in $XDG_STATE_HOME/neodesk/hyprland-settings.json and live-reload:
-    //    the next wheel notch MUST deliver a single uninterpolated 45.0 px frame immediately.
+    // 1. Smooth scrolling is on by default: three clicks (45 px) come in many small steps, and all of them arrive.
+    //    Programs have two requests for it (#404). Each step is one of a wheel: wheel units, pixels to match, and no
+    //    stop. GTK takes pixels without units for a finger, and waits for it to lift (#406).
+    for in_clicks in [false, true] {
+        if in_clicks {
+            vptr.axis_discrete(300, wl_pointer::Axis::VerticalScroll, 45.0, 3);
+        } else {
+            vptr.axis(20, wl_pointer::Axis::VerticalScroll, 45.0);
+        }
+        vptr.frame();
+        let scrolls = wait_for_scroll(&mut queue, &mut st, |scrolls| units(scrolls) >= 360)?;
+        assert!(scrolls.len() >= 4, "smooth scrolling needs steps (in clicks: {in_clicks}): {scrolls:?}");
+        for scroll in &scrolls {
+            assert!(
+                scroll.source == Some(wl_pointer::AxisSource::Wheel)
+                    && scroll.units != 0
+                    && !scroll.stopped
+                    && (scroll.px - f64::from(scroll.units) / 8.0).abs() < 0.01,
+                "not a step of a wheel (in clicks: {in_clicks}): {scroll:?}"
+            );
+        }
+        assert_eq!(units(&scrolls), 360, "in clicks: {in_clicks}");
+        let px: f64 = scrolls.iter().map(|s| s.px).sum();
+        assert!((px - 45.0).abs() < 0.01, "45 px became {px} (in clicks: {in_clicks})");
+    }
+
+    // 2. A finger passes as it is, and its end arrives.
+    vptr.axis_source(wl_pointer::AxisSource::Finger);
+    vptr.axis(400, wl_pointer::Axis::VerticalScroll, 7.0);
+    vptr.frame();
+    vptr.axis_source(wl_pointer::AxisSource::Finger);
+    vptr.axis_stop(410, wl_pointer::Axis::VerticalScroll);
+    vptr.frame();
+    let finger = VerticalScroll { source: Some(wl_pointer::AxisSource::Finger), ..VerticalScroll::default() };
+    assert_eq!(
+        wait_for_scroll(&mut queue, &mut st, |scrolls| scrolls.iter().any(|s| s.stopped))?,
+        [VerticalScroll { px: 7.0, ..finger }, VerticalScroll { stopped: true, ..finger }]
+    );
+
+    // 3. Turned off in the settings, and read again: the same turn arrives in one piece, with its clicks.
     let settings_dir = state_home.join("neodesk");
     std::fs::create_dir_all(&settings_dir)?;
     std::fs::write(settings_dir.join("hyprland-settings.json"), r#"{"config":{"input":{"smooth_scroll":false}}}"#)?;
     client.reload_config()?;
-    st.axis_values.clear();
-    st.axis_stops = 0;
-
-    vptr.axis(500, wl_pointer::Axis::VerticalScroll, 45.0);
-    vptr.frame();
-    queue.roundtrip(&mut st)?;
-    thread::sleep(Duration::from_millis(60));
-    queue.roundtrip(&mut st)?;
-    assert_eq!(
-        st.axis_values.len(),
-        1,
-        "smooth_scroll=false must emit exactly 1 raw axis frame, got {:?}",
-        st.axis_values
-    );
-    assert!((st.axis_values[0] - 45.0).abs() < 0.01);
+    for in_clicks in [false, true] {
+        if in_clicks {
+            vptr.axis_discrete(600, wl_pointer::Axis::VerticalScroll, 45.0, 3);
+        } else {
+            vptr.axis(500, wl_pointer::Axis::VerticalScroll, 45.0);
+        }
+        vptr.frame();
+        let whole =
+            VerticalScroll { source: Some(wl_pointer::AxisSource::Wheel), px: 45.0, units: 360, stopped: false };
+        assert_eq!(
+            wait_for_scroll(&mut queue, &mut st, |scrolls| !scrolls.is_empty())?,
+            [whole],
+            "in clicks: {in_clicks}"
+        );
+    }
 
     top.destroy();
     xdg.destroy();
@@ -5156,6 +6463,10 @@ struct InjectKeyClient {
     keyboard: Option<wl_keyboard::WlKeyboard>,
     lock_mgr: Option<ext_session_lock_manager_v1::ExtSessionLockManagerV1>,
     keys: Vec<(u32, u32)>,
+    /// The keys that were down when a window got the keyboard the last time.
+    held: Vec<u32>,
+    /// How often one of its windows was asked to close.
+    asked_to_close: u32,
     locked: bool,
 }
 
@@ -5258,13 +6569,16 @@ impl Dispatch<xdg_surface::XdgSurface, ()> for InjectKeyClient {
 }
 impl Dispatch<xdg_toplevel::XdgToplevel, ()> for InjectKeyClient {
     fn event(
-        _: &mut Self,
+        state: &mut Self,
         _: &xdg_toplevel::XdgToplevel,
-        _: xdg_toplevel::Event,
+        event: xdg_toplevel::Event,
         (): &(),
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
+        if matches!(event, xdg_toplevel::Event::Close) {
+            state.asked_to_close += 1;
+        }
     }
 }
 impl Dispatch<wl_seat::WlSeat, ()> for InjectKeyClient {
@@ -5293,8 +6607,14 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for InjectKeyClient {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let wl_keyboard::Event::Key { key, state: wayland_client::WEnum::Value(ks), .. } = event {
-            state.keys.push((key, u32::from(ks)));
+        match event {
+            wl_keyboard::Event::Key { key, state: wayland_client::WEnum::Value(ks), .. } => {
+                state.keys.push((key, u32::from(ks)));
+            }
+            wl_keyboard::Event::Enter { keys, .. } => {
+                state.held = keys.as_chunks().0.iter().map(|key| u32::from_ne_bytes(*key)).collect();
+            }
+            _ => {}
         }
     }
 }
@@ -5388,11 +6708,14 @@ fn inject_key_and_unicode_drive_shortcuts_focused_clients_and_respect_lock() -> 
     let (_, active_ws) = client.workspaces()?;
     assert_eq!(active_ws, "2", "Super+2 via InjectKey must switch active workspace to 2");
 
-    // 4. Atomic session lock strictly blocks BOTH InjectKey and InjectUnicode.
+    // 4. Atomic session lock strictly blocks BOTH InjectKey and InjectUnicode. Only a key pressed before can be let go.
+    client.inject_key(30, true)?;
     let lock_mgr = st.lock_mgr.as_ref().ok_or("missing ext_session_lock_manager_v1")?.clone();
     let lock = lock_mgr.lock(&qh, ());
     queue.roundtrip(&mut st)?;
     assert!(st.locked, "session lock must engage");
+    client.inject_key(30, false)?;
+    assert!(client.inject_key(30, false).is_err(), "it is no longer pressed");
     assert!(client.inject_key(30, true).is_err(), "inject_key must be refused while locked");
     assert!(client.inject_unicode(u32::from('x')).is_err(), "inject_unicode must be refused while locked");
     lock.unlock_and_destroy();
@@ -5403,6 +6726,556 @@ fn inject_key_and_unicode_drive_shortcuts_focused_clients_and_respect_lock() -> 
     surf.destroy();
     client.exit_session()?;
     assert!(guard.child.wait()?.success());
+    Ok(())
+}
+
+/// The evdev codes of the keys that switch windows.
+mod switch_keys {
+    pub const ESC: u32 = 1;
+    pub const TAB: u32 = 15;
+    pub const F: u32 = 33;
+    pub const SHIFT: u32 = 42;
+    pub const ALT: u32 = 56;
+    pub const F4: u32 = 62;
+    pub const RIGHT: u32 = 106;
+}
+
+/// A compositor with the windows A, B and C, opened in that order.
+struct SwitchRig {
+    guard: CompGuard,
+    client: NeoDeskComp,
+    /// Follows what the compositor tells the shell.
+    events: UnixStream,
+    queue: EventQueue<InjectKeyClient>,
+    st: InjectKeyClient,
+    display: PathBuf,
+    /// Where programs ask the compositor for something.
+    control: PathBuf,
+    /// Pixels for the windows, shared between them.
+    pixels: tempfile::NamedTempFile,
+    _dir: tempfile::TempDir,
+}
+
+const SWITCH_RIG_BYTES: i32 = 1280 * 800 * 4;
+
+impl SwitchRig {
+    fn new(wayland_name: &str) -> Result<Self, Box<dyn Error>> {
+        use std::os::fd::AsFd;
+
+        let dir = tempfile::tempdir()?;
+        let (runtime, config_home, state_home) =
+            (dir.path().join("run"), dir.path().join("config"), dir.path().join("state"));
+        let (guard, control_sock, events_sock) =
+            spawn_headless_with(&runtime, &config_home, &state_home, wayland_name, "1", &["--output", "1280x800@1"])?;
+        let display = runtime.join(wayland_name);
+        let conn = Connection::from_socket(UnixStream::connect(&display)?)?;
+        let mut queue = conn.new_event_queue::<InjectKeyClient>();
+        let qh = queue.handle();
+        let mut st = InjectKeyClient::default();
+        let _reg = conn.display().get_registry(&qh, ());
+        queue.roundtrip(&mut st)?;
+        queue.roundtrip(&mut st)?;
+        let comp = st.compositor.as_ref().ok_or("missing wl_compositor")?.clone();
+        let wm = st.wm_base.as_ref().ok_or("missing xdg_wm_base")?.clone();
+        let pixels = tempfile::NamedTempFile::new()?;
+        pixels.as_file().set_len(u64::try_from(SWITCH_RIG_BYTES)?)?;
+        let shm = st.shm.as_ref().ok_or("missing wl_shm")?;
+        let pool = shm.create_pool(pixels.as_file().as_fd(), SWITCH_RIG_BYTES, &qh, ());
+        for title in ["A", "B", "C"] {
+            let surf = comp.create_surface(&qh, ());
+            let top = wm.get_xdg_surface(&surf, &qh, ()).get_toplevel(&qh, ());
+            top.set_title(title.to_owned());
+            surf.commit();
+            queue.roundtrip(&mut st)?;
+            surf.attach(Some(&pool.create_buffer(0, 640, 480, 640 * 4, wl_shm::Format::Argb8888, &qh, ())), 0, 0);
+            surf.commit();
+            queue.roundtrip(&mut st)?;
+        }
+        st.keys.clear();
+        let events = UnixStream::connect(&events_sock)?;
+        events.set_read_timeout(Some(Duration::from_secs(2)))?;
+        let client = NeoDeskComp::new(&control_sock);
+        Ok(Self { guard, client, events, queue, st, display, control: control_sock, pixels, _dir: dir })
+    }
+
+    /// The active window's title.
+    fn active(&self) -> Result<String, Box<dyn Error>> {
+        match self.client.send(&Request::ActiveWindow)? {
+            Reply::ActiveWindow { window } => Ok(window.map_or_default(|w| w.title)),
+            other => Err(format!("unexpected reply: {other:?}").into()),
+        }
+    }
+
+    /// The title of the window picked while switching, and whether the window switcher has taken over.
+    fn switching(&self) -> Result<Option<(String, bool)>, Box<dyn Error>> {
+        let Some(switching) = self.client.window_switching()? else { return Ok(None) };
+        let window = self.client.wire_windows()?.into_iter().find(|w| w.address == switching.address);
+        Ok(Some((window.ok_or("picked a window that is not there")?.title, switching.handed_over)))
+    }
+
+    fn key(&self, key: u32, down: bool) -> TestResult {
+        Ok(self.client.inject_key(key, down)?)
+    }
+
+    fn tap(&self, key: u32) -> TestResult {
+        self.key(key, true)?;
+        self.key(key, false)
+    }
+
+    /// `Alt` down, `keys` one after the other, `Alt` up; the active window's title after that.
+    fn with_alt(&self, keys: &[u32]) -> Result<String, Box<dyn Error>> {
+        self.key(switch_keys::ALT, true)?;
+        keys.iter().try_for_each(|key| self.tap(*key))?;
+        self.key(switch_keys::ALT, false)?;
+        self.active()
+    }
+
+    /// What the windows got since the last time: evdev code and 1 for down, 0 for up.
+    fn keys_of_the_windows(&mut self) -> Result<Vec<(u32, u32)>, Box<dyn Error>> {
+        self.queue.roundtrip(&mut self.st)?;
+        Ok(std::mem::take(&mut self.st.keys))
+    }
+
+    /// End it; the windows that the shell was told are picked, in order ("" for over).
+    fn finish(mut self) -> Result<Vec<String>, Box<dyn Error>> {
+        let titles: std::collections::HashMap<String, String> =
+            self.client.wire_windows()?.into_iter().map(|w| (w.address, w.title)).collect();
+        self.client.switch_workspace("7")?;
+        let mut told = Vec::new();
+        for line in BufReader::new(&self.events).lines() {
+            match serde_json::from_str::<Event>(&line?)? {
+                Event::WindowSwitching { address } => told.push(address.map_or_default(|a| titles[&a].clone())),
+                Event::WorkspaceChanged { workspace } if workspace == "7" => break,
+                _ => {}
+            }
+        }
+        self.client.exit_session()?;
+        assert!(self.guard.child.wait()?.success());
+        Ok(told)
+    }
+}
+
+/// The Windows key opens Start when it is let go. The app that was told of the press is told of that too (#424).
+#[test]
+fn no_app_thinks_that_the_windows_key_is_held_after_a_tap() -> TestResult {
+    const SUPER: u32 = 125;
+
+    let mut rig = SwitchRig::new("wayland-neodesk-super-tap")?;
+    rig.tap(SUPER)?;
+    assert_eq!(rig.keys_of_the_windows()?, [(SUPER, 1), (SUPER, 0)]);
+    assert_eq!(rig.with_alt(&[switch_keys::TAB])?, "B");
+    rig.keys_of_the_windows()?;
+    assert!(rig.st.held.is_empty(), "the next window is told that these are down: {:?}", rig.st.held);
+    rig.finish()?;
+    Ok(())
+}
+
+/// A program that presses a key and ends, or crashes, before it lets go of it (#425).
+#[test]
+fn a_key_is_let_go_when_the_program_that_pressed_it_ends() -> TestResult {
+    const KEY_A: u32 = 30;
+    const SOCKET_VAR: &str = "NEODESK_TEST_PRESSES_A_AT";
+    if let Some(socket) = std::env::var_os(SOCKET_VAR) {
+        return Ok(NeoDeskComp::new(Path::new(&socket)).inject_key(KEY_A, true)?); // this is that program
+    }
+
+    let mut rig = SwitchRig::new("wayland-neodesk-key-of-ended-program")?;
+    let program = Command::new(std::env::current_exe()?)
+        .args(["--exact", "a_key_is_let_go_when_the_program_that_pressed_it_ends"])
+        .env(SOCKET_VAR, &rig.control)
+        .stdout(Stdio::null())
+        .status()?;
+    assert!(program.success());
+    let mut got = Vec::new();
+    let until = Instant::now() + Duration::from_secs(5);
+    while got.len() < 2 && Instant::now() < until {
+        got.extend(rig.keys_of_the_windows()?);
+    }
+    assert_eq!(got, [(KEY_A, 1), (KEY_A, 0)]);
+    rig.finish()?;
+    Ok(())
+}
+
+#[test]
+fn alt_f4_closes_what_has_the_keyboard() -> TestResult {
+    use switch_keys::F4;
+
+    let mut rig = SwitchRig::new("wayland-neodesk-alt-f4")?;
+    let mut overlay = DesktopOverlay::open(&rig, "neodesk-launcher")?;
+    rig.with_alt(&[F4])?;
+    overlay.keys()?;
+    assert!(overlay.st.closed, "an overlay goes first: it has the keyboard");
+    rig.queue.roundtrip(&mut rig.st)?;
+    assert_eq!(rig.st.asked_to_close, 0, "the window under it stays");
+    overlay.close()?;
+
+    assert_eq!(rig.with_alt(&[F4])?, "C", "the app decides: a window with unsaved work may stay");
+    rig.queue.roundtrip(&mut rig.st)?;
+    assert_eq!(rig.st.asked_to_close, 1);
+    rig.finish()?;
+    Ok(())
+}
+
+/// An app that does not do what it is asked may be busy with a question of its own. One that does not answer hangs,
+/// which the shell is told; only the user ends it (#418).
+#[test]
+fn an_app_that_hangs_is_reported_and_ended_only_by_the_user() -> TestResult {
+    const DISPLAY_VAR: &str = "NEODESK_TEST_HANGS_AT";
+    if let Some(display) = std::env::var_os(DISPLAY_VAR) {
+        let conn = Connection::from_socket(UnixStream::connect(display)?)?; // this is an app that hangs
+        let mut queue = conn.new_event_queue::<ProtoClient>();
+        let qh = queue.handle();
+        let mut app = ProtoClient::default();
+        let _registry = conn.display().get_registry(&qh, ());
+        queue.roundtrip(&mut app)?;
+        queue.roundtrip(&mut app)?;
+        let _window = map_test_window(&mut app, &mut queue, &qh, "hangs")?;
+        thread::sleep(Duration::from_secs(60));
+        return Ok(());
+    }
+
+    let mut rig = SwitchRig::new("wayland-neodesk-not-responding")?;
+    rig.events.set_read_timeout(Some(Duration::from_secs(15)))?;
+    let mut events = BufReader::new(rig.events.try_clone()?).lines().map(|line| {
+        serde_json::from_str::<Event>(&line.map_err(|err| err.to_string())?).map_err(|err| err.to_string())
+    });
+    let address_of = |title: &str| -> Result<String, Box<dyn Error>> {
+        let windows = rig.client.wire_windows()?;
+        Ok(windows.into_iter().find(|w| w.title == title).ok_or_else(|| format!("no window {title}"))?.address)
+    };
+
+    // It answers, and stays open however often it is asked.
+    let window = address_of("C")?;
+    for _ in 0..4 {
+        rig.client.send(&Request::CloseWindow { address: window.clone() })?;
+        rig.queue.roundtrip(&mut rig.st)?;
+    }
+    rig.queue.roundtrip(&mut rig.st)?;
+    assert_eq!(rig.st.asked_to_close, 4);
+    thread::sleep(Duration::from_secs(3)); // a report about these answered requests would now come too early
+
+    // It does not answer, then it does.
+    let asked = Instant::now();
+    rig.client.send(&Request::CloseWindow { address: window.clone() })?;
+    let report = events.find(|e| matches!(e, Ok(Event::WindowNotResponding { .. }) | Err(_)));
+    assert!(matches!(&report, Some(Ok(Event::WindowNotResponding { window })) if window.title == "C"), "{report:?}");
+    assert!(asked.elapsed() >= Duration::from_secs(4), "after {:?}", asked.elapsed());
+    rig.queue.roundtrip(&mut rig.st)?;
+    let report = events.find(|e| matches!(e, Ok(Event::WindowResponding { .. }) | Err(_)));
+    assert!(matches!(&report, Some(Ok(Event::WindowResponding { address })) if *address == window), "{report:?}");
+
+    let mut app = Command::new(std::env::current_exe()?)
+        .args(["--exact", "an_app_that_hangs_is_reported_and_ended_only_by_the_user"])
+        .env(DISPLAY_VAR, &rig.display)
+        .stdout(Stdio::null())
+        .spawn()?;
+    let report = events.find(|e| matches!(e, Ok(Event::WindowOpened { .. }) | Err(_)));
+    assert!(matches!(report, Some(Ok(_))), "{report:?}");
+    let hangs = address_of("hangs")?;
+    for _ in 0..4 {
+        rig.client.send(&Request::CloseWindow { address: hangs.clone() })?;
+    }
+    let report = events.find(|e| matches!(e, Ok(Event::WindowNotResponding { .. }) | Err(_)));
+    assert!(
+        matches!(&report, Some(Ok(Event::WindowNotResponding { window })) if window.title == "hangs"),
+        "{report:?}"
+    );
+    assert!(app.try_wait()?.is_none(), "nobody has decided to end it");
+    assert_eq!(rig.client.send(&Request::EndProgram { address: hangs })?, Reply::Ok);
+    assert!(!app.wait()?.success());
+
+    // What draws the desktop is not ended with one of its windows.
+    let overlay = DesktopOverlay::open(&rig, "neodesk-launcher")?;
+    assert!(matches!(rig.client.send(&Request::EndProgram { address: window })?, Reply::Error { .. }));
+    overlay.close()?;
+    rig.finish()?;
+    Ok(())
+}
+
+#[test]
+fn alt_tab_switches_windows_without_the_shell() -> TestResult {
+    use switch_keys::{ALT, ESC, F, SHIFT, TAB};
+
+    let mut rig = SwitchRig::new("wayland-neodesk-alt-tab")?;
+    assert_eq!(rig.active()?, "C", "the newest window is active");
+
+    // Alt+Tab goes to the window used before; again: back.
+    rig.key(ALT, true)?;
+    rig.tap(TAB)?;
+    assert_eq!(rig.active()?, "C", "nothing changes before Alt is let go");
+    rig.key(ALT, false)?;
+    assert_eq!(rig.active()?, "B", "Alt+Tab switches to the window used before");
+    assert_eq!(rig.keys_of_the_windows()?, [(ALT, 1)], "neither window gets Tab, nor Alt being let go");
+    assert_eq!(rig.with_alt(&[TAB])?, "C", "Alt+Tab again switches back");
+
+    // Each further Tab goes one on, with Shift the other way round, past the ends.
+    assert_eq!(rig.with_alt(&[TAB, TAB])?, "A", "from C, B, A by last use");
+    rig.key(ALT, true)?;
+    rig.key(SHIFT, true)?;
+    rig.tap(TAB)?;
+    rig.key(SHIFT, false)?;
+    rig.key(ALT, false)?;
+    assert_eq!(rig.active()?, "B", "from A, C, B by last use");
+    assert_eq!(rig.with_alt(&[TAB, TAB, TAB])?, "B", "a full round ends where it started");
+
+    // Esc gives up, and the app gets none of the keys that were meant for the switching.
+    rig.keys_of_the_windows()?;
+    assert_eq!(rig.with_alt(&[TAB, F, ESC])?, "B", "Esc stays with the window");
+    assert_eq!(rig.keys_of_the_windows()?, [(ALT, 1), (ALT, 0)]);
+
+    // An empty workspace has no active window: the window used last is the first to go to.
+    rig.client.switch_workspace("5")?;
+    assert_eq!(rig.with_alt(&[TAB])?, "B");
+
+    let told = rig.finish()?;
+    assert_eq!(told, ["B", "", "C", "", "B", "A", "", "B", "", "A", "C", "B", "", "A", "", "B", ""]);
+    Ok(())
+}
+
+/// A part of the desktop that has the keyboard to itself, over the windows of a [`SwitchRig`].
+struct DesktopOverlay {
+    queue: EventQueue<OverlayFocusClient>,
+    st: OverlayFocusClient,
+    surf: wl_surface::WlSurface,
+    layer: zwlr_layer_surface_v1::ZwlrLayerSurfaceV1,
+}
+
+impl DesktopOverlay {
+    fn open(rig: &SwitchRig, namespace: &str) -> Result<Self, Box<dyn Error>> {
+        use std::os::fd::AsFd;
+
+        let conn = Connection::from_socket(UnixStream::connect(&rig.display)?)?;
+        let mut queue = conn.new_event_queue::<OverlayFocusClient>();
+        let qh = queue.handle();
+        let mut st = OverlayFocusClient::default();
+        let _reg = conn.display().get_registry(&qh, ());
+        queue.roundtrip(&mut st)?;
+        queue.roundtrip(&mut st)?;
+        let surf = st.compositor.as_ref().ok_or("missing wl_compositor")?.create_surface(&qh, ());
+        let shell = st.layer_shell.as_ref().ok_or("missing layer_shell")?;
+        let overlay = zwlr_layer_shell_v1::Layer::Overlay;
+        let layer = shell.get_layer_surface(&surf, None, overlay, namespace.to_owned(), &qh, ());
+        layer.set_anchor(zwlr_layer_surface_v1::Anchor::all());
+        layer.set_keyboard_interactivity(zwlr_layer_surface_v1::KeyboardInteractivity::Exclusive);
+        surf.commit();
+        queue.roundtrip(&mut st)?;
+        let shm = st.shm.as_ref().ok_or("missing wl_shm")?;
+        let pool = shm.create_pool(rig.pixels.as_file().as_fd(), SWITCH_RIG_BYTES, &qh, ());
+        surf.attach(Some(&pool.create_buffer(0, 1280, 800, 1280 * 4, wl_shm::Format::Argb8888, &qh, ())), 0, 0);
+        surf.commit();
+        queue.roundtrip(&mut st)?;
+        assert_eq!(st.keyboard_focus, Some(surf.id()), "the overlay has the keyboard");
+        st.keys.clear();
+        Ok(Self { queue, st, surf, layer })
+    }
+
+    /// The keys it got since the last time, as [`SwitchRig::keys_of_the_windows`].
+    fn keys(&mut self) -> Result<Vec<(u32, u32)>, Box<dyn Error>> {
+        self.queue.roundtrip(&mut self.st)?;
+        Ok(std::mem::take(&mut self.st.keys))
+    }
+
+    fn close(mut self) -> TestResult {
+        self.layer.destroy();
+        self.surf.destroy();
+        self.queue.roundtrip(&mut self.st)?;
+        Ok(())
+    }
+}
+
+#[test]
+fn alt_tab_stays_the_compositors_while_the_window_switcher_only_shows_it() -> TestResult {
+    use switch_keys::{ALT, SHIFT, TAB};
+
+    let rig = SwitchRig::new("wayland-neodesk-alt-tab-shown")?;
+    rig.key(ALT, true)?;
+    rig.tap(TAB)?; // C, B, A by last use: B
+    let mut overlay = DesktopOverlay::open(&rig, "window-switcher")?;
+    rig.tap(TAB)?;
+    rig.tap(TAB)?;
+    rig.key(SHIFT, true)?;
+    rig.tap(TAB)?;
+    rig.key(SHIFT, false)?;
+    assert_eq!(rig.switching()?, Some(("A".to_owned(), false)));
+    rig.key(ALT, false)?;
+    assert_eq!(rig.active()?, "A", "at once, without the overlay");
+    assert_eq!(overlay.keys()?, [(SHIFT, 1), (SHIFT, 0)], "no key that it could take for its own");
+
+    // The next one does not wait for the overlay to be gone.
+    assert_eq!(rig.with_alt(&[TAB])?, "C");
+    overlay.close()?;
+    assert_eq!(rig.active()?, "C");
+    assert_eq!(rig.finish()?, ["B", "A", "C", "A", "", "C", ""]);
+    Ok(())
+}
+
+#[test]
+fn alt_tab_leaves_a_prompt_alone() -> TestResult {
+    use switch_keys::{ALT, TAB};
+
+    let rig = SwitchRig::new("wayland-neodesk-alt-tab-prompt")?;
+    let mut prompt = DesktopOverlay::open(&rig, "neodesk-polkit")?;
+    assert_eq!(rig.with_alt(&[TAB, TAB])?, "C", "no switching behind it");
+    assert_eq!(prompt.keys()?, [(ALT, 1), (ALT, 0)]);
+    assert_eq!(prompt.st.keyboard_focus, Some(prompt.surf.id()));
+    prompt.close()?;
+
+    // One that comes up in the middle of the switching ends it.
+    rig.key(ALT, true)?;
+    rig.tap(TAB)?;
+    let mut prompt = DesktopOverlay::open(&rig, "neodesk-polkit")?;
+    rig.key(ALT, false)?;
+    assert_eq!(rig.active()?, "C");
+    assert!(prompt.keys()?.is_empty(), "it was not told that Alt went down either");
+    assert_eq!(prompt.st.keyboard_focus, Some(prompt.surf.id()));
+    prompt.close()?;
+
+    assert_eq!(rig.with_alt(&[TAB])?, "B", "afterwards it works as ever");
+    assert_eq!(rig.finish()?, ["B", "", "B", ""]);
+    Ok(())
+}
+
+#[test]
+fn the_window_switcher_takes_over_from_alt_tab_with_a_key_of_its_own() -> TestResult {
+    use switch_keys::{ALT, F, TAB};
+
+    let rig = SwitchRig::new("wayland-neodesk-alt-tab-overlay")?;
+    rig.key(ALT, true)?;
+    rig.tap(TAB)?; // C, B, A by last use: B
+    let mut overlay = DesktopOverlay::open(&rig, "window-switcher")?;
+    rig.tap(F)?;
+    rig.tap(TAB)?;
+    assert_eq!(rig.switching()?, Some(("B".to_owned(), true)), "it goes on from the window picked so far");
+    assert_eq!(rig.client.window_switching()?.ok_or("not switching")?.held, ["Alt"]);
+    rig.key(ALT, false)?;
+    assert_eq!(rig.active()?, "C", "the compositor chooses nothing itself");
+    assert_eq!(rig.switching()?, Some(("B".to_owned(), true)), "a slow switcher can still ask");
+    assert_eq!(overlay.keys()?, [(F, 1), (F, 0), (TAB, 1), (TAB, 0), (ALT, 0)], "every key, in order");
+    rig.client.window_switcher_stays()?; // there is an F in it
+
+    // Once it is closed, the next Alt+Tab is the compositor's again.
+    rig.key(ALT, true)?;
+    overlay.close()?;
+    rig.tap(TAB)?;
+    assert_eq!(rig.switching()?, Some(("B".to_owned(), false)));
+    rig.key(ALT, false)?;
+    assert_eq!(rig.active()?, "B");
+    assert_eq!(rig.finish()?, ["B", "B", ""]);
+    Ok(())
+}
+
+#[test]
+fn keys_pressed_while_the_window_switcher_chooses_are_not_lost() -> TestResult {
+    use switch_keys::{ALT, F, RIGHT, TAB};
+
+    let mut rig = SwitchRig::new("wayland-neodesk-alt-tab-waiting")?;
+    let a = rig.client.wire_windows()?.into_iter().find(|w| w.title == "A").ok_or("no window A")?.address;
+    rig.key(ALT, true)?;
+    rig.tap(TAB)?; // C, B, A by last use: B
+    let mut overlay = DesktopOverlay::open(&rig, "window-switcher")?;
+    rig.tap(RIGHT)?;
+    rig.key(TAB, true)?;
+    rig.key(ALT, false)?;
+    rig.key(TAB, false)?;
+    rig.keys_of_the_windows()?;
+    overlay.keys()?;
+
+    // It has yet to switch to A: a letter for A, and then Alt+Tab, twice Tab.
+    rig.tap(F)?;
+    assert_eq!(rig.with_alt(&[TAB, TAB])?, "C", "not before the switcher has chosen");
+    assert!(overlay.keys()?.is_empty() && rig.keys_of_the_windows()?.is_empty(), "nobody gets them yet");
+    assert!(matches!(rig.client.send(&Request::FocusWindow { address: a })?, Reply::Ok));
+    overlay.close()?;
+    let since = Instant::now();
+    while rig.active()? != "B" && since.elapsed() < Duration::from_secs(5) {
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(rig.active()?, "B", "from A, C, B by last use");
+    assert_eq!(rig.keys_of_the_windows()?, [(F, 1), (F, 0), (ALT, 1)]);
+
+    // One that does not answer gets them after a while.
+    rig.key(ALT, true)?;
+    rig.tap(TAB)?;
+    let mut overlay = DesktopOverlay::open(&rig, "window-switcher")?;
+    rig.tap(RIGHT)?;
+    rig.key(ALT, false)?;
+    rig.tap(F)?;
+    assert_eq!(overlay.keys()?, [(RIGHT, 1), (RIGHT, 0), (ALT, 0)]);
+    let since = Instant::now();
+    let mut got = Vec::new();
+    while got.len() < 2 && since.elapsed() < Duration::from_secs(5) {
+        thread::sleep(Duration::from_millis(20));
+        got.extend(overlay.keys()?);
+    }
+    assert_eq!(got, [(F, 1), (F, 0)]);
+    overlay.close()?;
+    rig.finish()?;
+    Ok(())
+}
+
+#[test]
+fn a_shift_key_let_go_after_a_waiting_letter_counts_for_it() -> TestResult {
+    use switch_keys::{ALT, F, RIGHT, SHIFT, TAB};
+
+    let mut rig = SwitchRig::new("wayland-neodesk-alt-tab-shift")?;
+    let a = rig.client.wire_windows()?.into_iter().find(|w| w.title == "A").ok_or("no window A")?.address;
+    rig.key(ALT, true)?;
+    rig.tap(TAB)?;
+    let mut overlay = DesktopOverlay::open(&rig, "window-switcher")?;
+    rig.tap(RIGHT)?;
+    rig.key(SHIFT, true)?;
+    rig.key(ALT, false)?;
+    rig.key(F, true)?;
+    rig.key(SHIFT, false)?;
+    rig.key(F, false)?;
+    assert_eq!(overlay.keys()?, [(RIGHT, 1), (RIGHT, 0), (SHIFT, 1), (ALT, 0)]);
+    rig.keys_of_the_windows()?;
+    assert!(matches!(rig.client.send(&Request::FocusWindow { address: a })?, Reply::Ok));
+    overlay.close()?;
+    let since = Instant::now();
+    let mut got = Vec::new();
+    while got.len() < 3 && since.elapsed() < Duration::from_secs(5) {
+        thread::sleep(Duration::from_millis(5));
+        got.extend(rig.keys_of_the_windows()?);
+    }
+    assert_eq!(got, [(F, 1), (SHIFT, 0), (F, 0)], "a capital F for the window");
+    rig.finish()?;
+    Ok(())
+}
+
+#[test]
+fn the_window_switcher_says_whether_it_stays_open() -> TestResult {
+    use switch_keys::{ALT, F, RIGHT, TAB};
+
+    let rig = SwitchRig::new("wayland-neodesk-alt-tab-stays")?;
+    rig.key(ALT, true)?;
+    rig.tap(TAB)?;
+    let mut overlay = DesktopOverlay::open(&rig, "window-switcher")?;
+    rig.tap(F)?; // only the switcher knows whether what is typed is still there when Alt is let go
+    rig.key(ALT, false)?;
+    overlay.keys()?;
+    rig.tap(F)?;
+    assert!(overlay.keys()?.is_empty(), "it may be about to switch");
+    rig.client.window_switcher_stays()?;
+    let since = Instant::now();
+    let mut got = Vec::new();
+    while got.len() < 2 && since.elapsed() < Duration::from_secs(5) {
+        thread::sleep(Duration::from_millis(5));
+        got.extend(overlay.keys()?);
+    }
+    assert_eq!(got, [(F, 1), (F, 0)]);
+    rig.tap(F)?;
+    assert_eq!(overlay.keys()?, [(F, 1), (F, 0)], "nothing waits any more");
+
+    // Held and let go once more, it is asked again.
+    rig.tap(ALT)?;
+    overlay.keys()?;
+    rig.key(RIGHT, true)?;
+    assert!(overlay.keys()?.is_empty(), "it may be about to switch");
+    rig.client.window_switcher_stays()?;
+    rig.key(RIGHT, false)?;
+    overlay.close()?;
+    rig.finish()?;
     Ok(())
 }
 
@@ -5511,6 +7384,265 @@ fn shared_border_drag_resizes_and_shift_drag_rearranges_adjacent_windows() -> Te
     x2.destroy();
     s2.destroy();
     vptr.destroy();
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}
+
+/// Dialogs opened one after the other don't hide each other, and none of them moves later (`#407`).
+#[test]
+fn dialogs_open_beside_each_other_and_stay_there() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let (runtime, config_home, state_home) =
+        (tmp.path().join("run"), tmp.path().join("config"), tmp.path().join("state"));
+    let wayland_name = "wayland-neodesk-cascade";
+    let (mut guard, control_sock, _) =
+        spawn_headless_with(&runtime, &config_home, &state_home, wayland_name, "1", &["--output", "1280x800@1"])?;
+    let client = NeoDeskComp::new(&control_sock);
+    let conn = Connection::from_socket(UnixStream::connect(runtime.join(wayland_name))?)?;
+    let mut queue = conn.new_event_queue::<ProtoClient>();
+    let qh = queue.handle();
+    let _reg = conn.display().get_registry(&qh, ());
+    let mut proto = ProtoClient::default();
+    queue.roundtrip(&mut proto)?;
+
+    let at = |title: &str| -> Result<(i32, i32), Box<dyn Error>> {
+        let windows = client.wire_windows()?;
+        let window = windows.iter().find(|w| w.title == title).ok_or_else(|| format!("no window {title}"))?;
+        assert_eq!(window.floating, title != "editor");
+        Ok((window.x, window.y))
+    };
+    let editor = map_test_window(&mut proto, &mut queue, &qh, "editor")?;
+    let mut dialog = |title: &str, parent: &TestWindow| -> Result<TestWindow, Box<dyn Error>> {
+        let window = map_test_window(&mut proto, &mut queue, &qh, title)?;
+        window.toplevel.set_parent(Some(&parent.toplevel));
+        queue.roundtrip(&mut proto)?;
+        Ok(window)
+    };
+    let first = dialog("first", &editor)?;
+    let (x, y) = at("first")?;
+    let beside = |steps: i32| (x + steps * 32, y + steps * 32);
+    let second = dialog("second", &editor)?;
+    assert_eq!((at("first")?, at("second")?), (beside(0), beside(1)));
+    let third = dialog("third", &second)?;
+    assert_eq!(at("third")?, beside(2), "a dialog of a dialog goes beside that one");
+    assert_eq!((at("first")?, at("second")?), (beside(0), beside(1)));
+
+    first.toplevel.destroy();
+    first.xdg_surface.destroy();
+    first.surface.destroy();
+    let _fourth = dialog("fourth", &editor)?;
+    assert_eq!(at("fourth")?, beside(0), "the middle is free again");
+    assert_eq!((at("second")?, at("third")?), (beside(1), beside(2)), "nothing moves when a dialog closes");
+    drop(third);
+
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}
+
+/// A dialog stays on top of its window when that window gets another size or is moved (#411).
+#[test]
+fn a_dialog_stays_on_its_window_when_the_tiles_change() -> TestResult {
+    use std::os::unix::fs::FileExt as _;
+    const WINDOW: u8 = 0x40;
+    const DIALOG: u8 = 0xc0;
+
+    let tmp = tempfile::tempdir()?;
+    let (runtime, config_home, state_home) =
+        (tmp.path().join("run"), tmp.path().join("config"), tmp.path().join("state"));
+    let wayland_name = "wayland-neodesk-stack";
+    let (mut guard, control_sock, _) =
+        spawn_headless_with(&runtime, &config_home, &state_home, wayland_name, "1", &["--output", "1280x800@1"])?;
+    let client = NeoDeskComp::new(&control_sock);
+    let conn = Connection::from_socket(UnixStream::connect(runtime.join(wayland_name))?)?;
+    let mut queue = conn.new_event_queue::<SmoothScrollClient>();
+    let qh = queue.handle();
+    let mut app = SmoothScrollClient::default();
+    let _reg = conn.display().get_registry(&qh, ());
+    queue.roundtrip(&mut app)?;
+    queue.roundtrip(&mut app)?;
+    let comp = app.compositor.clone().ok_or("missing wl_compositor")?;
+    let shm = app.shm.clone().ok_or("missing wl_shm")?;
+    let wm = app.wm_base.clone().ok_or("missing xdg_wm_base")?;
+    let vptr = app.vptr_mgr.as_ref().ok_or("missing virtual pointer")?.create_virtual_pointer(None, &qh, ());
+
+    let paint = |surface: &wl_surface::WlSurface, (w, h): (i32, i32), shade: u8| -> TestResult {
+        let file = tempfile::tempfile()?;
+        file.write_all_at(&vec![shade; usize::try_from(w * h * 4)?], 0)?;
+        let pool = shm.create_pool(std::os::fd::AsFd::as_fd(&file), w * h * 4, &qh, ());
+        surface.attach(Some(&pool.create_buffer(0, w, h, w * 4, wl_shm::Format::Xrgb8888, &qh, ())), 0, 0);
+        surface.commit();
+        Ok(())
+    };
+    let open = |title: &str,
+                parent: Option<&xdg_toplevel::XdgToplevel>,
+                size: Option<(i32, i32)>,
+                app: &mut _,
+                queue: &mut EventQueue<SmoothScrollClient>| {
+        let surface = comp.create_surface(&qh, ());
+        let toplevel = wm.get_xdg_surface(&surface, &qh, ()).get_toplevel(&qh, ());
+        toplevel.set_title(title.to_owned());
+        toplevel.set_parent(parent);
+        surface.commit();
+        queue.roundtrip(app)?;
+        let shade = if parent.is_some() { DIALOG } else { WINDOW };
+        paint(&surface, size.or_else(|| app.sizes.get(&toplevel.id()).copied()).ok_or("no size")?, shade)?;
+        queue.roundtrip(app)?;
+        Ok::<_, Box<dyn Error>>((surface, toplevel))
+    };
+    let middle = |title: &str| -> Result<(u32, u32), Box<dyn Error>> {
+        let windows = client.wire_windows()?;
+        let w = windows.iter().find(|w| w.title == title).ok_or("no such window")?;
+        Ok((u32::try_from(w.x + w.width / 2)?, u32::try_from(w.y + w.height / 2)?))
+    };
+    let hover = |(x, y): (u32, u32), app: &mut _, queue: &mut EventQueue<_>| -> TestResult {
+        vptr.motion_absolute(1, x, y, 1280, 800);
+        vptr.frame();
+        queue.roundtrip(app)?;
+        Ok(())
+    };
+    // Super and a drag; what is on the screen at the dialog's place meanwhile.
+    let drag = |from, to, app: &mut _, queue: &mut EventQueue<_>| -> Result<u8, Box<dyn Error>> {
+        let (x, y) = middle("question")?;
+        hover(from, app, queue)?;
+        client.inject_key(125, true)?;
+        vptr.button(2, 0x110, wl_pointer::ButtonState::Pressed);
+        hover(to, app, queue)?;
+        let place = (i32::try_from(x)?, i32::try_from(y)?, 4, 4);
+        let seen = screencopy_blocking(&runtime.join(wayland_name), "HEADLESS-1", Some(place), false)?;
+        vptr.button(3, 0x110, wl_pointer::ButtonState::Released);
+        hover(to, app, queue)?;
+        client.inject_key(125, false)?;
+        Ok(seen.pixels[0])
+    };
+
+    let (editor, editor_top) = open("editor", None, None, &mut app, &mut queue)?;
+    let (question, question_top) = open("question", Some(&editor_top), Some((300, 200)), &mut app, &mut queue)?;
+    hover(middle("question")?, &mut app, &mut queue)?;
+    assert_eq!(app.pointer_focus, Some(question.id()));
+
+    // Another window takes half of the monitor. The editor draws itself in its new size a moment later.
+    let full = app.sizes[&editor_top.id()];
+    open("other", None, None, &mut app, &mut queue)?;
+    let half = app.sizes[&editor_top.id()];
+    assert!(half.0 < full.0, "{full:?} -> {half:?}");
+    paint(&editor, half, WINDOW)?;
+    queue.roundtrip(&mut app)?;
+    hover(middle("other")?, &mut app, &mut queue)?;
+    let on_question = middle("question")?;
+    hover(on_question, &mut app, &mut queue)?;
+    assert_eq!(app.pointer_focus, Some(question.id()), "the dialog is behind its window");
+
+    // The editor is dragged a little, with the pointer beside its dialog.
+    let beside = (on_question.0, on_question.1 - 150);
+    hover(beside, &mut app, &mut queue)?;
+    assert_eq!(app.pointer_focus, Some(editor.id()));
+    assert_eq!(drag(beside, (beside.0 + 3, beside.1), &mut app, &mut queue)?, DIALOG);
+    hover(on_question, &mut app, &mut queue)?;
+    assert_eq!(app.pointer_focus, Some(question.id()), "the dialog is behind its window after the drag");
+
+    // A window that its dialog blocks can still be put in another place.
+    app.dialogs.as_ref().ok_or("missing xdg_wm_dialog_v1")?.get_xdg_dialog(&question_top, &qh, ()).set_modal();
+    let (left, right) = (middle("editor")?, middle("other")?);
+    drag(beside, right, &mut app, &mut queue)?;
+    assert_eq!((middle("editor")?, middle("other")?), (right, left));
+    hover(middle("question")?, &mut app, &mut queue)?;
+    assert_eq!(app.pointer_focus, Some(question.id()));
+
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}
+
+/// Whoever goes to a window that a modal dialog blocks gets the dialog (#409).
+#[test]
+fn a_modal_dialog_gets_the_keyboard_of_the_window_it_blocks() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let (runtime, config_home, state_home) =
+        (tmp.path().join("run"), tmp.path().join("config"), tmp.path().join("state"));
+    let wayland_name = "wayland-neodesk-modal";
+    let (mut guard, control_sock, _) = spawn_headless(&runtime, &config_home, &state_home, wayland_name, "1")?;
+    let client = NeoDeskComp::new(&control_sock);
+    let conn = Connection::from_socket(UnixStream::connect(runtime.join(wayland_name))?)?;
+    let mut queue = conn.new_event_queue::<ProtoClient>();
+    let qh = queue.handle();
+    let _reg = conn.display().get_registry(&qh, ());
+    let mut proto = ProtoClient::default();
+    queue.roundtrip(&mut proto)?;
+    let _keyboard = proto.seat.as_ref().ok_or("missing wl_seat")?.get_keyboard(&qh, ());
+    let modal = proto.dialogs.clone().ok_or("missing xdg_wm_dialog_v1")?;
+
+    let editor = map_test_window(&mut proto, &mut queue, &qh, "editor")?;
+    let other = map_test_window(&mut proto, &mut queue, &qh, "other")?;
+    let question = map_test_window(&mut proto, &mut queue, &qh, "question")?;
+    question.toplevel.set_parent(Some(&editor.toplevel));
+    let hint = modal.get_xdg_dialog(&question.toplevel, &qh, ());
+    queue.roundtrip(&mut proto)?;
+
+    let go_to = |title: &str| -> TestResult {
+        let window = client.windows()?.into_iter().find(|w| w.title == title).ok_or("no such window")?;
+        Ok(client.focus_window(&window)?)
+    };
+    let blocked = || -> Result<Vec<String>, Box<dyn Error>> {
+        Ok(client.windows()?.into_iter().filter(|w| w.blocked).map(|w| w.title).collect())
+    };
+    let active = || -> Result<Option<String>, Box<dyn Error>> { Ok(client.active_window()?.map(|w| w.title)) };
+
+    // A dialog that is not modal leaves its window usable.
+    go_to("editor")?;
+    queue.roundtrip(&mut proto)?;
+    assert_eq!((active()?.as_deref(), blocked()?.len()), (Some("editor"), 0));
+    assert_eq!(proto.keyboard_focus, Some(editor.surface.id()));
+
+    // Back on the workspace where a dialog became modal meanwhile.
+    client.switch_workspace("2")?;
+    hint.set_modal();
+    queue.roundtrip(&mut proto)?;
+    client.switch_workspace("1")?;
+    queue.roundtrip(&mut proto)?;
+    assert_eq!((active()?.as_deref(), blocked()?), (Some("question"), vec!["editor".to_owned()]));
+    assert_eq!(proto.keyboard_focus, Some(question.surface.id()));
+
+    // From another window to the blocked one.
+    go_to("other")?;
+    queue.roundtrip(&mut proto)?;
+    assert_eq!(proto.keyboard_focus, Some(other.surface.id()));
+    go_to("editor")?;
+    queue.roundtrip(&mut proto)?;
+    assert_eq!(active()?.as_deref(), Some("question"));
+    assert_eq!(proto.keyboard_focus, Some(question.surface.id()));
+
+    // A dialog that was minimised alone comes back, or nobody could answer it.
+    let dialog = client.windows()?.into_iter().find(|w| w.title == "question").ok_or("no question")?;
+    client.minimise_window(&dialog)?;
+    assert!(blocked()?.is_empty(), "the switcher shows the editor, there is no dialog on the screen");
+    go_to("editor")?;
+    queue.roundtrip(&mut proto)?;
+    assert_eq!((active()?.as_deref(), blocked()?.len()), (Some("question"), 1));
+    assert_eq!(proto.keyboard_focus, Some(question.surface.id()));
+
+    // A question about the question.
+    let sure = map_test_window(&mut proto, &mut queue, &qh, "sure")?;
+    sure.toplevel.set_parent(Some(&question.toplevel));
+    modal.get_xdg_dialog(&sure.toplevel, &qh, ()).set_modal();
+    queue.roundtrip(&mut proto)?;
+    go_to("other")?;
+    go_to("editor")?;
+    queue.roundtrip(&mut proto)?;
+    assert_eq!((active()?.as_deref(), blocked()?), (Some("sure"), vec!["question".to_owned(), "editor".to_owned()]));
+
+    // Answered.
+    for window in [sure, question] {
+        window.toplevel.destroy();
+        window.xdg_surface.destroy();
+        window.surface.destroy();
+    }
+    queue.roundtrip(&mut proto)?;
+    assert_eq!((active()?.as_deref(), blocked()?.len()), (Some("editor"), 0));
+    queue.roundtrip(&mut proto)?;
+    assert_eq!(proto.keyboard_focus, Some(editor.surface.id()));
+
     client.exit_session()?;
     assert!(guard.child.wait()?.success());
     Ok(())
@@ -5727,6 +7859,763 @@ fn sibling_split_defers_left_tile_until_resized_buffer_commits() -> TestResult {
     t1.destroy();
     x1.destroy();
     s1.destroy();
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}
+
+/// Connect to the `Xwayland` that the compositor `comp` started, as an X11 app does.
+fn connect_x11(comp: u32) -> Result<(RustConnection, usize), Box<dyn Error>> {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while Instant::now() < deadline {
+        for entry in std::fs::read_dir("/proc")?.flatten() {
+            let stat = std::fs::read_to_string(entry.path().join("stat")).unwrap_or_default();
+            // The name of the program is in parentheses and can have any character; the parent is the second field after it.
+            let parent =
+                stat.rsplit_once(')').and_then(|(_, rest)| rest.split_whitespace().nth(1)?.parse::<u32>().ok());
+            if parent != Some(comp) {
+                continue;
+            }
+            let arguments = std::fs::read_to_string(entry.path().join("cmdline")).unwrap_or_default();
+            if let Some(display) = arguments.split('\0').find(|argument| argument.starts_with(':'))
+                && let Ok(connected) = RustConnection::connect(Some(display))
+            {
+                return Ok(connected);
+            }
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    Err("the compositor started no Xwayland that answers".into())
+}
+
+/// `count` X11 windows on the screen, each with a picture in it.
+fn open_x11_windows(x11: &RustConnection, screen: usize, count: i16) -> Result<(Vec<u32>, u32), Box<dyn Error>> {
+    let screen = &x11.setup().roots[screen];
+    let brush = x11.generate_id()?;
+    x11.create_gc(brush, screen.root, &CreateGCAux::new().foreground(0x33_66_99))?;
+    let mut windows = Vec::new();
+    for place in 0..count {
+        let window = x11.generate_id()?;
+        let look = CreateWindowAux::new().override_redirect(1).background_pixel(screen.white_pixel);
+        let class = WindowClass::INPUT_OUTPUT;
+        x11.create_window(0, window, screen.root, place * 30, 40, 40, 40, 0, class, screen.root_visual, &look)?;
+        x11.map_window(window)?;
+        windows.push(window);
+    }
+    draw_x11_windows(x11, &windows, brush, 0x33_66_99)?;
+    Ok((windows, brush))
+}
+
+/// Fill the windows with a color, and wait until `Xwayland` has done it.
+fn draw_x11_windows(x11: &RustConnection, windows: &[u32], brush: u32, color: u32) -> Result<(), Box<dyn Error>> {
+    x11.change_gc(brush, &ChangeGCAux::new().foreground(color))?;
+    let everything = [X11Rectangle { x: 0, y: 0, width: 40, height: 40 }];
+    for window in windows {
+        x11.poly_fill_rectangle(*window, brush, &everything)?;
+    }
+    x11.get_input_focus()?.reply()?;
+    Ok(())
+}
+
+/// The memory that a process has for itself, in KiB.
+fn own_memory(process: u32) -> Result<u64, Box<dyn Error>> {
+    let status = std::fs::read_to_string(format!("/proc/{process}/status"))?;
+    let amount = status.lines().find_map(|line| line.strip_prefix("RssAnon:")).ok_or("no RssAnon")?;
+    Ok(amount.trim().trim_end_matches("kB").trim().parse()?)
+}
+
+/// The dialogs of X11 apps block their window too, those that become modal while they are open as well (#409).
+#[test]
+fn a_modal_x11_dialog_gets_the_focus_of_the_window_it_blocks() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let (guard, control_sock, _) = spawn_headless_in(
+        &root.join("runtime"),
+        &root.join("config"),
+        &root.join("state"),
+        "neodesk-comp-x11-modal",
+        "1.0",
+        &[],
+        &[("NEODESK_HEADLESS_XWAYLAND", "1")],
+    )?;
+    let client = NeoDeskComp::new(&control_sock);
+    let (x11, screen) = connect_x11(guard.child.id())?;
+    let screen = &x11.setup().roots[screen];
+    let atom =
+        |name: &str| -> Result<u32, Box<dyn Error>> { Ok(x11.intern_atom(false, name.as_bytes())?.reply()?.atom) };
+    let (net_state, modal) = (atom("_NET_WM_STATE")?, atom("_NET_WM_STATE_MODAL")?);
+    let open = |title: &str, owner: Option<u32>, is_modal: bool| -> Result<u32, Box<dyn Error>> {
+        let window = x11.generate_id()?;
+        let look = CreateWindowAux::new().background_pixel(screen.white_pixel);
+        let class = WindowClass::INPUT_OUTPUT;
+        x11.create_window(0, window, screen.root, 0, 0, 300, 200, 0, class, screen.root_visual, &look)?;
+        x11.change_property8(PropMode::REPLACE, window, AtomEnum::WM_NAME, AtomEnum::STRING, title.as_bytes())?;
+        if let Some(owner) = owner {
+            x11.change_property32(PropMode::REPLACE, window, AtomEnum::WM_TRANSIENT_FOR, AtomEnum::WINDOW, &[owner])?;
+        }
+        if is_modal {
+            x11.change_property32(PropMode::REPLACE, window, net_state, AtomEnum::ATOM, &[modal])?;
+        }
+        x11.map_window(window)?;
+        x11.flush()?;
+        Ok(window)
+    };
+    let becomes = |wanted: (&str, &[&str])| -> TestResult {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let windows = client.windows()?;
+            let active = client.active_window()?.map_or_default(|w| w.title);
+            let mut blocked: Vec<&str> = windows.iter().filter(|w| w.blocked).map(|w| w.title.as_str()).collect();
+            blocked.sort_unstable();
+            if (active.as_str(), blocked.as_slice()) == wanted {
+                return Ok(());
+            }
+            if Instant::now() > deadline {
+                return Err(format!("{active} is active and {blocked:?} blocked instead of {wanted:?}").into());
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let go_to = |title: &str| -> TestResult {
+        let window = client.windows()?.into_iter().find(|w| w.title == title).ok_or("no such window")?;
+        Ok(client.focus_window(&window)?)
+    };
+
+    let editor = open("editor", None, false)?;
+    becomes(("editor", &[]))?;
+    open("question", Some(editor), true)?;
+    becomes(("question", &["editor"]))?;
+    go_to("editor")?;
+    becomes(("question", &["editor"]))?;
+
+    let other = open("other", None, false)?;
+    becomes(("other", &["editor"]))?;
+    let tools = open("tools", Some(other), false)?;
+    becomes(("tools", &["editor"]))?;
+    go_to("other")?;
+    becomes(("other", &["editor"]))?;
+    let add = ClientMessageEvent::new(32, tools, net_state, [1, modal, 0, 1, 0]);
+    x11.send_event(false, screen.root, EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY, add)?;
+    x11.flush()?;
+    becomes(("other", &["editor", "other"]))?;
+    go_to("other")?;
+    becomes(("tools", &["editor", "other"]))?;
+    let remove = ClientMessageEvent::new(32, tools, net_state, [0, modal, 0, 1, 0]);
+    x11.send_event(false, screen.root, EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY, remove)?;
+    x11.flush()?;
+    becomes(("tools", &["editor"]))?;
+    go_to("other")?;
+    becomes(("other", &["editor"]))?;
+    Ok(())
+}
+
+/// Every closed X11 window left its surface and its pictures behind, until the session ran out of memory (#399).
+#[test]
+fn x11_windows_leave_no_memory_behind_when_they_close() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let (guard, _, _) = spawn_headless_in(
+        &root.join("runtime"),
+        &root.join("config"),
+        &root.join("state"),
+        "neodesk-comp-x11-close",
+        "1.0",
+        &[],
+        &[("NEODESK_HEADLESS_XWAYLAND", "1")],
+    )?;
+    let (x11, screen) = connect_x11(guard.child.id())?;
+    let open_and_close = |rounds: u32| -> TestResult {
+        for _ in 0..rounds {
+            let (windows, brush) = open_x11_windows(&x11, screen, 20)?;
+            thread::sleep(Duration::from_millis(60));
+            for window in windows {
+                x11.destroy_window(window)?;
+            }
+            x11.free_gc(brush)?;
+            x11.get_input_focus()?.reply()?;
+        }
+        thread::sleep(Duration::from_millis(500));
+        Ok(())
+    };
+
+    open_and_close(20)?;
+    let before = own_memory(guard.child.id())?;
+    open_and_close(60)?;
+    let after = own_memory(guard.child.id())?;
+    assert!(after < before + 1024, "1,200 closed windows left {} KiB behind", after - before);
+    Ok(())
+}
+
+/// A game or a video in an X11 window draws for hours: a picture must take no memory that stays (#399).
+#[test]
+fn x11_windows_take_no_more_memory_while_they_draw() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let (guard, _, _) = spawn_headless_in(
+        &root.join("runtime"),
+        &root.join("config"),
+        &root.join("state"),
+        "neodesk-comp-x11-draw",
+        "1.0",
+        &[],
+        &[("NEODESK_HEADLESS_XWAYLAND", "1")],
+    )?;
+    let (x11, screen) = connect_x11(guard.child.id())?;
+    let (windows, brush) = open_x11_windows(&x11, screen, 40)?;
+    let draw_for = |time: Duration| -> TestResult {
+        let end = Instant::now() + time;
+        let mut color = 0_u32;
+        while Instant::now() < end {
+            color = (color + 7_919) & 0xff_ff_ff;
+            draw_x11_windows(&x11, &windows, brush, color)?;
+            thread::sleep(Duration::from_millis(4));
+        }
+        Ok(())
+    };
+
+    draw_for(Duration::from_secs(3))?;
+    let before = own_memory(guard.child.id())?;
+    draw_for(Duration::from_secs(10))?;
+    let after = own_memory(guard.child.id())?;
+    assert!(after < before + 512, "10 seconds of pictures took {} KiB", after - before);
+    Ok(())
+}
+
+#[derive(Default)]
+struct IdleNotifyClient {
+    seat: Option<wl_seat::WlSeat>,
+    notifier: Option<ExtIdleNotifierV1>,
+    idled: usize,
+    resumed: usize,
+}
+
+impl Dispatch<wl_registry::WlRegistry, ()> for IdleNotifyClient {
+    fn event(
+        state: &mut Self,
+        reg: &wl_registry::WlRegistry,
+        event: wl_registry::Event,
+        (): &(),
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+    ) {
+        if let wl_registry::Event::Global { name, interface, version } = event {
+            if interface == wl_seat::WlSeat::interface().name {
+                state.seat = Some(reg.bind::<wl_seat::WlSeat, _, _>(name, version.min(9), qh, ()));
+            } else if interface == ExtIdleNotifierV1::interface().name {
+                state.notifier = Some(reg.bind::<ExtIdleNotifierV1, _, _>(name, version.min(1), qh, ()));
+            }
+        }
+    }
+}
+
+impl Dispatch<wl_seat::WlSeat, ()> for IdleNotifyClient {
+    fn event(_: &mut Self, _: &wl_seat::WlSeat, _: wl_seat::Event, (): &(), _: &Connection, _: &QueueHandle<Self>) {}
+}
+
+impl Dispatch<ExtIdleNotifierV1, ()> for IdleNotifyClient {
+    fn event(
+        _: &mut Self,
+        _: &ExtIdleNotifierV1,
+        _: <ExtIdleNotifierV1 as Proxy>::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<ExtIdleNotificationV1, ()> for IdleNotifyClient {
+    fn event(
+        state: &mut Self,
+        _: &ExtIdleNotificationV1,
+        event: ext_idle_notification_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            ext_idle_notification_v1::Event::Idled => state.idled += 1,
+            ext_idle_notification_v1::Event::Resumed => state.resumed += 1,
+            _ => {}
+        }
+    }
+}
+
+#[test]
+fn notify_user_activity_ipc_resumes_ext_idle_notify_v1() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let runtime = tmp.path().join("run");
+    let config_home = tmp.path().join("config");
+    let state_home = tmp.path().join("state");
+    let wayland_name = "wayland-neodesk-idle-activity";
+
+    let (mut guard, control_sock, _) = spawn_headless(&runtime, &config_home, &state_home, wayland_name, "1")?;
+    let client = NeoDeskComp::new(&control_sock);
+
+    let stream = UnixStream::connect(runtime.join(wayland_name))?;
+    let conn = Connection::from_socket(stream)?;
+    let mut queue = conn.new_event_queue::<IdleNotifyClient>();
+    let qh = queue.handle();
+    let _registry = conn.display().get_registry(&qh, ());
+    let mut state = IdleNotifyClient::default();
+    queue.roundtrip(&mut state)?;
+
+    let seat = state.seat.as_ref().ok_or("missing wl_seat")?.clone();
+    let notifier = state.notifier.as_ref().ok_or("missing ext_idle_notifier_v1")?.clone();
+    let notification = notifier.get_idle_notification(150, &seat, &qh, ());
+    queue.roundtrip(&mut state)?;
+
+    // Wait for the 150 ms idle timer to fire Idled.
+    let idle_deadline = Instant::now() + Duration::from_secs(3);
+    while state.idled == 0 {
+        assert!(Instant::now() < idle_deadline, "ext_idle_notification_v1 never fired Idled");
+        queue.roundtrip(&mut state)?;
+        thread::sleep(Duration::from_millis(25));
+    }
+    assert_eq!(state.resumed, 0);
+
+    // Send Request::NotifyUserActivity (the path wired from org.freedesktop.ScreenSaver.SimulateUserActivity).
+    assert_eq!(client.send(&Request::NotifyUserActivity)?, Reply::Ok);
+
+    // Compositor must emit ext_idle_notification_v1::Event::Resumed to wake idle/blanking listeners.
+    let resume_deadline = Instant::now() + Duration::from_secs(3);
+    while state.resumed == 0 {
+        assert!(Instant::now() < resume_deadline, "Request::NotifyUserActivity did not emit ext-idle-notify Resumed");
+        queue.roundtrip(&mut state)?;
+        thread::sleep(Duration::from_millis(20));
+    }
+
+    notification.destroy();
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}
+
+impl Dispatch<ZwpIdleInhibitManagerV1, ()> for ProtoClient {
+    fn event(
+        _: &mut Self,
+        _: &ZwpIdleInhibitManagerV1,
+        _: <ZwpIdleInhibitManagerV1 as Proxy>::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<ZwpIdleInhibitorV1, ()> for ProtoClient {
+    fn event(
+        _: &mut Self,
+        _: &ZwpIdleInhibitorV1,
+        _: <ZwpIdleInhibitorV1 as Proxy>::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<ExtIdleNotifierV1, ()> for ProtoClient {
+    fn event(
+        _: &mut Self,
+        _: &ExtIdleNotifierV1,
+        _: <ExtIdleNotifierV1 as Proxy>::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<ExtIdleNotificationV1, ()> for ProtoClient {
+    fn event(
+        state: &mut Self,
+        _: &ExtIdleNotificationV1,
+        event: ext_idle_notification_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            ext_idle_notification_v1::Event::Idled => state.idle_idled += 1,
+            ext_idle_notification_v1::Event::Resumed => state.idle_resumed += 1,
+            _ => {}
+        }
+    }
+}
+
+#[test]
+#[allow(clippy::too_many_lines)] // full Wayland zwp_idle_inhibit_manager_v1 visibility & IPC scenario
+fn idle_inhibit_visibility_and_ipc_follow_surface_state() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let runtime = tmp.path().join("run");
+    let config_home = tmp.path().join("config");
+    let state_home = tmp.path().join("state");
+    let wayland_name = "wayland-neodesk-idle-inhibit-vis";
+
+    let (mut guard, control_sock, events_sock) =
+        spawn_headless(&runtime, &config_home, &state_home, wayland_name, "1")?;
+    let client = NeoDeskComp::new(&control_sock);
+
+    let ev_stream = UnixStream::connect(&events_sock)?;
+    ev_stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+    let mut ev_reader = BufReader::new(ev_stream);
+    let wait_inhibitor_event = |reader: &mut BufReader<UnixStream>| -> TestResult {
+        let mut line = String::new();
+        for _ in 0..16 {
+            line.clear();
+            reader.read_line(&mut line)?;
+            if serde_json::from_str::<Event>(line.trim())? == Event::IdleInhibitorsChanged {
+                return Ok(());
+            }
+        }
+        Err("did not receive Event::IdleInhibitorsChanged".into())
+    };
+
+    let stream = UnixStream::connect(runtime.join(wayland_name))?;
+    let conn = Connection::from_socket(stream)?;
+    let mut queue = conn.new_event_queue::<ProtoClient>();
+    let qh = queue.handle();
+    let _registry = conn.display().get_registry(&qh, ());
+    let mut proto = ProtoClient::default();
+    queue.roundtrip(&mut proto)?;
+
+    let surface = proto.compositor.as_ref().ok_or("missing wl_compositor")?.create_surface(&qh, ());
+    let xdg_surf = proto.xdg_wm_base.as_ref().ok_or("missing xdg_wm_base")?.get_xdg_surface(&surface, &qh, ());
+    let toplevel = xdg_surf.get_toplevel(&qh, ());
+    toplevel.set_app_id("org.example.Player".to_owned());
+    toplevel.set_title("Movie.mkv".to_owned());
+    surface.commit();
+    queue.roundtrip(&mut proto)?;
+
+    let seat = proto.seat.as_ref().ok_or("missing wl_seat")?.clone();
+    let notifier = proto.idle_notifier.as_ref().ok_or("missing ext_idle_notifier_v1")?.clone();
+    let notification = notifier.get_idle_notification(150, &seat, &qh, ());
+    let mgr = proto.idle_inhibit_mgr.as_ref().ok_or("missing zwp_idle_inhibit_manager_v1")?.clone();
+
+    // Creating an inhibitor before attaching a buffer must NOT inhibit idle or report in IPC.
+    let inhib1 = mgr.create_inhibitor(&surface, &qh, ());
+    queue.roundtrip(&mut proto)?;
+    assert_eq!(client.idle_inhibitors()?, Vec::<WireIdleInhibitor>::new());
+
+    // Attach a real SHM buffer so the window becomes visible on workspace "1".
+    let (w, h) = (128, 96);
+    let file = tempfile::tempfile()?;
+    file.set_len(u64::try_from(w * h * 4)?)?;
+    let pool =
+        proto.shm.as_ref().ok_or("missing wl_shm")?.create_pool(std::os::fd::AsFd::as_fd(&file), w * h * 4, &qh, ());
+    let buffer = pool.create_buffer(0, w, h, w * 4, wl_shm::Format::Argb8888, &qh, ());
+    surface.attach(Some(&buffer), 0, 0);
+    surface.commit();
+    queue.roundtrip(&mut proto)?;
+
+    let expected = vec![WireIdleInhibitor {
+        app_id: "org.example.Player".to_owned(),
+        title: "Movie.mkv".to_owned(),
+        reason: String::new(),
+    }];
+    assert_eq!(client.idle_inhibitors()?, expected);
+    wait_inhibitor_event(&mut ev_reader)?;
+
+    // While visible and inhibiting, reset idle activity and verify the 150 ms timer does NOT fire Idled.
+    let _ = client.send(&Request::NotifyUserActivity)?;
+    queue.roundtrip(&mut proto)?;
+    let idled_before = proto.idle_idled;
+    thread::sleep(Duration::from_millis(320));
+    queue.roundtrip(&mut proto)?;
+    assert_eq!(proto.idle_idled, idled_before, "visible inhibiting surface must hold off ext-idle-notify Idled");
+
+    // Minimizing the window hides it: IPC drops it and ext-idle-notify MUST fire Idled.
+    let win = client.windows()?.into_iter().next().ok_or("expected mapped window")?;
+    client.minimise_window(&win)?;
+    assert_eq!(client.idle_inhibitors()?, Vec::<WireIdleInhibitor>::new());
+    wait_inhibitor_event(&mut ev_reader)?;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while proto.idle_idled == idled_before {
+        assert!(Instant::now() < deadline, "minimized window still blocked ext-idle-notify Idled");
+        queue.roundtrip(&mut proto)?;
+        thread::sleep(Duration::from_millis(25));
+    }
+
+    // Restoring makes it visible and inhibiting again.
+    client.restore_window(&win)?;
+    assert_eq!(client.idle_inhibitors()?, expected);
+    wait_inhibitor_event(&mut ev_reader)?;
+
+    // Switching to another workspace hides the window: IPC drops it and Idled fires again.
+    let _ = client.send(&Request::NotifyUserActivity)?;
+    queue.roundtrip(&mut proto)?;
+    let idled_before_ws = proto.idle_idled;
+    client.switch_workspace("2")?;
+    assert_eq!(client.idle_inhibitors()?, Vec::<WireIdleInhibitor>::new());
+    wait_inhibitor_event(&mut ev_reader)?;
+    let ws_deadline = Instant::now() + Duration::from_secs(3);
+    while proto.idle_idled == idled_before_ws {
+        assert!(Instant::now() < ws_deadline, "window on hidden workspace still blocked ext-idle-notify Idled");
+        queue.roundtrip(&mut proto)?;
+        thread::sleep(Duration::from_millis(25));
+    }
+
+    // Switching back restores visibility.
+    client.switch_workspace("1")?;
+    assert_eq!(client.idle_inhibitors()?, expected);
+    wait_inhibitor_event(&mut ev_reader)?;
+
+    // Hiding the window with a null-buffer commit removes its inhibitor until remapped.
+    surface.attach(None, 0, 0);
+    surface.commit();
+    queue.roundtrip(&mut proto)?;
+    assert_eq!(client.idle_inhibitors()?, Vec::<WireIdleInhibitor>::new());
+    wait_inhibitor_event(&mut ev_reader)?;
+
+    toplevel.set_app_id("org.example.Player".to_owned());
+    toplevel.set_title("Movie.mkv".to_owned());
+    surface.attach(Some(&buffer), 0, 0);
+    surface.commit();
+    queue.roundtrip(&mut proto)?;
+    assert_eq!(client.idle_inhibitors()?, expected);
+    wait_inhibitor_event(&mut ev_reader)?;
+
+    // Multiple inhibitors on the same surface stay active until the last one is destroyed.
+    let inhib2 = mgr.create_inhibitor(&surface, &qh, ());
+    queue.roundtrip(&mut proto)?;
+    inhib1.destroy();
+    queue.roundtrip(&mut proto)?;
+    assert_eq!(client.idle_inhibitors()?, expected, "second inhibitor on same surface must remain active");
+    inhib2.destroy();
+    queue.roundtrip(&mut proto)?;
+    assert_eq!(client.idle_inhibitors()?, Vec::<WireIdleInhibitor>::new());
+    wait_inhibitor_event(&mut ev_reader)?;
+
+    // Game Mode also appears in Request::IdleInhibitors while enabled.
+    assert_eq!(client.send(&Request::SetGameMode { enabled: true })?, Reply::Ok);
+    assert_eq!(
+        client.idle_inhibitors()?,
+        vec![WireIdleInhibitor {
+            app_id: String::new(),
+            title: "Game Mode".to_owned(),
+            reason: "Keeping screen on".to_owned(),
+        }]
+    );
+    assert_eq!(client.send(&Request::SetGameMode { enabled: false })?, Reply::Ok);
+    assert_eq!(client.idle_inhibitors()?, Vec::<WireIdleInhibitor>::new());
+
+    notification.destroy();
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}
+
+impl Dispatch<wl_subcompositor::WlSubcompositor, ()> for ProtoClient {
+    fn event(
+        _: &mut Self,
+        _: &wl_subcompositor::WlSubcompositor,
+        _: wl_subcompositor::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<wl_subsurface::WlSubsurface, ()> for ProtoClient {
+    fn event(
+        _: &mut Self,
+        _: &wl_subsurface::WlSubsurface,
+        _: wl_subsurface::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<zwlr_layer_shell_v1::ZwlrLayerShellV1, ()> for ProtoClient {
+    fn event(
+        _: &mut Self,
+        _: &zwlr_layer_shell_v1::ZwlrLayerShellV1,
+        _: zwlr_layer_shell_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, ()> for ProtoClient {
+    fn event(
+        _: &mut Self,
+        layer: &zwlr_layer_surface_v1::ZwlrLayerSurfaceV1,
+        event: zwlr_layer_surface_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let zwlr_layer_surface_v1::Event::Configure { serial, .. } = event {
+            layer.ack_configure(serial);
+        }
+    }
+}
+
+#[test]
+#[allow(clippy::too_many_lines)] // tests stacking-order fullscreen occlusion and synchronized layer subsurface commits
+fn idle_inhibit_stacking_above_fullscreen_and_sync_subsurface_commit() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let runtime = tmp.path().join("run");
+    let config_home = tmp.path().join("config");
+    let state_home = tmp.path().join("state");
+    let wayland_name = "wayland-neodesk-idle-inhibit-stack-sync";
+
+    let (mut guard, control_sock, events_sock) =
+        spawn_headless(&runtime, &config_home, &state_home, wayland_name, "1")?;
+    let client = NeoDeskComp::new(&control_sock);
+
+    let ev_stream = UnixStream::connect(&events_sock)?;
+    ev_stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+    let mut ev_reader = BufReader::new(ev_stream);
+    let wait_inhibitor_event = |reader: &mut BufReader<UnixStream>| -> TestResult {
+        let mut line = String::new();
+        for _ in 0..32 {
+            line.clear();
+            reader.read_line(&mut line)?;
+            if serde_json::from_str::<Event>(line.trim())? == Event::IdleInhibitorsChanged {
+                return Ok(());
+            }
+        }
+        Err("did not receive Event::IdleInhibitorsChanged".into())
+    };
+
+    let stream = UnixStream::connect(runtime.join(wayland_name))?;
+    let conn = Connection::from_socket(stream)?;
+    let mut queue = conn.new_event_queue::<ProtoClient>();
+    let qh = queue.handle();
+    let _registry = conn.display().get_registry(&qh, ());
+    let mut proto = ProtoClient::default();
+    queue.roundtrip(&mut proto)?;
+
+    let comp = proto.compositor.as_ref().ok_or("missing wl_compositor")?.clone();
+    let subcomp = proto.subcompositor.as_ref().ok_or("missing wl_subcompositor")?.clone();
+    let xdg = proto.xdg_wm_base.as_ref().ok_or("missing xdg_wm_base")?.clone();
+    let layer_shell = proto.layer_shell.as_ref().ok_or("missing zwlr_layer_shell_v1")?.clone();
+    let mgr = proto.idle_inhibit_mgr.as_ref().ok_or("missing zwp_idle_inhibit_manager_v1")?.clone();
+
+    let (w, h) = (128, 96);
+    let file = tempfile::tempfile()?;
+    file.set_len(u64::try_from(w * h * 4)?)?;
+    let pool =
+        proto.shm.as_ref().ok_or("missing wl_shm")?.create_pool(std::os::fd::AsFd::as_fd(&file), w * h * 4, &qh, ());
+    let buffer = pool.create_buffer(0, w, h, w * 4, wl_shm::Format::Argb8888, &qh, ());
+
+    // 1. Synchronized subsurface of an already-mapped layer surface (zero managed windows present):
+    //    committing the parent layer latches the child buffer and must resync inhibitors immediately.
+    let layer_surf = comp.create_surface(&qh, ());
+    let layer = layer_shell.get_layer_surface(
+        &layer_surf,
+        None,
+        zwlr_layer_shell_v1::Layer::Overlay,
+        "test-video-overlay".into(),
+        &qh,
+        (),
+    );
+    layer.set_size(128, 96);
+    layer_surf.commit();
+    queue.roundtrip(&mut proto)?;
+    layer_surf.attach(Some(&buffer), 0, 0);
+    layer_surf.commit();
+    queue.roundtrip(&mut proto)?;
+
+    let child_surf = comp.create_surface(&qh, ());
+    let sub = subcomp.get_subsurface(&child_surf, &layer_surf, &qh, ());
+    sub.set_sync();
+    let sub_inhib = mgr.create_inhibitor(&child_surf, &qh, ());
+    queue.roundtrip(&mut proto)?;
+    assert_eq!(client.idle_inhibitors()?, Vec::<WireIdleInhibitor>::new());
+
+    // Commit buffer on synchronized child, then commit parent to latch it.
+    child_surf.attach(Some(&buffer), 0, 0);
+    child_surf.commit();
+    queue.roundtrip(&mut proto)?;
+    layer_surf.commit();
+    queue.roundtrip(&mut proto)?;
+    // The event comes first: a question about the list brings the list up to date by itself.
+    wait_inhibitor_event(&mut ev_reader)?;
+    assert_eq!(
+        client.idle_inhibitors()?,
+        vec![WireIdleInhibitor {
+            app_id: "test-video-overlay".to_owned(),
+            title: "test-video-overlay".to_owned(),
+            reason: String::new(),
+        }]
+    );
+
+    // Detach child buffer and latch via parent commit: inhibitor must drop immediately.
+    child_surf.attach(None, 0, 0);
+    child_surf.commit();
+    queue.roundtrip(&mut proto)?;
+    layer_surf.commit();
+    queue.roundtrip(&mut proto)?;
+    wait_inhibitor_event(&mut ev_reader)?;
+    assert_eq!(client.idle_inhibitors()?, Vec::<WireIdleInhibitor>::new());
+
+    sub_inhib.destroy();
+    sub.destroy();
+    child_surf.destroy();
+    layer.destroy();
+    layer_surf.destroy();
+    queue.roundtrip(&mut proto)?;
+
+    // 2. Non-fullscreen inhibiting player raised ABOVE a fullscreen window stays visible and inhibits;
+    //    raising the fullscreen window above the player occludes it and drops the inhibitor.
+    let fs_surf = comp.create_surface(&qh, ());
+    let fs_xdg = xdg.get_xdg_surface(&fs_surf, &qh, ());
+    let fs_top = fs_xdg.get_toplevel(&qh, ());
+    fs_top.set_app_id("org.example.Game".to_owned());
+    fs_top.set_title("Fullscreen Game".to_owned());
+    fs_top.set_fullscreen(None);
+    fs_surf.commit();
+    queue.roundtrip(&mut proto)?;
+    fs_surf.attach(Some(&buffer), 0, 0);
+    fs_surf.commit();
+    queue.roundtrip(&mut proto)?;
+
+    let player_surf = comp.create_surface(&qh, ());
+    let player_xdg = xdg.get_xdg_surface(&player_surf, &qh, ());
+    let player_top = player_xdg.get_toplevel(&qh, ());
+    player_top.set_app_id("org.example.Player".to_owned());
+    player_top.set_title("PiP Player".to_owned());
+    player_surf.commit();
+    queue.roundtrip(&mut proto)?;
+    let player_inhib = mgr.create_inhibitor(&player_surf, &qh, ());
+    player_surf.attach(Some(&buffer), 0, 0);
+    player_surf.commit();
+    queue.roundtrip(&mut proto)?;
+    wait_inhibitor_event(&mut ev_reader)?;
+
+    let wins = client.windows()?;
+    let fs_win = wins.iter().find(|w| w.title == "Fullscreen Game").ok_or("missing fullscreen window")?.clone();
+    let player_win = wins.iter().find(|w| w.title == "PiP Player").ok_or("missing player window")?.clone();
+
+    let player_expected = vec![WireIdleInhibitor {
+        app_id: "org.example.Player".to_owned(),
+        title: "PiP Player".to_owned(),
+        reason: String::new(),
+    }];
+
+    // Raise player above the fullscreen window: player is visible so its inhibitor MUST remain active.
+    client.focus_window(&player_win)?;
+    assert_eq!(client.idle_inhibitors()?, player_expected);
+
+    // Raise fullscreen window above the player: player is occluded so its inhibitor MUST drop.
+    client.focus_window(&fs_win)?;
+    wait_inhibitor_event(&mut ev_reader)?;
+    assert_eq!(client.idle_inhibitors()?, Vec::<WireIdleInhibitor>::new());
+
+    // Raise player back above the fullscreen window: inhibitor MUST resume.
+    client.focus_window(&player_win)?;
+    wait_inhibitor_event(&mut ev_reader)?;
+    assert_eq!(client.idle_inhibitors()?, player_expected);
+
+    player_inhib.destroy();
     client.exit_session()?;
     assert!(guard.child.wait()?.success());
     Ok(())

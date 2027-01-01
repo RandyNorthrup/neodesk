@@ -1,0 +1,303 @@
+From: Randy Northrup <randy.northrup@gmail.com>
+Date: Thu, 31 Dec 2026 04:12:00 -0800
+Subject: [PATCH] msi: Select features as Windows does.
+
+The Condition table was only looked at when no feature was named on the
+command line. "REMOVE=ALL" therefore left a feature behind that a condition
+had switched on, with its files, and the product stayed installed. The
+conditions now always come first.
+
+Naming a feature now also affects others, as on Windows:
+- adding one brings its parents along, removing one removes its children, and
+  advertising one advertises them;
+- a feature below one with level 0 can't be selected;
+- the install level does not matter once features were named. A feature whose
+  parent is above it could be added, but not removed again.
+
+A run that only removes features registers them as absent.
+
+One difference to Windows is on purpose: when a feature was installed because
+of a condition, and the condition is false when the product is uninstalled,
+Windows keeps the feature and the product forever. Here the product is gone
+from the list. The files of the feature stay in both cases.
+
+The test passes on Windows 11.
+
+diff --git a/dlls/msi/action.c b/dlls/msi/action.c
+index 85007d5..de580e5 100644
+--- a/dlls/msi/action.c
++++ b/dlls/msi/action.c
+@@ -1530,6 +1530,77 @@ static inline BOOL is_feature_selected( MSIFEATURE *feature, INT level )
+     return (feature->Level > 0 && feature->Level <= level);
+ }
+ 
++/* a feature can't be selected when it or one of its parents has level 0 */
++static BOOL is_feature_disabled( MSIPACKAGE *package, MSIFEATURE *feature )
++{
++    while (feature && feature->Level > 0)
++        feature = feature->Feature_Parent ? msi_get_loaded_feature( package, feature->Feature_Parent ) : NULL;
++    return !!feature;
++}
++
++static INSTALLSTATE get_removed_state( MSIFEATURE *feature )
++{
++    return feature->Installed == INSTALLSTATE_ABSENT ? INSTALLSTATE_UNKNOWN : INSTALLSTATE_ABSENT;
++}
++
++static void remove_children( MSIFEATURE *feature )
++{
++    FeatureList *fl;
++
++    LIST_FOR_EACH_ENTRY( fl, &feature->Children, FeatureList, entry )
++    {
++        if (fl->feature->Level > 0)
++        {
++            fl->feature->Action = get_removed_state( fl->feature );
++            fl->feature->ActionRequest = fl->feature->Action;
++        }
++        remove_children( fl->feature );
++    }
++}
++
++static void advertise_children( MSIFEATURE *feature )
++{
++    FeatureList *fl;
++
++    LIST_FOR_EACH_ENTRY( fl, &feature->Children, FeatureList, entry )
++    {
++        if (fl->feature->ActionRequest == INSTALLSTATE_LOCAL || fl->feature->ActionRequest == INSTALLSTATE_SOURCE)
++        {
++            fl->feature->Action = INSTALLSTATE_ADVERTISED;
++            fl->feature->ActionRequest = INSTALLSTATE_ADVERTISED;
++        }
++        advertise_children( fl->feature );
++    }
++}
++
++/* a feature brings its parents along when it is added, and takes its children with it when it is removed */
++static void select_feature( MSIPACKAGE *package, MSIFEATURE *feature, INSTALLSTATE state, BOOL remove )
++{
++    MSIFEATURE *parent = feature;
++
++    feature->Action = state;
++    feature->ActionRequest = state;
++
++    if (remove)
++    {
++        remove_children( feature );
++        return;
++    }
++    if (state != INSTALLSTATE_LOCAL && state != INSTALLSTATE_SOURCE && state != INSTALLSTATE_ADVERTISED) return;
++    if (state == INSTALLSTATE_ADVERTISED) advertise_children( feature );
++
++    while (parent->Feature_Parent && (parent = msi_get_loaded_feature( package, parent->Feature_Parent )))
++    {
++        if (parent->ActionRequest != INSTALLSTATE_UNKNOWN) continue;
++        if (parent->Installed == INSTALLSTATE_ABSENT ||
++            (parent->Installed == INSTALLSTATE_ADVERTISED && state != INSTALLSTATE_ADVERTISED))
++        {
++            parent->Action = state;
++            parent->ActionRequest = state;
++        }
++    }
++}
++
+ static BOOL process_state_property(MSIPACKAGE* package, int level,
+                                    LPCWSTR property, INSTALLSTATE state)
+ {
+@@ -1544,13 +1615,13 @@ static BOOL process_state_property(MSIPACKAGE* package, int level,
+ 
+     LIST_FOR_EACH_ENTRY( feature, &package->features, MSIFEATURE, entry )
+     {
+-        if (feature->Level <= 0)
++        if (is_feature_disabled( package, feature ))
+             continue;
+ 
+         if (reinstall)
+             state = (feature->Installed == INSTALLSTATE_ABSENT ? INSTALLSTATE_UNKNOWN : feature->Installed);
+         else if (remove)
+-            state = (feature->Installed == INSTALLSTATE_ABSENT ? INSTALLSTATE_UNKNOWN : INSTALLSTATE_ABSENT);
++            state = get_removed_state( feature );
+ 
+         if (!wcsicmp( override, L"ALL" ))
+         {
+@@ -1569,8 +1640,7 @@ static BOOL process_state_property(MSIPACKAGE* package, int level,
+                 if ((ptr2 && lstrlenW(feature->Feature) == len && !wcsncmp(ptr, feature->Feature, len))
+                     || (!ptr2 && !wcscmp(ptr, feature->Feature)))
+                 {
+-                    feature->Action = state;
+-                    feature->ActionRequest = state;
++                    select_feature( package, feature, state, remove );
+                     break;
+                 }
+                 if (ptr2)
+@@ -1672,14 +1742,11 @@ static void set_admin_feature_states( MSIPACKAGE *package )
+     }
+     LIST_FOR_EACH_ENTRY( feature, &package->features, MSIFEATURE, entry )
+     {
+-        MSIFEATURE *cur = feature;
+-
+-        while (cur && cur->Level > 0)
+-            cur = cur->Feature_Parent ? msi_get_loaded_feature( package, cur->Feature_Parent ) : NULL;
++        BOOL disabled = is_feature_disabled( package, feature );
+ 
+-        feature->Action = cur ? INSTALLSTATE_UNKNOWN : INSTALLSTATE_LOCAL;
++        feature->Action = disabled ? INSTALLSTATE_UNKNOWN : INSTALLSTATE_LOCAL;
+         feature->ActionRequest = feature->Action;
+-        if (cur) continue;
++        if (disabled) continue;
+ 
+         LIST_FOR_EACH_ENTRY( cl, &feature->Components, ComponentList, entry )
+         {
+@@ -1725,6 +1792,7 @@ UINT MSI_SetFeatureStates(MSIPACKAGE *package)
+                 }
+             }
+         }
++        level = INT_MAX; /* selected features don't depend on the install level */
+     }
+     else if (!msi_get_property_int( package->db, L"Installed", 0 ))
+     {
+@@ -2321,8 +2389,9 @@ static UINT ACTION_CostFinalize(MSIPACKAGE *package)
+     ACTION_GetComponentInstallStates(package);
+     ACTION_GetFeatureInstallStates(package);
+ 
+-    if (!admin && !process_overrides( package, msi_get_property_int( package->db, L"INSTALLLEVEL", 1 ) ))
++    if (!admin)
+     {
++        /* a feature that is disabled by a condition can't be selected, and one that is enabled by it can be removed */
+         TRACE("Evaluating feature conditions\n");
+ 
+         rc = MSI_DatabaseOpenViewW( package->db, L"SELECT * FROM `Condition`", &view );
+@@ -2333,6 +2402,7 @@ static UINT ACTION_CostFinalize(MSIPACKAGE *package)
+             if (rc != ERROR_SUCCESS)
+                 return rc;
+         }
++        process_overrides( package, msi_get_property_int( package->db, L"INSTALLLEVEL", 1 ) );
+     }
+ 
+     TRACE("Calculating file cost\n");
+@@ -4905,7 +4975,8 @@ static UINT ACTION_PublishFeatures(MSIPACKAGE *package)
+     if (package->script == SCRIPT_NONE)
+         return msi_schedule_action(package, SCRIPT_INSTALL, L"PublishFeatures");
+ 
+-    if (!check_publish(package))
++    /* removing a single feature changes what is registered too */
++    if (check_unpublish(package))
+         return ERROR_SUCCESS;
+ 
+     rc = MSIREG_OpenFeaturesKey(package->ProductCode, NULL, package->Context,
+@@ -4929,6 +5000,7 @@ static UINT ACTION_PublishFeatures(MSIPACKAGE *package)
+         MSIRECORD *uirow;
+ 
+         if (feature->Level <= 0) continue;
++        feature->Action = msi_get_feature_action( package, feature );
+         if (feature->Action == INSTALLSTATE_UNKNOWN &&
+                 feature->Installed != INSTALLSTATE_ABSENT) continue;
+ 
+@@ -5319,6 +5391,7 @@ static BOOL is_full_uninstall( MSIPACKAGE *package )
+ 
+     LIST_FOR_EACH_ENTRY( feature, &package->features, MSIFEATURE, entry )
+     {
++        if (is_feature_disabled( package, feature )) continue; /* it can't be removed */
+         if (feature->Action != INSTALLSTATE_ABSENT &&
+                 (feature->Installed != INSTALLSTATE_ABSENT || feature->Action != INSTALLSTATE_UNKNOWN))
+             return FALSE;
+diff --git a/dlls/msi/tests/install.c b/dlls/msi/tests/install.c
+index c30ddaa..1f71ee1 100644
+--- a/dlls/msi/tests/install.c
++++ b/dlls/msi/tests/install.c
+@@ -6790,6 +6790,86 @@ static void test_admin_unpack(void)
+     delete_admin_unpack_package();
+ }
+ 
++static void test_feature_selection(void)
++{
++    static const char product[] = "{7DF88A48-996F-4EC8-A022-BF956F9B2CBB}";
++    static const char * const features[] = { "main", "high", "hichild", "off", "offchild", "cond0", "cond1" };
++#define L INSTALLSTATE_LOCAL
++#define A INSTALLSTATE_ABSENT
++#define U INSTALLSTATE_UNKNOWN
++    static const struct
++    {
++        const char *cmdline;
++        INSTALLSTATE states[ARRAY_SIZE( features )];
++    }
++    tests[] =
++    {
++        /* a feature that is enabled by a condition can be removed */
++        { "",                             { L, A, A, U, U, U, L } },
++        { "REMOVE=ALL",                   { U, U, U, U, U, U, U } },
++        { "ADDLOCAL=cond1",               { A, A, A, U, U, U, L } },
++        { "REMOVE=cond1",                 { U, U, U, U, U, U, U } },
++        /* a feature that is disabled, or below a disabled one, can't be added */
++        { "ADDLOCAL=main,cond0,offchild", { L, A, A, U, U, U, A } },
++        /* a feature is added with its parent, and removed with its children */
++        { "ADDLOCAL=hichild",             { L, L, L, U, U, U, A } },
++        { "REMOVE=high",                  { L, A, A, U, U, U, A } },
++        { "ADDLOCAL=high",                { L, L, A, U, U, U, A } },
++        { "ADDLOCAL=hichild",             { L, L, L, U, U, U, A } },
++        { "REMOVE=main",                  { A, L, L, U, U, U, A } },
++        { "REMOVE=hichild",               { A, L, A, U, U, U, A } },
++        { "REMOVE=ALL",                   { U, U, U, U, U, U, U } },
++        { "ADDLOCAL=ALL",                 { L, L, L, U, U, U, L } },
++        { "REMOVE=main,cond1",            { A, L, L, U, U, U, A } },
++        { "REMOVE=ALL",                   { U, U, U, U, U, U, U } },
++        { "INSTALLLEVEL=200",             { L, L, L, U, U, U, L } },
++        { "REMOVE=ALL",                   { U, U, U, U, U, U, U } },
++    };
++#undef L
++#undef A
++#undef U
++    char cmdline[2 * MAX_PATH], name[32];
++    INSTALLSTATE state, expect;
++    unsigned int i, j;
++    UINT r;
++
++    if (!is_process_elevated())
++    {
++        skip( "process is limited\n" );
++        return;
++    }
++
++    create_admin_unpack_package();
++    MsiSetInternalUI( INSTALLUILEVEL_NONE, NULL );
++
++    for (i = 0; i < ARRAY_SIZE( tests ); i++)
++    {
++        winetest_push_context( "%u: %s", i, tests[i].cmdline );
++        sprintf( cmdline, "%s TARGETDIR=\"%s\\installed\"", tests[i].cmdline, CURR_DIR );
++        r = MsiInstallProductA( msifile, cmdline );
++        ok( r == ERROR_SUCCESS, "got %u\n", r );
++
++        expect = INSTALLSTATE_UNKNOWN;
++        for (j = 0; j < ARRAY_SIZE( features ); j++)
++        {
++            BOOL exists;
++
++            state = MsiQueryFeatureStateA( product, features[j] );
++            ok( state == tests[i].states[j], "%s: got state %d\n", features[j], state );
++            sprintf( name, "msitest\\%s.txt", features[j] );
++            exists = file_exists_in( "installed", name );
++            ok( exists == (tests[i].states[j] == INSTALLSTATE_LOCAL), "%s: got file %d\n", features[j], exists );
++            if (tests[i].states[j] == INSTALLSTATE_LOCAL) expect = INSTALLSTATE_DEFAULT;
++        }
++        state = MsiQueryProductStateA( product );
++        ok( state == expect, "got product state %d\n", state );
++        winetest_pop_context();
++    }
++
++    RemoveDirectoryA( "installed" );
++    delete_admin_unpack_package();
++}
++
+ static void check_file_matches(const char *filename, const char *text)
+ {
+     char buffer[200];
+@@ -7060,6 +7140,7 @@ START_TEST(install)
+     test_remove_upgrade_code();
+     test_feature_tree();
+     test_admin_unpack();
++    test_feature_selection();
+     test_deferred_action();
+     test_wow64();
+     test_source_resolution();

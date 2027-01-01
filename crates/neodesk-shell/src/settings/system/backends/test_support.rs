@@ -14,7 +14,7 @@ use neodesk_core::compositor::hyprland_settings::Store;
 
 use super::datetime::DateTimeBackend;
 use super::fingerprint::{Done, Prints, Progress};
-use super::power::{Battery, PowerBackend};
+use super::power::{AwakeInhibitor, Battery, PowerBackend};
 use crate::settings::controls::{Res, SettingError};
 use crate::settings::tools::Runner;
 
@@ -123,6 +123,8 @@ pub struct FakePower {
     pub active: RefCell<String>,
     /// Keep awake.
     pub awake: Cell<bool>,
+    /// Active apps keeping the computer awake.
+    pub inhibitors: RefCell<Vec<AwakeInhibitor>>,
 }
 
 impl FakePower {
@@ -135,6 +137,7 @@ impl FakePower {
             limit: charge_limit,
             active: RefCell::new("balanced".to_owned()),
             awake: Cell::new(false),
+            inhibitors: RefCell::new(Vec::new()),
         }
     }
 
@@ -173,6 +176,10 @@ impl PowerBackend for FakePower {
     fn keep_awake(&self, on: bool) -> Res<()> {
         self.awake.set(on);
         Ok(())
+    }
+
+    fn awake_inhibitors(&self) -> Vec<AwakeInhibitor> {
+        self.inhibitors.borrow().clone()
     }
 
     fn button(&self, key: &str) -> String {
@@ -370,6 +377,7 @@ impl Found {
     kind!(rows, Rows);
     kind!(action, Action);
     kind!(items, Items);
+    kind!(group, Group);
 
     /// Whether there is a control `label`.
     #[must_use]

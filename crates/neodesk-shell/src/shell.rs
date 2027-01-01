@@ -9,6 +9,7 @@
 use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 use std::os::unix::net::UnixListener;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -19,9 +20,12 @@ use neodesk_core::config::{self, Config, Value as ConfigValue};
 use neodesk_core::desktop_entries::App;
 use neodesk_core::ipc::{self, Handler};
 use neodesk_core::paths::XdgDirs;
+use neodesk_core::session::{self, Ending};
 use neodesk_core::theme::model;
 use neodesk_core::{launching, pyvalue};
 use neodesk_services::compositor::Outputs;
+use neodesk_services::idle::PowerButtonAction;
+use neodesk_services::power_actions;
 use serde_json::{Map, Value, json};
 
 use crate::all_apps::sheet::{self, AllApps};
@@ -43,17 +47,18 @@ use crate::latency::{self, Latency};
 use crate::launcher::window::Launcher;
 use crate::media::MediaManager;
 use crate::night_light::NightLightManager;
+use crate::not_responding;
 use crate::notifications::NotificationDaemon;
 use crate::osd::actions as osd_actions;
 use crate::osd::card::Osd;
 use crate::overview::WorkspaceOverview;
 use crate::packages;
 use crate::polkit::PolkitAgent;
-use crate::power_menu::actions as power_actions;
 use crate::power_menu::window::PowerMenu;
 use crate::reminders::ReminderScheduler;
 use crate::screensaver::ScreenSaver;
 use crate::screenshot::{self, Screenshots};
+use crate::session_end::SessionEnd;
 use crate::settings::window::{Hooks, Settings};
 use crate::snap::SnapZones;
 use crate::switcher::model::{VIEWS, View};
@@ -129,14 +134,18 @@ fn text_arg(args: &Map<String, Value>, key: &str) -> String {
     args.get(key).and_then(Value::as_str).unwrap_or_default().to_owned()
 }
 
-fn follow_dock_windows(dock: &Dock, hyprland: Option<&neodesk_services::compositor::Hyprland>) {
-    if let Some(comp) =
-        neodesk_services::compositor::NeoDeskClient::of_session("dock running apps will not update live")
-    {
-        dock.follow_neodesk_comp(&comp);
+/// Show the open windows in `dock`. Returns the connection to NeoDesk's own compositor, if the session runs on it.
+fn follow_dock_windows(
+    dock: &Dock,
+    hyprland: Option<&neodesk_services::compositor::Hyprland>,
+) -> Option<neodesk_services::compositor::NeoDeskClient> {
+    let comp = neodesk_services::compositor::NeoDeskClient::of_session("dock running apps will not update live");
+    if let Some(comp) = &comp {
+        dock.follow_neodesk_comp(comp);
     } else if let Some(hyprland) = hyprland {
         dock.follow_windows(hyprland); // the open apps, and windows asked to be minimised
     }
+    comp
 }
 
 fn set_surface_animations(launcher: &Launcher, snap: &SnapZones, osd: Option<&Osd>, full: bool) {
@@ -201,10 +210,12 @@ struct Surfaces {
     /// Resident OS-wide drive automounter, persistent drive-letter sync & Windows `AutoPlay` toast manager.
     drives: DriveManager,
     /// Native session idle manager (`ext-idle-notify-v1` + `systemd-logind`).
-    _idle: IdleManager,
+    idle: IdleManager,
     /// Native Wayland Night Light manager (`wlr-gamma-control-unstable-v1`).
     _night_light: NightLightManager,
     power_menu: PowerMenu,
+    /// Has every app close before the session ends.
+    session_end: SessionEnd,
     switcher: Switcher,
     /// Screenshots and recording (None, with a warning, when its worker could not start).
     screenshots: Option<Screenshots>,
@@ -221,7 +232,7 @@ struct Surfaces {
     sight: neodesk_services::compositor::sight::Sight,
     apps: Apps,
     applied: RefCell<Config>,
-    /// The prompt Settings' agents and its keep-or-revert question ask with.
+    /// The prompt Settings' agents and its keep-or-revert question ask with, and the one about an app that hangs.
     prompt: Prompt,
     /// Settings' overlay (made once the desktop is up, or by the first request for it or question).
     settings: OnceCell<Option<Settings>>,
@@ -261,6 +272,13 @@ pub struct Shell {
 }
 
 /// The view (None: the one used last) and preview seconds (None: a normal opening) a `switcher` request asks for.
+/// The program that checks the administrator's password. Only a test build takes another one (`NEODESK_POLKIT_HELPER`):
+/// it gets the password.
+fn password_check() -> PathBuf {
+    let of_the_test = if cfg!(debug_assertions) { std::env::var_os("NEODESK_POLKIT_HELPER") } else { None };
+    of_the_test.map_or_else(neodesk_services::polkit::default_helper_path, PathBuf::from)
+}
+
 fn switcher_args(args: &Map<String, Value>) -> Result<(Option<View>, Option<f64>), String> {
     let view = match args.get("view") {
         Some(Value::String(view)) if !view.is_empty() => Some(View::named(view).ok_or_else(|| {
@@ -311,7 +329,7 @@ impl Shell {
     /// Native Polkit authentication agent (`org.freedesktop.PolicyKit1.AuthenticationAgent` on the system bus).
     fn polkit() -> Option<PolkitAgent> {
         let system = gio::bus_get_sync(gio::BusType::System, gio::Cancellable::NONE).ok()?;
-        match PolkitAgent::start(system, neodesk_services::polkit::default_helper_path()) {
+        match PolkitAgent::start(system, password_check()) {
             Ok(agent) => Some(agent),
             Err(err) => {
                 glib::g_warning!("neodesk-shell", "polkit authentication agent is not available: {}", err.message());
@@ -349,7 +367,12 @@ impl Shell {
         crate::trace::startup("polkit agent started");
         let media = MediaManager::start();
         let drives = DriveManager::start(dirs, notifications.clone());
-        let power_menu = PowerMenu::new(display, power_actions::run);
+        let session_end = SessionEnd::new(&apps);
+        let ends = session_end.clone();
+        let power_menu = PowerMenu::new(display, move |action| match action.ending() {
+            Some(ending) => ends.begin(ending),
+            None => power_actions::run(action),
+        });
         crate::trace::startup("power menu made");
         let switcher = Switcher::new(display, Box::new(switcher_window::compositor()), dirs.state_dir(), apps.clone());
         crate::trace::startup("switcher made");
@@ -390,7 +413,11 @@ impl Shell {
         crate::memory::settle_when_windows_hide();
         dock.set_pins(&resolve_pins(&cfg.dock, &apps.current().installed, dirs));
         dock.follow_installed_apps(&apps);
-        follow_dock_windows(&dock, hyprland.as_ref());
+        let prompt = Prompt::new();
+        if let Some(comp) = follow_dock_windows(&dock, hyprland.as_ref()) {
+            session_end.follow(&comp);
+            not_responding::follow(&comp, &prompt, &apps, &session_end);
+        }
         let sight = neodesk_services::compositor::sight::Sight::follow(hyprland);
         dock.follow_sight(sight.clone());
         wallpaper.follow_sight(sight.clone());
@@ -412,9 +439,10 @@ impl Shell {
             _polkit: polkit,
             media,
             drives,
-            _idle: idle,
+            idle,
             _night_light: NightLightManager::start(dirs),
             power_menu,
+            session_end,
             switcher,
             screenshots,
             clipboard,
@@ -426,7 +454,7 @@ impl Shell {
             sight,
             apps,
             applied: RefCell::new(cfg.clone()),
-            prompt: Prompt::new(),
+            prompt,
             settings: OnceCell::new(),
             settings_thread,
             task_manager: OnceCell::new(),
@@ -875,19 +903,8 @@ impl Surfaces {
                 |s| s.switcher.window().clone(),
             ),
         );
-        let surfaces = Rc::clone(self);
-        handlers.insert(
-            "settings".to_owned(),
-            Box::new(move |args| {
-                let page = text_arg(args, "page");
-                let settings = surfaces.settings().ok_or_else(|| "Settings is not available".to_owned())?;
-                // Timed to the frame that shows the page with its values (it may still be being read: then later).
-                let (latency, window, started) =
-                    (surfaces.latency.clone(), settings.window().clone(), latency::started_of(args));
-                let watch = Box::new(move || latency.watch("settings", &window, started));
-                Ok(json!({"open": settings.toggle((!page.is_empty()).then_some(page.as_str()), watch)?}))
-            }),
-        );
+        let (settings_name, settings_handler) = self.settings_handler();
+        handlers.insert(settings_name, settings_handler);
         handlers.insert(self.task_manager_handler().0, self.task_manager_handler().1);
         handlers.insert(self.devices_handler().0, self.devices_handler().1);
         handlers.insert(self.overview_handler().0, self.overview_handler().1);
@@ -908,6 +925,16 @@ impl Surfaces {
         handlers.insert(self.reminders_handler().0, self.reminders_handler().1);
         let surfaces = Rc::clone(self);
         handlers.insert(
+            session::REQUEST.to_owned(),
+            Box::new(move |args| {
+                let name = text_arg(args, session::ARGUMENT);
+                let ending = Ending::named(&name).ok_or_else(|| format!("session: unknown action {name}"))?;
+                surfaces.session_end.begin(ending);
+                Ok(json!({"waiting": surfaces.session_end.is_under_way()}))
+            }),
+        );
+        let surfaces = Rc::clone(self);
+        handlers.insert(
             "power-menu".to_owned(),
             self.timed(
                 "power-menu",
@@ -915,6 +942,7 @@ impl Surfaces {
                 |s| s.power_menu.window().clone(),
             ),
         );
+        handlers.insert(self.power_button_handler().0, self.power_button_handler().1);
         let surfaces = Rc::clone(self);
         handlers.insert(
             "launcher".to_owned(),
@@ -934,6 +962,66 @@ impl Surfaces {
             ),
         );
         handlers
+    }
+
+    fn power_button_handler(self: &Rc<Self>) -> (String, Handler) {
+        let surfaces = Rc::clone(self);
+        let handler: Handler = Box::new(move |args| {
+            let locked = surfaces.sight.locked() || args.get("locked").and_then(Value::as_bool).unwrap_or(false);
+            if surfaces.idle.press_only_woke_the_pc() {
+                return Ok(json!({"action": PowerButtonAction::Nothing.as_str(), "locked": locked}));
+            }
+            let configured = surfaces.idle.power_button();
+            let effective = power_actions::effective_power_button_action(configured, locked);
+            if locked {
+                let sight = surfaces.sight.clone();
+                let turn_screens_off = move || {
+                    if let Err(err) = sight.set_power(false) {
+                        glib::g_warning!("neodesk-shell", "could not turn screens off on locked power press: {err}");
+                    }
+                };
+                match effective {
+                    PowerButtonAction::Sleep => power_actions::run_locked_sleep(turn_screens_off),
+                    PowerButtonAction::Hibernate => power_actions::run_locked_hibernate(turn_screens_off),
+                    PowerButtonAction::Nothing
+                    | PowerButtonAction::PowerMenu
+                    | PowerButtonAction::ShutDown
+                    | PowerButtonAction::Lock => {}
+                }
+                return Ok(json!({"action": effective.as_str(), "locked": true}));
+            }
+            match effective {
+                PowerButtonAction::PowerMenu => {
+                    let open = surfaces.power_menu.toggle();
+                    if open {
+                        surfaces.latency.watch("power-menu", surfaces.power_menu.window(), latency::started_of(args));
+                    }
+                    Ok(json!({"action": effective.as_str(), "locked": false, "open": open}))
+                }
+                PowerButtonAction::Sleep => {
+                    power_actions::run(power_actions::Action::Sleep);
+                    Ok(json!({"action": effective.as_str(), "locked": false}))
+                }
+                PowerButtonAction::Hibernate => {
+                    power_actions::run(power_actions::Action::Hibernate);
+                    Ok(json!({"action": effective.as_str(), "locked": false}))
+                }
+                PowerButtonAction::ShutDown => {
+                    surfaces.session_end.begin(Ending::ShutDown);
+                    Ok(json!({
+                        "action": effective.as_str(),
+                        "locked": false,
+                        "waiting": surfaces.session_end.is_under_way(),
+                    }))
+                }
+                PowerButtonAction::Lock => {
+                    power_actions::run(power_actions::Action::Lock);
+                    Ok(json!({"action": effective.as_str(), "locked": false}))
+                }
+                PowerButtonAction::Nothing => Ok(json!({"action": effective.as_str(), "locked": false})),
+            }
+        });
+        ("power-button".to_owned(), handler)
     }
 
     fn dock_for_active_monitor(&self) -> Dock {
@@ -1202,6 +1290,28 @@ impl Surfaces {
                 _ => {}
             }
         }));
+    }
+
+    fn settings_handler(self: &Rc<Self>) -> (String, Handler) {
+        let surfaces = Rc::clone(self);
+        let handler: Handler = Box::new(move |args| {
+            let settings = surfaces.settings().ok_or_else(|| "Settings is not available".to_owned())?;
+            if text_arg(args, "action") == "ellipsized-dropdowns" {
+                let found: Vec<Value> = settings
+                    .ellipsized_dropdowns()
+                    .into_iter()
+                    .map(|(control, text)| json!({"control": control, "text": text}))
+                    .collect();
+                return Ok(json!({"ellipsized": found}));
+            }
+            let page = text_arg(args, "page");
+            // Timed to the frame that shows the page with its values (it may still be being read: then later).
+            let (latency, window, started) =
+                (surfaces.latency.clone(), settings.window().clone(), latency::started_of(args));
+            let watch = Box::new(move || latency.watch("settings", &window, started));
+            Ok(json!({"open": settings.toggle((!page.is_empty()).then_some(page.as_str()), watch)?}))
+        });
+        ("settings".to_owned(), handler)
     }
 
     /// The `screenshot` request (None without screenshots). It times itself: its surfaces show once the screen is

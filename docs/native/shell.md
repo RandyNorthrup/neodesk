@@ -96,11 +96,17 @@ power menu).
   lights at a scratch tree for the tests. Certified by `tests/ui/test_shell_osd.py` (the keys outside-in, through the
   native command, with and without the desktop process; all twelve cards pixel-identical to the reference's goldens at
   2x), `tests/conformance/osd_cases.json` and red drills.
+* The end of the session (`crates/neodesk-shell/src/session_end.rs`), for the power menu, the bar's power flyout,
+  `Super+Shift+E` and `neodesk session`: every window is asked once to close, a dialog before the window it blocks;
+  helper windows that nobody sees (`auxiliary`, from the compositor) don't count. While apps are open, or while logind
+  has a block inhibitor for the shutdown, a panel lists them. The keyboard stays with an app that may be asking
+  something and goes to the panel when none is left; **Cancel** has the focus, so that Enter loses nothing. Certified
+  by `tests/integration/test_session_end.py` (the real compositor and desktop process, a mocked logind).
 * The power menu (`crates/neodesk-shell/src/power_menu`): fuzzel's software rendering through the same C libraries
   (fontconfig, FreeType, HarfBuzz and pixman, bound in `native.rs`), fcft's font handling, fuzzel's search, bindings
-  and layout, and the script's actions (logind; Log out asks Hyprland). Certified by
+  and layout, and logind's actions. Certified by
   `tests/ui/test_shell_power_menu.py` (fuzzel's own screenshots, pixel for pixel in the same place at 1x and 2x; every
-  choice reaching a mocked logind or a stand-in Hyprland socket), `tests/conformance/power_menu_cases.json` (356 key
+  choice reaching a mocked logind), `tests/conformance/power_menu_cases.json` (356 key
   sequences, fcft's load flags, ten fonts' metrics, glyphs, kerning and runs, and 110 rendered windows by SHA-256) and
   red drills.
 * The window switcher (`crates/neodesk-shell/src/switcher`): its three views, sizes, keys, clicks, filter, remembered
@@ -384,8 +390,8 @@ fails when Hyprland crashed.
 
 A key more than 15 s after the last had been 60 to 100 ms: GTK's renderer drops what it made and has not used for 15 s,
 its GL programs too, so the toolbar's first frame made seven again (`GSK_DEBUG=shaders`); the process now has it keep
-them an hour (`memory.rs`, `GSK_CACHE_TIMEOUT`). At rest the capture thread made 0 wakeups in 10 s before and after 41
-captures, which left the anonymous memory within 3.5 MB of where it was.
+them two minutes (`memory.rs`, `GSK_CACHE_TIMEOUT`; an hour at first). At rest the capture thread made 0 wakeups in 10 s
+before and after 41 captures, which left the anonymous memory within 3.5 MB of where it was.
 
 ## Wave 3 follow-up: four defects and the resting orb (2026-11-23)
 

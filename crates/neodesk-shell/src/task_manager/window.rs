@@ -413,8 +413,16 @@ fn build_sheet_pages() -> SheetPages {
         .propagate_natural_height(false)
         .hexpand(true)
         .vexpand(true)
+        .focusable(false)
         .child(&perf_page)
         .build();
+    if let Some(vp) = perf_scroll.child() {
+        vp.set_focusable(false);
+    }
+    perf_page.set_margin_top(6);
+    perf_page.set_margin_bottom(6);
+    perf_page.set_margin_start(6);
+    perf_page.set_margin_end(6);
     for (page, tab) in [
         (proc_page.upcast_ref::<gtk::Widget>(), Tab::Processes),
         (perf_scroll.upcast_ref::<gtk::Widget>(), Tab::Performance),
@@ -424,6 +432,11 @@ fn build_sheet_pages() -> SheetPages {
         (services_page.upcast_ref::<gtk::Widget>(), Tab::Services),
         (health_page.upcast_ref::<gtk::Widget>(), Tab::Health),
     ] {
+        // Leave room inside GtkStack's clipping bounds for 2 px focus outlines + 2 px offset (including HiDPI/fractional scales).
+        page.set_margin_top(6);
+        page.set_margin_bottom(6);
+        page.set_margin_start(6);
+        page.set_margin_end(6);
         stack.add_named(page, Some(tab.id()));
     }
     SheetPages {
@@ -488,6 +501,7 @@ impl TaskManager {
         let pages = build_sheet_pages();
         right.append(&pages.stack);
         sheet.append(&right);
+        wire_keyboard_navigation(&sidebar, &pages.stack, &pages.perf_list, &close_btn);
         surface.set_child(&sheet);
 
         let inner = Rc::new(Inner {
@@ -770,6 +784,11 @@ impl TaskManager {
         }
         self.start_timer();
         self.inner.surface.open();
+        if self.inner.sidebar.is_visible()
+            && let Some(row) = self.inner.sidebar.selected_row()
+        {
+            row.grab_focus();
+        }
     }
 
     /// Close the overlay and stop background polling.
@@ -825,6 +844,9 @@ impl TaskManager {
             && let Some(row) = self.inner.sidebar.row_at_index(i)
         {
             self.inner.sidebar.select_row(Some(&row));
+            if self.is_open() && self.inner.sidebar.is_visible() {
+                row.grab_focus();
+            }
         }
         if self.inner.active_tab.get() != tab {
             self.switch_tab(tab);
@@ -943,15 +965,23 @@ impl TaskManager {
         match block_devs {
             Ok(devs) if !devs.is_empty() => {
                 for dev in devs {
-                    let media = if dev.rotational { "HDD" } else { "SSD / NVMe" };
-                    let model = dev.model.as_deref().unwrap_or("Block device");
-                    let detail = format!(
-                        "{}  ·  {}  ·  {}  ·  {} partitions",
-                        dev.path,
-                        format_bytes(dev.size_bytes),
-                        media,
-                        dev.children.len()
-                    );
+                    let media = dev.media_label();
+                    let model = dev.model.as_deref().unwrap_or_else(|| {
+                        if dev.is_zram() || dev.is_optical() || dev.is_loop() { media } else { "Block device" }
+                    });
+                    let omit_partitions =
+                        dev.children.is_empty() && (dev.is_optical() || dev.is_zram() || dev.is_loop());
+                    let detail = if omit_partitions {
+                        format!("{}  ·  {}  ·  {}", dev.path, format_bytes(dev.size_bytes), media)
+                    } else {
+                        format!(
+                            "{}  ·  {}  ·  {}  ·  {} partitions",
+                            dev.path,
+                            format_bytes(dev.size_bytes),
+                            media,
+                            dev.children.len()
+                        )
+                    };
                     self.inner.health_list.append(&health_card(&format!("{} — {model}", dev.name), &detail, true));
                 }
             }
@@ -1324,7 +1354,7 @@ impl TaskManager {
             let user_lbl = label(&user.user, &[], 0.0);
             user_lbl.set_ellipsize(gtk::pango::EllipsizeMode::End);
             user_lbl.set_width_chars(1);
-            let sub_lbl = label(&format!("UID {} \u{00b7} {} processes", user.uid, user.processes), &["tm-dim"], 0.0);
+            let sub_lbl = label(&format_user_summary(user.uid, user.processes), &["tm-dim"], 0.0);
             sub_lbl.set_ellipsize(gtk::pango::EllipsizeMode::End);
             sub_lbl.set_width_chars(1);
             name_col.append(&user_lbl);
@@ -1480,7 +1510,12 @@ impl TaskManager {
             .services
             .borrow()
             .iter()
-            .filter(|u| q.is_empty() || u.unit.to_lowercase().contains(&q) || u.description.to_lowercase().contains(&q))
+            .filter(|u| {
+                q.is_empty()
+                    || u.display_name().to_lowercase().contains(&q)
+                    || u.unit.to_lowercase().contains(&q)
+                    || u.description.to_lowercase().contains(&q)
+            })
             .cloned()
             .collect();
         if units.is_empty() {
@@ -1496,10 +1531,11 @@ impl TaskManager {
         }
         let compact = self.inner.compact.get();
         for svc in units.into_iter().take(MAX_VISIBLE_SERVICES) {
-            let title = label(&svc.unit, &["tm-mono"], 0.0);
+            let display = svc.display_name();
+            let title = label(&display, &[], 0.0);
             title.set_ellipsize(gtk::pango::EllipsizeMode::End);
             title.set_width_chars(1);
-            let desc = label(&svc.description, &["tm-dim"], 0.0);
+            let desc = label(&svc.unit, &["tm-dim", "tm-mono"], 0.0);
             desc.set_ellipsize(gtk::pango::EllipsizeMode::End);
             desc.set_width_chars(1);
 
@@ -1630,6 +1666,116 @@ fn ellipsizing_dropdown_factory() -> gtk::SignalListItemFactory {
     factory
 }
 
+fn wire_keyboard_navigation(
+    sidebar: &gtk::ListBox,
+    stack: &gtk::Stack,
+    perf_list: &gtk::ListBox,
+    close_btn: &gtk::Button,
+) {
+    // Tab / Shift+Tab cycle cleanly: sidebar (selected row) -> active page widgets -> Close -> sidebar.
+    // Up/Down/Home/End switch sidebar tabs without Tab stepping through other sidebar rows (matching
+    // Settings' `sidebar_keys`).
+    let sidebar_keys = gtk::EventControllerKey::new();
+    sidebar_keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let stack_for_tab = stack.clone();
+    let close_for_tab = close_btn.clone();
+    sidebar_keys.connect_key_pressed(move |_, key, _, state| {
+        let shift = state.contains(gtk::gdk::ModifierType::SHIFT_MASK);
+        if key == gtk::gdk::Key::ISO_Left_Tab || (key == gtk::gdk::Key::Tab && shift) {
+            close_for_tab.grab_focus();
+            return glib::Propagation::Stop;
+        }
+        if key == gtk::gdk::Key::Tab {
+            if !stack_for_tab.child_focus(gtk::DirectionType::TabForward) {
+                close_for_tab.grab_focus();
+            }
+            return glib::Propagation::Stop;
+        }
+        glib::Propagation::Proceed
+    });
+    sidebar.add_controller(sidebar_keys);
+
+    // Tab exiting the end of the active page moves to the close button; Shift+Tab exiting the start
+    // of the active page returns to the selected sidebar row instead of the last sidebar row.
+    // Bubble phase lets inner widgets like `perf_list` handle Tab/Shift+Tab in Capture first, while
+    // still running before `GtkWindow`'s default focus cycle.
+    let stack_keys = gtk::EventControllerKey::new();
+    stack_keys.set_propagation_phase(gtk::PropagationPhase::Bubble);
+    let stack_for_nav = stack.clone();
+    let sidebar_for_nav = sidebar.clone();
+    let close_for_nav = close_btn.clone();
+    stack_keys.connect_key_pressed(move |_, key, _, state| {
+        if !sidebar_for_nav.is_visible() {
+            return glib::Propagation::Proceed;
+        }
+        let shift = state.contains(gtk::gdk::ModifierType::SHIFT_MASK);
+        if key == gtk::gdk::Key::ISO_Left_Tab || (key == gtk::gdk::Key::Tab && shift) {
+            if !stack_for_nav.child_focus(gtk::DirectionType::TabBackward)
+                && let Some(row) = sidebar_for_nav.selected_row()
+            {
+                row.grab_focus();
+            }
+            return glib::Propagation::Stop;
+        }
+        if key == gtk::gdk::Key::Tab {
+            if !stack_for_nav.child_focus(gtk::DirectionType::TabForward) {
+                close_for_nav.grab_focus();
+            }
+            return glib::Propagation::Stop;
+        }
+        glib::Propagation::Proceed
+    });
+    stack.add_controller(stack_keys);
+
+    let perf_keys = gtk::EventControllerKey::new();
+    perf_keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let sidebar_for_perf = sidebar.clone();
+    let close_for_perf = close_btn.clone();
+    perf_keys.connect_key_pressed(move |_, key, _, state| {
+        let shift = state.contains(gtk::gdk::ModifierType::SHIFT_MASK);
+        if key == gtk::gdk::Key::ISO_Left_Tab || (key == gtk::gdk::Key::Tab && shift) {
+            if sidebar_for_perf.is_visible()
+                && let Some(row) = sidebar_for_perf.selected_row()
+            {
+                row.grab_focus();
+                return glib::Propagation::Stop;
+            }
+        } else if key == gtk::gdk::Key::Tab {
+            close_for_perf.grab_focus();
+            return glib::Propagation::Stop;
+        }
+        glib::Propagation::Proceed
+    });
+    perf_list.add_controller(perf_keys);
+
+    let close_keys = gtk::EventControllerKey::new();
+    close_keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let sidebar_for_close = sidebar.clone();
+    let stack_for_close = stack.clone();
+    close_keys.connect_key_pressed(move |_, key, _, state| {
+        if !sidebar_for_close.is_visible() {
+            return glib::Propagation::Proceed;
+        }
+        let shift = state.contains(gtk::gdk::ModifierType::SHIFT_MASK);
+        if key == gtk::gdk::Key::ISO_Left_Tab || (key == gtk::gdk::Key::Tab && shift) {
+            if !stack_for_close.child_focus(gtk::DirectionType::TabBackward)
+                && let Some(row) = sidebar_for_close.selected_row()
+            {
+                row.grab_focus();
+            }
+            return glib::Propagation::Stop;
+        }
+        if key == gtk::gdk::Key::Tab {
+            if let Some(row) = sidebar_for_close.selected_row() {
+                row.grab_focus();
+            }
+            return glib::Propagation::Stop;
+        }
+        glib::Propagation::Proceed
+    });
+    close_btn.add_controller(close_keys);
+}
+
 fn build_top_bar() -> (gtk::Box, gtk::DropDown, gtk::Label, gtk::Button) {
     let top_bar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     let titles: Vec<&str> = Tab::ALL.iter().map(|t| t.title()).collect();
@@ -1671,15 +1817,28 @@ fn clear_box(container: &gtk::Box) {
     }
 }
 
+fn format_user_summary(uid: u32, processes: usize) -> String {
+    let noun = if processes == 1 { "process" } else { "processes" };
+    format!("UID {uid} \u{00b7} {processes} {noun}")
+}
+
 fn scrolled_list() -> (gtk::ScrolledWindow, gtk::Box) {
     let list = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    list.set_margin_top(6);
+    list.set_margin_bottom(6);
+    list.set_margin_start(6);
+    list.set_margin_end(6);
     let scroll = gtk::ScrolledWindow::builder()
         .hexpand(true)
         .vexpand(true)
         .propagate_natural_width(false)
         .hscrollbar_policy(gtk::PolicyType::Never)
+        .focusable(false)
         .child(&list)
         .build();
+    if let Some(vp) = scroll.child() {
+        vp.set_focusable(false);
+    }
     (scroll, list)
 }
 
@@ -1720,6 +1879,7 @@ fn build_processes_page() -> (
     let page = gtk::Box::new(gtk::Orientation::Vertical, 8);
     let strip = gtk::FlowBox::builder()
         .selection_mode(gtk::SelectionMode::None)
+        .can_focus(false)
         .homogeneous(true)
         .min_children_per_line(2)
         .max_children_per_line(4)
@@ -1734,6 +1894,9 @@ fn build_processes_page() -> (
         lbl.set_ellipsize(gtk::pango::EllipsizeMode::End);
         lbl.set_width_chars(1);
         strip.insert(lbl, -1);
+        if let Some(child) = lbl.parent() {
+            child.set_focusable(false);
+        }
     }
     page.append(&strip);
 
@@ -1758,6 +1921,9 @@ fn build_processes_page() -> (
         btn.add_css_class("flat");
         btn.add_css_class("tm-compact-btn");
         sort_row.insert(&btn, -1);
+        if let Some(child) = btn.parent() {
+            child.set_focusable(false);
+        }
         sort_buttons.push((mode, btn));
     }
     toolbar.append(&sort_row);
@@ -1843,11 +2009,15 @@ fn build_startup_page() -> (gtk::Box, gtk::Box, gtk::Button) {
 
 fn build_users_page() -> (gtk::Box, gtk::Box) {
     let page = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    // Users displays read-only totals with no interactive controls; keep the page and its scroller
+    // out of keyboard focus traversal so Tab moves straight from the Users sidebar row to Close.
+    page.set_can_focus(false);
     let heading = label("Users & Resource Totals", &["tm-heading"], 0.0);
     heading.set_ellipsize(gtk::pango::EllipsizeMode::End);
     heading.set_width_chars(1);
     page.append(&heading);
     let (scroll, list) = scrolled_list();
+    scroll.set_can_focus(false);
     page.append(&scroll);
     (page, list)
 }
@@ -1884,10 +2054,13 @@ fn build_services_page() -> (gtk::Box, gtk::Box, gtk::Box, gtk::SearchEntry, gtk
     let refresh = gtk::Button::with_label("Refresh");
     refresh.add_css_class("flat");
     refresh.add_css_class("tm-compact-btn");
-    scope_row.insert(&user_btn, -1);
-    scope_row.insert(&sys_btn, -1);
-    scope_row.insert(&refresh, -1);
-    let search = gtk::SearchEntry::builder().placeholder_text("Filter Systemd Services…").hexpand(true).build();
+    for btn in [&user_btn, &sys_btn, &refresh] {
+        scope_row.insert(btn, -1);
+        if let Some(child) = btn.parent() {
+            child.set_focusable(false);
+        }
+    }
+    let search = gtk::SearchEntry::builder().placeholder_text("Filter Services…").hexpand(true).build();
     a11y::name(&search, "Filter Services", None);
     toolbar.append(&scope_row);
     toolbar.append(&search);
@@ -2115,6 +2288,13 @@ mod tests {
         assert_eq!(Tab::parse("security"), Some(Tab::Health));
         assert_eq!(Tab::parse("disks"), Some(Tab::Health));
         assert_eq!(Tab::parse("unknown"), None);
+    }
+
+    #[test]
+    fn user_summary_uses_singular_for_one_process() {
+        assert_eq!(format_user_summary(1000, 0), "UID 1000 \u{00b7} 0 processes");
+        assert_eq!(format_user_summary(1000, 1), "UID 1000 \u{00b7} 1 process");
+        assert_eq!(format_user_summary(1000, 2), "UID 1000 \u{00b7} 2 processes");
     }
 
     #[test]

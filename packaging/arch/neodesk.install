@@ -213,6 +213,10 @@ post_install() {
 	if [ -f /etc/pam.d/sudo ] && ! grep -q 'pam_neodesk_pin.so' /etc/pam.d/sudo; then
 		sed -i '/^auth[[:space:]]\+include[[:space:]]\+system-auth/a -auth\t\toptional\tpam_neodesk_pin.so keyring_save' /etc/pam.d/sudo || true
 	fi
+	# Closing the administrator prompt is not a wrong password (#323). A file of the owner's own stays.
+	if [ ! -e /etc/pam.d/polkit-1 ] || grep -q '^# Installed by NeoDesk' /etc/pam.d/polkit-1; then
+		install -Dm644 /usr/share/neodesk/pam-polkit-1 /etc/pam.d/polkit-1 || true
+	fi
 }
 
 post_upgrade() {
@@ -230,6 +234,9 @@ pre_remove() {
 	fi
 	if [ -f /etc/pam.d/greetd ]; then
 		sed -i '/neodesk-helper check-time/d' /etc/pam.d/greetd >/dev/null 2>&1 || true
+	fi
+	if grep -qs '^# Installed by NeoDesk' /etc/pam.d/polkit-1; then
+		rm -f /etc/pam.d/polkit-1
 	fi
 	if [ -d /run/systemd/system ]; then
 		systemctl disable \

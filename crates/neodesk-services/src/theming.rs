@@ -29,12 +29,19 @@ struct Installed {
     theme: Option<Theme>,
     providers: Vec<(gdk::Display, gtk::CssProvider, &'static str, u32)>,
     chrome_providers: Vec<(gdk::Display, gtk::CssProvider)>,
+    tooltip_providers: Vec<(gdk::Display, gtk::CssProvider)>,
     keys: Vec<(gdk::Display, &'static str)>,
 }
 
 thread_local! {
     static STATE: RefCell<Installed> = const {
-        RefCell::new(Installed { theme: None, providers: Vec::new(), chrome_providers: Vec::new(), keys: Vec::new() })
+        RefCell::new(Installed {
+            theme: None,
+            providers: Vec::new(),
+            chrome_providers: Vec::new(),
+            tooltip_providers: Vec::new(),
+            keys: Vec::new(),
+        })
     };
     /// Keeps `org.gnome.desktop.interface` `gio::Settings` instances alive so live font/icon changes fire (`#163`).
     static INTERFACE_SETTINGS: RefCell<Vec<gio::Settings>> = const { RefCell::new(Vec::new()) };
@@ -96,7 +103,7 @@ pub fn follow_gsettings_interface(display: &gdk::Display, sync_icon_theme: bool)
 }
 
 fn sync_color_scheme(display: &gdk::Display, theme: Option<&Theme>) {
-    let is_light = theme.is_some_and(|t| t.bg.luminance() > 0.4);
+    let is_light = theme.is_some_and(Theme::is_light);
     let scheme = if is_light { gtk::InterfaceColorScheme::Light } else { gtk::InterfaceColorScheme::Dark };
     gtk::Settings::for_display(display).set_gtk_interface_color_scheme(scheme);
 }
@@ -116,9 +123,32 @@ pub fn install_app_chrome(display: &gdk::Display) {
         if let Some(theme) = state.theme.as_ref() {
             provider.load_from_string(&neodesk_css::render_app_chrome(theme));
         }
+        // `render_app_chrome` includes `render_tooltip_css`, so retire any standalone tooltip provider on this display.
+        state.tooltip_providers.retain(|(d, old)| {
+            if d == display {
+                gtk::style_context_remove_provider_for_display(d, old);
+                false
+            } else {
+                true
+            }
+        });
         gtk::style_context_add_provider_for_display(display, &provider, APPLICATION);
         state.chrome_providers.push((display.clone(), provider));
     });
+}
+
+fn ensure_tooltips_locked(state: &mut Installed, display: &gdk::Display) {
+    if state.chrome_providers.iter().any(|(d, _)| d == display)
+        || state.tooltip_providers.iter().any(|(d, _)| d == display)
+    {
+        return;
+    }
+    let provider = gtk::CssProvider::new();
+    if let Some(theme) = state.theme.as_ref() {
+        provider.load_from_string(&neodesk_css::render_tooltip_css(theme));
+    }
+    gtk::style_context_add_provider_for_display(display, &provider, APPLICATION);
+    state.tooltip_providers.push((display.clone(), provider));
 }
 
 fn rose_gold() -> Option<Theme> {
@@ -126,13 +156,18 @@ fn rose_gold() -> Option<Theme> {
 }
 
 fn coloured(css: &str, theme: Option<&Theme>) -> String {
-    match theme.map(|theme| recolour::recolour(css, theme)) {
+    let coloured = match theme.map(|theme| recolour::recolour(css, theme)) {
         Some(Ok(css)) => css,
         Some(Err(err)) => {
             log::warn(&format!("the recreated surfaces keep Rose Gold: {err}"));
             css.to_owned()
         }
         None => css.to_owned(),
+    };
+    // The red of an error message is nobody's theme color, but it has to be readable on the theme's panels.
+    match theme {
+        Some(theme) => coloured.replace(&neodesk_css::ERROR_RED.hex(), &neodesk_css::error_text(theme).hex()),
+        None => coloured,
     }
 }
 
@@ -145,6 +180,7 @@ pub fn install(display: &gdk::Display, key: &'static str, css: &'static str, pri
         if state.theme.is_none() {
             state.theme = rose_gold();
         }
+        ensure_tooltips_locked(state, display);
         let provider = gtk::CssProvider::new();
         provider.load_from_string(&coloured(css, state.theme.as_ref()));
         gtk::style_context_add_provider_for_display(display, &provider, priority);
@@ -186,6 +222,13 @@ pub fn use_theme(theme: Theme) {
             sync_color_scheme(display, Some(&theme));
             let fresh = gtk::CssProvider::new();
             fresh.load_from_string(&neodesk_css::render_app_chrome(&theme));
+            gtk::style_context_remove_provider_for_display(display, provider);
+            gtk::style_context_add_provider_for_display(display, &fresh, APPLICATION);
+            *provider = fresh;
+        }
+        for (display, provider) in &mut state.tooltip_providers {
+            let fresh = gtk::CssProvider::new();
+            fresh.load_from_string(&neodesk_css::render_tooltip_css(&theme));
             gtk::style_context_remove_provider_for_display(display, provider);
             gtk::style_context_add_provider_for_display(display, &fresh, APPLICATION);
             *provider = fresh;
@@ -285,6 +328,7 @@ window.dropdown separator.horizontal { margin: 8px 4px 0 4px; }
 window.dropdown .columns { color: rgba(224, 191, 184, 0.5); font-size: 8.5pt; padding: 4px 10px 2px 10px; }
 window.dropdown row { padding: 6px 10px; border-radius: 10px; color: #e0bfb8; outline: none; background: transparent; }
 window.dropdown row:hover { background: rgba(224, 191, 184, 0.08); }
+window.dropdown dropdown > button row:hover { background: transparent; }
 window.dropdown row:selected, window.dropdown row:focus { background: rgba(183, 110, 121, 0.28); color: #ffffff;
                           box-shadow: inset 0 0 0 1px rgba(224, 191, 184, 0.22); }
 window.dropdown row:disabled { color: rgba(224, 191, 184, 0.5); }

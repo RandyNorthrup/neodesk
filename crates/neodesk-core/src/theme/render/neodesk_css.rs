@@ -14,6 +14,10 @@ use crate::theme::model::{BLACK, Rgb, Theme, WHITE, contrast};
 /// Kept high-contrast (`0.94–0.96`) alongside compositor Kawase blur so menus, flyouts, and overlays never
 /// let underlying window text bleed through into foreground labels.
 pub const GLASS_STOPS: [(&str, f64); 3] = [("glass", 0.94), ("deep", 0.94), ("bg", 0.96)];
+/// (token, opacity) stops of themed GTK 4 tooltips, matching the bar's tooltip glass palette (`#389`).
+pub const TOOLTIP_STOPS: [(&str, f64); 3] = [("glass", 0.94), ("deep", 0.95), ("bg", 0.97)];
+const TOOLTIP_BORDER_ALPHA: f64 = 0.36;
+const TOOLTIP_RADIUS_PX: u32 = 10;
 const OPACITY_SLIDER_MIN: f64 = 0.88;
 /// The default backdrop blur.
 pub const DEFAULT_BLUR_PX: u32 = 22;
@@ -33,6 +37,10 @@ const CONTROL_RIM_ALPHA: f64 = 0.22; // a button's or field's edge
 const TRACK_ALPHA: f64 = 0.20; // an off switch, a slider's or meter's empty track
 const POPOVER_ALPHA: f64 = 0.99; // menus float over anything, so they are nearly opaque
 const STOP_DIGITS: usize = 3;
+/// The red of error messages; on a panel it is [`error_text`].
+pub const ERROR_RED: Rgb = Rgb { r: 232, g: 115, b: 124 };
+const AA_TEXT: f64 = 4.5;
+const ERROR_STEPS: u8 = 10;
 const PERCENT: f64 = 100.0;
 
 fn rgba(colour: Rgb, alpha: f64) -> String {
@@ -67,6 +75,24 @@ pub fn stops_for(opacity: f64) -> [(&'static str, f64); 3] {
 /// CSS class attached to every first-party NeoDesk GTK 4 application window for unified compact
 /// chrome (`32px` `HeaderBar`, compact window controls, theme-matched widgets & scrollbars — `H294`).
 pub const APP_CHROME_CLASS: &str = "neodesk-app";
+
+/// What a panel with these gradient stops looks like over a white, a black and a gray wallpaper.
+fn surfaces(theme: &Theme, stops: &[(&str, f64)]) -> Vec<Rgb> {
+    let gray = Rgb { r: 128, g: 128, b: 128 };
+    let over = |base: Rgb, alpha: f64| [WHITE, BLACK, gray].map(|wallpaper| base.over(wallpaper, alpha));
+    stops.iter().flat_map(|(stop, alpha)| over(theme.token(stop).unwrap_or(theme.deep), *alpha)).collect()
+}
+
+/// The color of an error message on `theme`'s glass: [`ERROR_RED`] with as much of the theme's strongest text color
+/// as it takes to be readable over any wallpaper.
+#[must_use]
+pub fn error_text(theme: &Theme) -> Rgb {
+    let panel = surfaces(theme, &GLASS_STOPS);
+    (0..ERROR_STEPS)
+        .map(|step| ERROR_RED.mix(theme.hi, f64::from(step) / f64::from(ERROR_STEPS)))
+        .find(|red| panel.iter().all(|surface| contrast(*red, *surface) >= AA_TEXT))
+        .unwrap_or(theme.hi)
+}
 
 /// The stylesheet: theme colours as CSS custom properties plus the shared glass classes.
 #[must_use]
@@ -136,6 +162,7 @@ window {{
 .neodesk-glass viewport {{ background: transparent; color: inherit; }}
 .neodesk-glass row {{ background: transparent; }}
 .neodesk-glass row:hover {{ background: {hover}; }}
+.neodesk-glass dropdown > button row:hover {{ background: transparent; }}  /* the text in a drop-down's button is a row */
 .neodesk-glass row:selected {{ background: {selected}; color: {hi}; }}
 .neodesk-glass button {{
   background: {control}; border: 1px solid {control_rim};
@@ -161,7 +188,8 @@ window {{
 .neodesk-glass scale trough, .neodesk-glass progressbar trough, .neodesk-glass levelbar trough {{
   background: {track}; border-color: transparent;
 }}
-.neodesk-glass levelbar block.empty {{ background: transparent; }}
+.neodesk-glass levelbar trough {{ border-radius: 5px; }}  /* as GTK's blocks inside it */
+.neodesk-glass levelbar block.empty {{ background: transparent; border-color: transparent; }}
 .neodesk-glass scale slider {{  /* GTK sizes the track from the knob: keep its border, only hide it */
   background: {hi}; border-color: transparent; box-shadow: none;
 }}
@@ -178,6 +206,43 @@ window {{
 }}
 .neodesk-glass entry:focus-within {{ outline-color: {focus_outline}; }}
 .neodesk-glass selection {{ background-color: {selection}; color: {hi}; }}
+"
+    )
+}
+
+/// Top-level GTK 4 tooltip stylesheet for `theme`, matching the bar's themed tooltip look (`#389`).
+///
+/// GTK 4 renders tooltips inside a separate top-level `GtkTooltipWindow` (`tooltip.background.csd`), outside
+/// `window.neodesk-app`, so these rules are intentionally top-level and can be embedded both in
+/// [`render_app_chrome`] and in apps that supply their own window CSS (Settings, Terminal, Greeter, Installer).
+#[must_use]
+pub fn render_tooltip_css(theme: &Theme) -> String {
+    let tooltip_top = rgba(theme.glass, TOOLTIP_STOPS[0].1);
+    let tooltip_mid = rgba(theme.deep, TOOLTIP_STOPS[1].1);
+    let tooltip_bot = rgba(theme.bg, TOOLTIP_STOPS[2].1);
+    let tooltip_border = rgba(theme.light, TOOLTIP_BORDER_ALPHA);
+    let background = theme.deep.hex();
+    let foreground = best_contrast_fg(&surfaces(theme, &TOOLTIP_STOPS), &[theme.light, theme.hi, BLACK, WHITE]).hex();
+    format!(
+        r"/* Tooltips (top-level GtkTooltipWindow, outside window.neodesk-app — #389) */
+tooltip,
+tooltip.background,
+tooltip.background.csd {{
+  background-color: {background};
+  background-image: linear-gradient({GLASS_ANGLE_DEG}deg, {tooltip_top} 0%, {tooltip_mid} 45%, {tooltip_bot} 100%);
+  color: {foreground};
+  border: 1px solid {tooltip_border};
+  border-radius: {TOOLTIP_RADIUS_PX}px;
+  padding: 6px 10px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+  text-shadow: none;
+}}
+tooltip > box,
+tooltip label {{
+  background: transparent;
+  color: {foreground};
+  text-shadow: none;
+}}
 "
     )
 }
@@ -230,6 +295,7 @@ pub fn render_app_chrome(theme: &Theme) -> String {
         &[Rgb { r: 255, g: 214, b: 214 }, theme.hi, Rgb { r: 120, g: 16, b: 24 }, BLACK, WHITE],
     )
     .hex();
+    let tooltip_css = render_tooltip_css(theme);
     let name = &theme.name;
     format!(
         r"/* NeoDesk Unified First-Party App Chrome — {name} */
@@ -370,6 +436,11 @@ window.{APP_CHROME_CLASS} button.destructive-action {{
 }}
 window.{APP_CHROME_CLASS} button:disabled,
 window.{APP_CHROME_CLASS} button.toggle:disabled {{ opacity: 0.45; }}
+window.{APP_CHROME_CLASS} .question-title {{
+  color: {hi};
+  font-size: 15px;
+  font-weight: 700;
+}}
 
 /* 3. Switches (theme accent, zero Adwaita blue) */
 window.{APP_CHROME_CLASS} switch {{
@@ -505,9 +576,29 @@ window.{APP_CHROME_CLASS} scrollbar slider {{
 window.{APP_CHROME_CLASS} scrollbar slider:hover {{ background: {light_44}; }}
 window.{APP_CHROME_CLASS} separator {{ background: {light_18}; }}
 window.{APP_CHROME_CLASS} selection {{ background: {accent_42}; color: {hi}; }}
-window.{APP_CHROME_CLASS} *:focus-visible {{ outline: 2px solid {accent_70}; outline-offset: 1px; }}
+/* GTK sets :focus-visible on what has the keyboard and on every box it is in; :focus is that control alone. A text
+   field shows its focus on its own border (6.), a text page with its caret. */
+window.{APP_CHROME_CLASS} button:focus:focus-visible,
+window.{APP_CHROME_CLASS} switch:focus:focus-visible,
+window.{APP_CHROME_CLASS} checkbutton:focus:focus-visible,
+window.{APP_CHROME_CLASS} scale:focus:focus-visible,
+window.{APP_CHROME_CLASS} tab:focus:focus-visible,
+window.{APP_CHROME_CLASS} label:focus:focus-visible,
+window.{APP_CHROME_CLASS} expander-widget:focus:focus-visible > box > title,
+window.{APP_CHROME_CLASS} row:focus:focus-visible,
+window.{APP_CHROME_CLASS} flowboxchild:focus:focus-visible,
+window.{APP_CHROME_CLASS} gridview > child:focus:focus-visible {{
+  outline: 2px solid {accent_70};
+  outline-offset: 1px;
+}}
+window.{APP_CHROME_CLASS} expander-widget:focus:focus-visible {{ outline: none; }}
+/* A list cuts off what its rows and tiles draw outside of themselves. */
+window.{APP_CHROME_CLASS} row:focus:focus-visible,
+window.{APP_CHROME_CLASS} flowboxchild:focus:focus-visible,
+window.{APP_CHROME_CLASS} gridview > child:focus:focus-visible {{ outline-offset: -2px; }}
 window.{APP_CHROME_CLASS} .nd-surface {{ background: {base}; border: 1px solid {light_18}; border-radius: 12px; }}
-"
+
+{tooltip_css}"
     )
 }
 
@@ -521,8 +612,6 @@ pub fn render_default(theme: &Theme) -> String {
 mod tests {
     use super::*;
     use crate::theme::model::{self, BLACK, contrast};
-
-    const AA_TEXT: f64 = 4.5;
 
     #[test]
     fn text_meets_aa_on_every_glass_stop_over_any_wallpaper() {
@@ -579,6 +668,17 @@ mod tests {
     }
 
     #[test]
+    fn the_focus_frame_is_only_around_the_control_with_the_keyboard() {
+        let css = render_app_chrome(&model::builtin("sand").expect("sand theme"));
+        let framed: Vec<&str> =
+            css.lines().filter(|l| l.starts_with("window.") && l.contains(":focus-visible")).collect();
+        assert!(framed.iter().any(|l| l.contains(" button:")), "buttons show the keyboard's place: {framed:?}");
+        for line in framed {
+            assert!(line.contains(":focus:focus-visible"), "also matches every box around the control: {line}");
+        }
+    }
+
+    #[test]
     fn flat_checked_and_checked_buttons_meet_aa_contrast_on_dark_and_light_themes() {
         let mut themes = model::all_builtin().unwrap_or_default();
         let orb = themes.first().map_or([WHITE; 4], |t| t.orb);
@@ -629,6 +729,70 @@ mod tests {
             let pos = css.find(&flat_rule).expect("flat:checked rule present");
             let block = &css[pos..css.len().min(pos + 240)];
             assert!(block.contains(&format!("color: {};", flat_text.hex())), "{}: flat:checked missing fg", theme.key);
+        }
+    }
+
+    #[test]
+    fn error_messages_are_red_and_readable_on_the_glass_of_every_theme() {
+        for theme in every_theme() {
+            let red = error_text(&theme);
+            assert!(red.r > red.g && red.r > red.b, "{}: {} is not red", theme.key, red.hex());
+            for surface in surfaces(&theme, &GLASS_STOPS) {
+                let ratio = contrast(red, surface);
+                assert!(ratio >= AA_TEXT, "{}: {} on {}: {ratio:.2}", theme.key, red.hex(), surface.hex());
+            }
+        }
+    }
+
+    /// The built-in themes and a light one.
+    fn every_theme() -> Vec<Theme> {
+        let mut themes = model::all_builtin().unwrap_or_default();
+        assert!(!themes.is_empty(), "expected builtin themes");
+        let orb = themes.first().map_or([WHITE; 4], |t| t.orb);
+        themes.push(Theme {
+            key: "daylight".to_owned(),
+            name: "Daylight".to_owned(),
+            accent: Rgb { r: 42, g: 98, b: 168 },
+            accent_text: Rgb { r: 28, g: 76, b: 140 },
+            light: Rgb { r: 28, g: 34, b: 44 },
+            hi: Rgb { r: 10, g: 14, b: 22 },
+            deep: Rgb { r: 234, g: 238, b: 245 },
+            base: Rgb { r: 244, g: 247, b: 252 },
+            bg: Rgb { r: 248, g: 250, b: 253 },
+            glass: Rgb { r: 242, g: 246, b: 252 },
+            orb,
+        });
+        themes
+    }
+
+    #[test]
+    fn tooltips_use_top_level_theme_rules_and_meet_aa_contrast_in_every_theme() {
+        for theme in &every_theme() {
+            let surfaces = surfaces(theme, &TOOLTIP_STOPS);
+            let fg = best_contrast_fg(&surfaces, &[theme.light, theme.hi, BLACK, WHITE]);
+            for surface in &surfaces {
+                assert!(
+                    contrast(fg, *surface) >= AA_TEXT,
+                    "{}: tooltip contrast {:.2} < {AA_TEXT}",
+                    theme.key,
+                    contrast(fg, *surface)
+                );
+            }
+
+            let css = render_app_chrome(theme);
+            let tooltip_pos = css
+                .find("\ntooltip,\ntooltip.background,\ntooltip.background.csd {")
+                .unwrap_or_else(|| panic!("{}: top-level tooltip selector missing from render_app_chrome", theme.key));
+            let block = &css[tooltip_pos..];
+            assert!(
+                !block.contains("window.neodesk-app tooltip"),
+                "{}: tooltip must not be scoped under window.neodesk-app",
+                theme.key
+            );
+            assert!(block.contains(&format!("background-color: {};", theme.deep.hex())), "{}: tooltip bg", theme.key);
+            assert!(block.contains(&format!("color: {};", fg.hex())), "{}: tooltip fg", theme.key);
+            assert!(block.contains(&rgba(theme.light, TOOLTIP_BORDER_ALPHA)), "{}: tooltip border", theme.key);
+            assert!(block.contains(&format!("border-radius: {TOOLTIP_RADIUS_PX}px;")), "{}: tooltip radius", theme.key);
         }
     }
 }

@@ -18,6 +18,7 @@ use futures_util::StreamExt;
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib, pango};
 use neodesk_core::appmenu::{AppMenuRegistration, MenuEntry, MenuSection};
+use neodesk_core::theme::render::neodesk_css;
 use neodesk_core::theme::{self, model as theme_model, recolour};
 use neodesk_core::{config, paths};
 
@@ -169,7 +170,7 @@ window.neodesk-terminal selection {
   background: rgba(183, 110, 121, 0.42);
   color: #f8ebe8;
 }
-window.neodesk-terminal *:focus-visible {
+window.neodesk-terminal button:focus:focus-visible {
   outline: 2px solid rgba(183, 110, 121, 0.70);
   outline-offset: 1px;
 }
@@ -208,13 +209,19 @@ fn load_config() -> config::Config {
 
 fn recoloured_css(theme_name: &str) -> String {
     theme_model::builtin(theme_name)
+        .or_else(|_| theme_model::builtin(&config::Config::default().appearance.theme))
         .ok()
-        .and_then(|t| recolour::recolour(CSS, &t).ok())
-        .unwrap_or_else(|| CSS.to_owned())
+        .map_or_else(
+            || CSS.to_owned(),
+            |t| {
+                let body = recolour::recolour(CSS, &t).unwrap_or_else(|_| CSS.to_owned());
+                format!("{body}\n{}", neodesk_css::render_tooltip_css(&t))
+            },
+        )
 }
 
 fn sync_color_scheme(display: &gdk::Display, theme_name: &str) {
-    let is_light = theme_model::builtin(theme_name).is_ok_and(|t| t.bg.luminance() > 0.4);
+    let is_light = theme_model::builtin(theme_name).is_ok_and(|t| t.is_light());
     let scheme = if is_light { gtk::InterfaceColorScheme::Light } else { gtk::InterfaceColorScheme::Dark };
     gtk::Settings::for_display(display).set_gtk_interface_color_scheme(scheme);
 }
@@ -1258,7 +1265,10 @@ impl TerminalWindow {
                     && !mods.contains(gdk::ModifierType::SHIFT_MASK)
                     && !tab_r.drag_moved.get()
                 {
-                    let _ = gio::AppInfo::launch_default_for_uri(&url, gio::AppLaunchContext::NONE);
+                    let _ = neodesk_core::launching::open_target_or_fallback(&url, || {
+                        gio::AppInfo::launch_default_for_uri(&url, gio::AppLaunchContext::NONE)
+                            .map_err(|e| std::io::Error::other(e.to_string()))
+                    });
                 }
                 return;
             }

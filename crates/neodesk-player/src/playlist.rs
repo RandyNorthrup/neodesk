@@ -6,8 +6,7 @@
 use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 
-const VIDEO_EXTS: &[&str] = &["mp4", "mkv", "webm", "mov", "avi", "m4v", "ogv"];
-const AUDIO_EXTS: &[&str] = &["mp3", "flac", "ogg", "opus", "wav", "m4a", "aac"];
+use neodesk_core::media;
 
 /// High-level media category for UI presentation (video canvas vs. audio Now Playing card).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,16 +17,14 @@ pub enum MediaKind {
     Audio,
 }
 
-/// Classify `path` as video or audio by extension, or `None` if unsupported.
+/// Classify `path` as video or audio by its ending, or `None` if it is neither (a program in TypeScript, which ends in
+/// `.ts` as some videos do).
 #[must_use]
 pub fn classify(path: &Path) -> Option<MediaKind> {
-    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
-    if VIDEO_EXTS.contains(&ext.as_str()) {
-        Some(MediaKind::Video)
-    } else if AUDIO_EXTS.contains(&ext.as_str()) {
-        Some(MediaKind::Audio)
-    } else {
-        None
+    match media::kind_of_file(path)? {
+        media::MediaKind::Video => Some(MediaKind::Video),
+        media::MediaKind::Audio => Some(MediaKind::Audio),
+        media::MediaKind::Picture => None,
     }
 }
 
@@ -133,6 +130,7 @@ mod tests {
         assert_eq!(classify(Path::new("MOVIE.MKV")), Some(MediaKind::Video));
         assert_eq!(classify(Path::new("track.flac")), Some(MediaKind::Audio));
         assert_eq!(classify(Path::new("voice.opus")), Some(MediaKind::Audio));
+        assert_eq!(classify(Path::new("old.wmv")), Some(MediaKind::Video));
         assert_eq!(classify(Path::new("photo.png")), None);
     }
 
@@ -140,14 +138,14 @@ mod tests {
     fn sibling_playlist_orders_naturally_and_skips_hidden() {
         let dir = tempfile::tempdir().ok();
         let Some(dir) = dir else { return };
-        for name in ["clip 10.mp4", "clip 2.mp4", "clip 1.mp4", ".hidden.mp4", "notes.txt"] {
+        for name in ["clip 10.mp4", "clip 2.mp4", "clip 1.avi", ".hidden.mp4", "notes.txt", "index.ts"] {
             let _ = std::fs::write(dir.path().join(name), b"");
         }
         let opened = dir.path().join("clip 2.mp4");
         let list = sibling_playlist(&opened);
         let names: Vec<String> =
             list.iter().filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).collect();
-        assert_eq!(names, ["clip 1.mp4", "clip 2.mp4", "clip 10.mp4"]);
+        assert_eq!(names, ["clip 1.avi", "clip 2.mp4", "clip 10.mp4"]);
     }
 
     #[test]

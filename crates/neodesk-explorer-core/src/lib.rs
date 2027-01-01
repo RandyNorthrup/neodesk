@@ -36,6 +36,7 @@ pub mod natural;
 pub mod new_items;
 pub mod operations;
 pub mod options;
+pub mod photo_import;
 pub mod pins;
 pub mod properties;
 pub mod rectangle;

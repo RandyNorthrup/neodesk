@@ -24,6 +24,8 @@ const GAMMA_SCALE: f64 = 1.055;
 const GAMMA: f64 = 2.4;
 const LUMA: [f64; 3] = [0.2126, 0.7152, 0.0722];
 const CONTRAST_OFFSET: f64 = 0.05;
+/// Backgrounds above this luminance make a light theme.
+const LIGHT_BACKGROUND: f64 = 0.4;
 
 /// The built-in theme files, by key, in [`config::THEME_NAMES`] order.
 const BUILTIN: [(&str, &str); 5] = [
@@ -181,6 +183,12 @@ pub struct Theme {
 }
 
 impl Theme {
+    /// Whether the background is bright: programs then draw dark text on light surfaces.
+    #[must_use]
+    pub fn is_light(&self) -> bool {
+        self.bg.luminance() > LIGHT_BACKGROUND
+    }
+
     /// Every named colour in order, then the orb colours as `orb1`-`orb4`.
     #[must_use]
     pub fn tokens(&self) -> Vec<(String, Rgb)> {

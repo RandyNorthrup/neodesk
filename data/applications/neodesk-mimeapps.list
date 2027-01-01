@@ -1,4 +1,7 @@
 [Default Applications]
+# Every type that NeoDesk's own apps declare has its line here (tests/unit/test_default_apps.py): without one, the next app
+# that is installed for it would take it over. What the user chooses, in ~/.config/mimeapps.list, wins over this file.
+
 # NeoDesk OS Native File Explorer, Archive Handling & 1-Click Disk Image Mounting
 inode/directory=org.neodesk.FileExplorer.desktop
 application/x-cd-image=org.neodesk.FileExplorer.desktop
@@ -85,3 +88,109 @@ application/x-scummvm-rom=org.neodesk.Compat.desktop
 # Microsoft PowerShell 7 scripts & modules (safe edit by default; explicit Run with PowerShell in File Explorer)
 text/x-powershell=org.neodesk.TextEditor.desktop
 application/x-powershell=org.neodesk.TextEditor.desktop
+
+# Videos and Music
+video/mp4=org.neodesk.MediaPlayer.desktop
+video/x-matroska=org.neodesk.MediaPlayer.desktop
+video/matroska-3d=org.neodesk.MediaPlayer.desktop
+video/webm=org.neodesk.MediaPlayer.desktop
+video/quicktime=org.neodesk.MediaPlayer.desktop
+video/mpeg=org.neodesk.MediaPlayer.desktop
+video/mp2t=org.neodesk.MediaPlayer.desktop
+video/vnd.avi=org.neodesk.MediaPlayer.desktop
+video/x-ms-wmv=org.neodesk.MediaPlayer.desktop
+application/vnd.ms-asf=org.neodesk.MediaPlayer.desktop
+video/x-flv=org.neodesk.MediaPlayer.desktop
+video/ogg=org.neodesk.MediaPlayer.desktop
+video/x-theora+ogg=org.neodesk.MediaPlayer.desktop
+video/x-ogm+ogg=org.neodesk.MediaPlayer.desktop
+video/3gpp=org.neodesk.MediaPlayer.desktop
+video/3gpp2=org.neodesk.MediaPlayer.desktop
+video/dv=org.neodesk.MediaPlayer.desktop
+application/vnd.rn-realmedia=org.neodesk.MediaPlayer.desktop
+application/mxf=org.neodesk.MediaPlayer.desktop
+audio/mpeg=org.neodesk.MediaPlayer.desktop
+audio/mp2=org.neodesk.MediaPlayer.desktop
+audio/flac=org.neodesk.MediaPlayer.desktop
+audio/x-flac+ogg=org.neodesk.MediaPlayer.desktop
+audio/ogg=org.neodesk.MediaPlayer.desktop
+audio/x-vorbis+ogg=org.neodesk.MediaPlayer.desktop
+audio/opus=org.neodesk.MediaPlayer.desktop
+audio/x-opus+ogg=org.neodesk.MediaPlayer.desktop
+audio/x-speex+ogg=org.neodesk.MediaPlayer.desktop
+audio/wav=org.neodesk.MediaPlayer.desktop
+audio/mp4=org.neodesk.MediaPlayer.desktop
+audio/x-m4b=org.neodesk.MediaPlayer.desktop
+audio/x-m4r=org.neodesk.MediaPlayer.desktop
+audio/aac=org.neodesk.MediaPlayer.desktop
+audio/ac3=org.neodesk.MediaPlayer.desktop
+audio/vnd.dts=org.neodesk.MediaPlayer.desktop
+audio/x-aiff=org.neodesk.MediaPlayer.desktop
+audio/x-aifc=org.neodesk.MediaPlayer.desktop
+audio/basic=org.neodesk.MediaPlayer.desktop
+audio/x-ms-wma=org.neodesk.MediaPlayer.desktop
+audio/x-matroska=org.neodesk.MediaPlayer.desktop
+audio/AMR=org.neodesk.MediaPlayer.desktop
+audio/x-tta=org.neodesk.MediaPlayer.desktop
+audio/x-wavpack=org.neodesk.MediaPlayer.desktop
+
+# Pictures
+image/avif=org.neodesk.ImageViewer.desktop
+image/bmp=org.neodesk.ImageViewer.desktop
+image/gif=org.neodesk.ImageViewer.desktop
+image/heic=org.neodesk.ImageViewer.desktop
+image/heif=org.neodesk.ImageViewer.desktop
+image/ico=org.neodesk.ImageViewer.desktop
+image/icon=org.neodesk.ImageViewer.desktop
+image/jpeg=org.neodesk.ImageViewer.desktop
+image/jxl=org.neodesk.ImageViewer.desktop
+image/png=org.neodesk.ImageViewer.desktop
+image/qoi=org.neodesk.ImageViewer.desktop
+image/qtif=org.neodesk.ImageViewer.desktop
+image/raw=org.neodesk.ImageViewer.desktop
+image/svg=org.neodesk.ImageViewer.desktop
+image/svg+xml=org.neodesk.ImageViewer.desktop
+image/svg+xml-compressed=org.neodesk.ImageViewer.desktop
+image/svg-xml=org.neodesk.ImageViewer.desktop
+image/tiff=org.neodesk.ImageViewer.desktop
+image/vnd.adobe.svg+xml=org.neodesk.ImageViewer.desktop
+image/vnd.microsoft.icon=org.neodesk.ImageViewer.desktop
+image/webp=org.neodesk.ImageViewer.desktop
+image/wmf=org.neodesk.ImageViewer.desktop
+image/x-MS-bmp=org.neodesk.ImageViewer.desktop
+image/x-bmp=org.neodesk.ImageViewer.desktop
+image/x-dds=org.neodesk.ImageViewer.desktop
+image/x-exr=org.neodesk.ImageViewer.desktop
+image/x-icns=org.neodesk.ImageViewer.desktop
+image/x-ico=org.neodesk.ImageViewer.desktop
+image/x-icon=org.neodesk.ImageViewer.desktop
+image/x-portable-anymap=org.neodesk.ImageViewer.desktop
+image/x-portable-bitmap=org.neodesk.ImageViewer.desktop
+image/x-portable-graymap=org.neodesk.ImageViewer.desktop
+image/x-portable-pixmap=org.neodesk.ImageViewer.desktop
+image/x-qoi=org.neodesk.ImageViewer.desktop
+image/x-quicktime=org.neodesk.ImageViewer.desktop
+image/x-tga=org.neodesk.ImageViewer.desktop
+image/x-win-bitmap=org.neodesk.ImageViewer.desktop
+image/x-wmf=org.neodesk.ImageViewer.desktop
+image/x-xbitmap=org.neodesk.ImageViewer.desktop
+image/x-xpixmap=org.neodesk.ImageViewer.desktop
+
+# Documents
+application/pdf=org.neodesk.DocumentViewer.desktop
+
+# Text and Code
+text/plain=org.neodesk.TextEditor.desktop
+text/markdown=org.neodesk.TextEditor.desktop
+text/x-shellscript=org.neodesk.TextEditor.desktop
+application/json=org.neodesk.TextEditor.desktop
+application/toml=org.neodesk.TextEditor.desktop
+text/x-python=org.neodesk.TextEditor.desktop
+text/rust=org.neodesk.TextEditor.desktop
+text/css=org.neodesk.TextEditor.desktop
+application/typescript=org.neodesk.TextEditor.desktop
+application/x-zerosize=org.neodesk.TextEditor.desktop
+
+# Links to Web Pages (.url of Windows, .webloc of macOS)
+application/x-mswinurl=org.neodesk.WebLink.desktop
+application/x-webloc=org.neodesk.WebLink.desktop

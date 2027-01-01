@@ -79,7 +79,15 @@ pub fn specs(shared: &Shared) -> Vec<PageSpec> {
         Rc::new(move |id| desktop_withdraw.withdraw(id)),
         std::time::Duration::from_secs(backends::display::REVERT_S),
     );
-    let power = Rc::new(Power::new(LazyBus::default(), tools::helper(), PowerFiles::default(), keep_awake(desktop)));
+    let power = Rc::new(Power::with_compositor(
+        LazyBus::default(),
+        tools::helper(),
+        PowerFiles::default(),
+        keep_awake(desktop),
+        neodesk_services::compositor::NeoDeskClient::of_session("Kept awake by will not list Wayland apps live"),
+    ));
+    let changed_for_inhibitors = Rc::clone(desktop);
+    power.watch_inhibitors(Rc::new(move || changed_for_inhibitors.changed()));
     let lock = pages::lock::LockPage::new(pages::lock::Sources {
         desktop: Rc::clone(desktop),
         idle: Rc::clone(&idle),

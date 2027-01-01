@@ -15,15 +15,18 @@ use std::os::fd::OwnedFd;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use smithay::backend::input::{Axis, AxisSource, InputTime};
+use smithay::input::pointer::AxisFrame;
 use smithay::output::{Mode as OutputMode, Output, Scale};
 use smithay::reexports::wayland_server::backend::{GlobalId, ObjectId};
 use smithay::reexports::wayland_server::protocol::wl_buffer::WlBuffer;
 use smithay::reexports::wayland_server::protocol::wl_output::{self, WlOutput};
+use smithay::reexports::wayland_server::protocol::wl_pointer;
 use smithay::reexports::wayland_server::protocol::wl_shm;
 use smithay::reexports::wayland_server::{
     Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource, WEnum,
 };
-use smithay::utils::{Point, Transform};
+use smithay::utils::{Physical, Point, Rectangle, Size, Transform};
 use smithay::wayland::compositor::{self, Cacheable};
 use smithay::wayland::foreign_toplevel_list::ForeignToplevelHandle;
 use smithay::wayland::shm::with_buffer_contents;
@@ -69,6 +72,8 @@ use wayland_protocols_wlr::virtual_pointer::v1::server::{
     zwlr_virtual_pointer_v1::{self, ZwlrVirtualPointerV1},
 };
 
+use crate::screens_off::{Held, Step};
+use crate::smooth_scroll::{Turn, UNITS_PER_DETENT};
 use crate::state::NeoDeskComp;
 
 /// Standard 256-entry per-channel gamma ramp size advertised to Night Light clients.
@@ -351,6 +356,16 @@ impl ProtocolState {
     #[must_use]
     pub fn is_output_powered_off(&self, output_name: &str) -> bool {
         self.output_power_on.get(output_name).is_some_and(|&on| !on)
+    }
+
+    /// Turn `output_name` on or off, and tell every program that follows it.
+    pub(crate) fn set_output_power(&mut self, output_name: &str, on: bool) {
+        self.output_power_on.insert(output_name.to_owned(), on);
+        self.power_clients.retain(|(_, client)| client.is_alive());
+        let mode = if on { PowerMode::On } else { PowerMode::Off };
+        for (_, client) in self.power_clients.iter().filter(|(name, _)| name == output_name) {
+            client.mode(mode);
+        }
     }
 
     /// Whether any live surface requested `wp_tearing_control_v1::PresentationHint::Async`.
@@ -639,24 +654,30 @@ impl Dispatch<ZwlrScreencopyManagerV1, ()> for NeoDeskComp {
                 width,
                 height,
             } => {
-                // The region is in the output's logical coordinates; the buffer is in its physical pixels.
+                // The region is in the output's logical coordinates, upright; the buffer is in the physical pixels of
+                // the panel, which is turned when the monitor is.
                 let found = find_output_by_wl(&state.outputs, &output);
                 let scale = found.as_ref().map_or(1.0, |o| o.current_scale().fractional_scale());
-                let mode = found
+                let transform = found.as_ref().map_or(Transform::Normal, Output::current_transform);
+                let upright = found
                     .as_ref()
-                    .and_then(Output::current_mode)
-                    .map_or((1, 1), |m| (m.size.w.max(1), m.size.h.max(1)));
+                    .and_then(crate::state::upright_output_size)
+                    .map_or_else(|| (1, 1).into(), |size| Size::from((size.w.max(1), size.h.max(1))));
                 #[allow(clippy::cast_possible_truncation)] // physical pixel coordinates fit in i32
                 let to_px = |v: i32| (f64::from(v) * scale).round() as i32;
-                let x1 = to_px(x).clamp(0, mode.0);
-                let y1 = to_px(y).clamp(0, mode.1);
-                let x2 = to_px(x.saturating_add(width)).clamp(0, mode.0);
-                let y2 = to_px(y.saturating_add(height)).clamp(0, mode.1);
+                let x1 = to_px(x).clamp(0, upright.w);
+                let y1 = to_px(y).clamp(0, upright.h);
+                let x2 = to_px(x.saturating_add(width)).clamp(0, upright.w);
+                let y2 = to_px(y.saturating_add(height)).clamp(0, upright.h);
                 let valid = found.is_some() && width > 0 && height > 0 && x2 > x1 && y2 > y1;
-                let pw = if valid { x2 - x1 } else { 1 };
-                let ph = if valid { y2 - y1 } else { 1 };
-                let w = u32::try_from(pw).unwrap_or(1);
-                let h = u32::try_from(ph).unwrap_or(1);
+                let region = if valid {
+                    let picked: Rectangle<i32, Physical> = Rectangle::new((x1, y1).into(), (x2 - x1, y2 - y1).into());
+                    transform.invert().transform_rect_in(picked, &upright)
+                } else {
+                    Rectangle::from_size((1, 1).into())
+                };
+                let w = u32::try_from(region.size.w).unwrap_or(1);
+                let h = u32::try_from(region.size.h).unwrap_or(1);
                 let stride = w.saturating_mul(BYTES_PER_PIXEL_XRGB);
                 let f = data_init.init(
                     frame,
@@ -665,7 +686,7 @@ impl Dispatch<ZwlrScreencopyManagerV1, ()> for NeoDeskComp {
                         height: h,
                         stride,
                         output_name: if valid { found.map(|o| o.name()) } else { None },
-                        origin: (if valid { x1 } else { 0 }, if valid { y1 } else { 0 }),
+                        origin: (region.loc.x, region.loc.y),
                         overlay_cursor: overlay_cursor != 0,
                     },
                 );
@@ -1102,14 +1123,15 @@ impl Dispatch<ZwlrOutputConfigurationV1, OutputConfigData> for NeoDeskComp {
                         if let Some(vrr) = cfg.adaptive_sync {
                             state.protocols.output_vrr.insert(cfg.output_name.clone(), vrr);
                         }
-                        state.protocols.output_power_on.insert(cfg.output_name.clone(), true);
+                        state.set_screen_power(&cfg.output_name, true);
                     }
                 }
                 if let Ok(guard) = data.disabled.lock() {
                     for name in guard.iter() {
-                        state.protocols.output_power_on.insert(name.clone(), false);
+                        state.set_screen_power(name, false);
                     }
                 }
+                state.arrange_layers();
                 state.relayout_workspace();
                 state.needs_redraw = true;
                 resource.succeeded();
@@ -1216,16 +1238,7 @@ impl Dispatch<ZwlrOutputPowerV1, OutputPowerData> for NeoDeskComp {
     ) {
         match request {
             zwlr_output_power_v1::Request::SetMode { mode } => {
-                let on = matches!(mode, WEnum::Value(PowerMode::On));
-                state.protocols.output_power_on.insert(data.output_name.clone(), on);
-                state.protocols.power_clients.retain(|(_, p)| p.is_alive());
-                let wire_mode = if on { PowerMode::On } else { PowerMode::Off };
-                for (name, client_power) in &state.protocols.power_clients {
-                    if *name == data.output_name {
-                        client_power.mode(wire_mode);
-                    }
-                }
-                state.needs_redraw = true;
+                state.set_screen_power(&data.output_name, matches!(mode, WEnum::Value(PowerMode::On)));
             }
             zwlr_output_power_v1::Request::Destroy => {
                 state.protocols.power_clients.retain(|(_, p)| p != resource);
@@ -1437,32 +1450,120 @@ impl Dispatch<ZwlrVirtualPointerManagerV1, ()> for NeoDeskComp {
         match request {
             zwlr_virtual_pointer_manager_v1::Request::CreateVirtualPointer { id, .. }
             | zwlr_virtual_pointer_manager_v1::Request::CreateVirtualPointerWithOutput { id, .. } => {
-                let _ = data_init.init(id, ());
+                let _ = data_init.init(id, VirtualPointerData::default());
             }
             _ => {}
         }
     }
 }
 
-impl Dispatch<ZwlrVirtualPointerV1, ()> for NeoDeskComp {
+/// What a program said about scrolling with its virtual pointer since the last `frame`.
+#[derive(Debug, Default)]
+pub struct VirtualPointerData {
+    scroll: Mutex<VirtualScroll>,
+}
+
+impl VirtualPointerData {
+    fn scroll(&self) -> std::sync::MutexGuard<'_, VirtualScroll> {
+        self.scroll.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+#[derive(Debug, Default)]
+struct VirtualScroll {
+    source: Option<AxisSource>,
+    time: Option<InputTime>,
+    x: VirtualAxis,
+    y: VirtualAxis,
+}
+
+#[derive(Debug, Default)]
+struct VirtualAxis {
+    px: f64,
+    clicks: i32,
+    stopped: bool,
+}
+
+impl VirtualScroll {
+    fn axis(&mut self, axis: WEnum<wl_pointer::Axis>) -> &mut VirtualAxis {
+        match axis {
+            WEnum::Value(wl_pointer::Axis::HorizontalScroll) => &mut self.x,
+            _ => &mut self.y,
+        }
+    }
+
+    /// Send it to the program under the pointer. A wheel glides like a real one. A finger, or anything else that
+    /// moves without clicks, has done that already and tells when it stops.
+    fn send(self, state: &mut NeoDeskComp) {
+        let Some(time) = self.time else { return };
+        let mut frame = AxisFrame::new(time);
+        if let Some(source @ (AxisSource::Finger | AxisSource::Continuous)) = self.source {
+            frame = frame.source(source);
+            for (axis, said) in [(Axis::Horizontal, &self.x), (Axis::Vertical, &self.y)] {
+                if said.px != 0.0 {
+                    frame = frame.value(axis, said.px);
+                }
+                if said.stopped {
+                    frame = frame.stop(axis);
+                }
+            }
+        } else {
+            let turn = |said: &VirtualAxis| Turn::new(said.px, f64::from(said.clicks) * UNITS_PER_DETENT);
+            let (x, y) = (turn(&self.x), turn(&self.y));
+            if x.is_zero() && y.is_zero() {
+                return;
+            }
+            if state.input_prefs.smooth_scroll {
+                crate::backend::enqueue_smooth_wheel(state, x, y, time);
+                return;
+            }
+            frame = frame.source(AxisSource::Wheel);
+            for (axis, turn) in [(Axis::Horizontal, x), (Axis::Vertical, y)] {
+                if !turn.is_zero() {
+                    #[allow(clippy::cast_possible_truncation)] // some clicks, far from the limits
+                    let units = turn.units.round() as i32;
+                    frame = frame.value(axis, turn.px).v120(axis, units);
+                }
+            }
+        }
+        if let Some(pointer) = state.seat.get_pointer() {
+            pointer.axis(state, frame);
+        }
+    }
+}
+
+impl Dispatch<ZwlrVirtualPointerV1, VirtualPointerData> for NeoDeskComp {
     #[allow(clippy::too_many_lines)] // single match over all virtual pointer request kinds
     fn request(
         state: &mut Self,
         _client: &Client,
         _resource: &ZwlrVirtualPointerV1,
         request: zwlr_virtual_pointer_v1::Request,
-        _data: &(),
+        data: &VirtualPointerData,
         _dh: &DisplayHandle,
         _data_init: &mut DataInit<'_, Self>,
     ) {
-        use smithay::backend::input::{Axis, ButtonState};
-        use smithay::input::pointer::{AxisFrame, ButtonEvent, MotionEvent};
-        use smithay::reexports::wayland_server::protocol::wl_pointer;
+        use smithay::backend::input::ButtonState;
+        use smithay::input::pointer::{ButtonEvent, MotionEvent};
         use smithay::utils::{Rectangle, SERIAL_COUNTER};
 
-        state.notify_user_activity();
+        match &request {
+            zwlr_virtual_pointer_v1::Request::Button { button, state: step, .. } => {
+                let pressed = matches!(step, WEnum::Value(wl_pointer::ButtonState::Pressed));
+                let step = if pressed { Step::Begins } else { Step::Ends };
+                if state.only_wakes_with(Held::Button(*button), step) {
+                    return;
+                }
+            }
+            zwlr_virtual_pointer_v1::Request::Motion { .. }
+            | zwlr_virtual_pointer_v1::Request::MotionAbsolute { .. }
+            | zwlr_virtual_pointer_v1::Request::Axis { .. }
+            | zwlr_virtual_pointer_v1::Request::AxisDiscrete { .. } => state.notify_user_activity(),
+            _ => {}
+        }
         match request {
             zwlr_virtual_pointer_v1::Request::Motion { time, dx, dy } => {
+                let time = InputTime::from_millis(time);
                 let prev_output = state.output_at_point(state.pointer_location);
                 let pos = crate::backend::clamp_pointer(state, state.pointer_location + Point::from((dx, dy)));
                 state.pointer_location = pos;
@@ -1482,6 +1583,7 @@ impl Dispatch<ZwlrVirtualPointerV1, ()> for NeoDeskComp {
                 state.needs_redraw = true;
             }
             zwlr_virtual_pointer_v1::Request::MotionAbsolute { time, x, y, x_extent, y_extent } => {
+                let time = InputTime::from_millis(time);
                 let geo = state
                     .outputs
                     .first()
@@ -1511,6 +1613,7 @@ impl Dispatch<ZwlrVirtualPointerV1, ()> for NeoDeskComp {
                 state.needs_redraw = true;
             }
             zwlr_virtual_pointer_v1::Request::Button { time, button, state: btn_state } => {
+                let time = InputTime::from_millis(time);
                 let bstate = match btn_state {
                     WEnum::Value(wl_pointer::ButtonState::Pressed) => ButtonState::Pressed,
                     _ => ButtonState::Released,
@@ -1538,27 +1641,33 @@ impl Dispatch<ZwlrVirtualPointerV1, ()> for NeoDeskComp {
                 }
                 state.needs_redraw = true;
             }
-            zwlr_virtual_pointer_v1::Request::Axis { time, axis, value } => {
-                let (h, v) = match axis {
-                    WEnum::Value(wl_pointer::Axis::HorizontalScroll) => (value, 0.0),
-                    _ => (0.0, value),
+            zwlr_virtual_pointer_v1::Request::AxisSource { axis_source } => {
+                data.scroll().source = match axis_source {
+                    WEnum::Value(wl_pointer::AxisSource::Finger) => Some(AxisSource::Finger),
+                    WEnum::Value(wl_pointer::AxisSource::Continuous) => Some(AxisSource::Continuous),
+                    _ => Some(AxisSource::Wheel),
                 };
-                if state.input_prefs.smooth_scroll && (h != 0.0 || v != 0.0) {
-                    crate::backend::enqueue_smooth_wheel(state, h, v, time);
-                } else {
-                    let mut frame = AxisFrame::new(time).source(smithay::backend::input::AxisSource::Wheel);
-                    if h != 0.0 {
-                        frame = frame.value(Axis::Horizontal, h);
-                    }
-                    if v != 0.0 {
-                        frame = frame.value(Axis::Vertical, v);
-                    }
-                    if let Some(pointer) = state.seat.get_pointer() {
-                        pointer.axis(state, frame);
-                    }
-                }
+            }
+            zwlr_virtual_pointer_v1::Request::Axis { time, axis, value } => {
+                let mut scroll = data.scroll();
+                scroll.time = Some(InputTime::from_millis(time));
+                scroll.axis(axis).px += value;
+            }
+            zwlr_virtual_pointer_v1::Request::AxisDiscrete { time, axis, value, discrete } => {
+                let mut scroll = data.scroll();
+                scroll.time = Some(InputTime::from_millis(time));
+                let axis = scroll.axis(axis);
+                axis.px += value;
+                axis.clicks = axis.clicks.saturating_add(discrete);
+            }
+            zwlr_virtual_pointer_v1::Request::AxisStop { time, axis } => {
+                let mut scroll = data.scroll();
+                scroll.time = Some(InputTime::from_millis(time));
+                scroll.axis(axis).stopped = true;
             }
             zwlr_virtual_pointer_v1::Request::Frame => {
+                let scroll = std::mem::take(&mut *data.scroll());
+                scroll.send(state);
                 if let Some(pointer) = state.seat.get_pointer() {
                     pointer.frame(state);
                 }

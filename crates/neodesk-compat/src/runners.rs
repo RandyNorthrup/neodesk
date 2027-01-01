@@ -11,7 +11,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use neodesk_core::paths::XdgDirs;
+use neodesk_core::paths::{self, XdgDirs};
 
 use crate::provision::{self, curl_download, dxvk_dir, runners_dir, verify_sha512, vkd3d_dir};
 
@@ -373,7 +373,7 @@ pub fn remove_managed_runner(dirs: &XdgDirs, target: &Path) -> Result<(), String
     if !permitted {
         return Err("refused to remove system or non-NeoDesk runtime path".to_owned());
     }
-    fs::remove_dir_all(&canonical).map_err(|err| format!("remove runner: {err}"))
+    paths::remove_tree(&canonical).map_err(|err| format!("remove runner: {err}"))
 }
 
 fn find_binary_path(name: &str) -> Option<PathBuf> {

@@ -454,6 +454,8 @@ impl Dock {
             if handled { glib::Propagation::Stop } else { glib::Propagation::Proceed }
         });
         inner.window.add_controller(keys);
+        let weak = self.weak();
+        layer::on_close(&inner.window, move || Self::with(&weak, Self::close));
         let sheet_click = gtk::GestureClick::new();
         let weak = self.weak();
         sheet_click
@@ -461,6 +463,8 @@ impl Dock {
         inner.window.add_controller(sheet_click);
         let weak = self.weak();
         inner.window.connect_is_active_notify(move |_| Self::with(&weak, Self::focus_changed));
+        let weak = self.weak();
+        overlay::leave_on_switching(&inner.window, move || Self::with(&weak, Self::close_sheet));
         let weak = self.weak();
         inner.window.connect_realize(move |window| {
             Self::with(&weak, Self::update_input_region);

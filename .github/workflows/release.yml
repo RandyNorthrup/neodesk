@@ -56,7 +56,8 @@ jobs:
         run: |
           printf '\n[multilib]\nInclude = /etc/pacman.d/mirrorlist\n' >>/etc/pacman.conf
           # Ensure every mandatory runtime dependency declared in PKGBUILD is installed before unprivileged makepkg.
-          deps="$(source packaging/arch/PKGBUILD && echo "${depends[*]} ${depends_x86_64[*]}")"
+          # The official repositories do not have the packages of NeoDesk itself, and the build does not need them.
+          deps="$(source packaging/arch/PKGBUILD && printf '%s\n' "${depends[@]}" "${depends_x86_64[@]}" | grep -v -- '-neodesk$')"
           # shellcheck disable=SC2086
           pacman -Sy --noconfirm --needed --ask 4 $deps
           packaging/ci-prepare.sh
@@ -117,7 +118,7 @@ jobs:
           cp packaging/arch/neodesk.install "$work/neodesk.install"
           cp packaging/arch/neodesk.install dist/neodesk.install
           cp "dist/neodesk-$ver-source.tar.gz" "$work/neodesk-$pkgver.tar.gz"
-          (cd "$work" && CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS=2 makepkg -s --noconfirm)
+          (cd "$work" && CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS=2 makepkg --nodeps --noconfirm)
           cp "$work"/neodesk-"$pkgver"-*.pkg.tar.zst dist/
           pkg_file="$(basename dist/neodesk-"$pkgver"-*.pkg.tar.zst)"
           pkg_sha="$(sha256sum "dist/$pkg_file" | cut -d' ' -f1)"

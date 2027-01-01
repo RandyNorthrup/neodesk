@@ -656,12 +656,16 @@ fn build_support_menu_button() -> gtk::MenuButton {
         let pop = popover.clone();
         b_index.connect_clicked(move |_| {
             pop.popdown();
-            let _ = Command::new("xdg-open")
-                .arg("https://randynorthrup.github.io/neodesk/#submit")
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn();
+            let url = "https://randynorthrup.github.io/neodesk/#submit";
+            let _ = launching::open_target_or_fallback(url, || {
+                Command::new("xdg-open")
+                    .arg(url)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn()
+                    .map(|_| ())
+            });
         });
     }
 
@@ -976,11 +980,15 @@ fn build_game_row(ctx: &HubCtx, game: &InstalledGame) -> gtk::Box {
     let argv = game.launch_argv.clone();
     play_btn.connect_clicked(move |_| {
         if let Some(ref id) = app_id_opt {
-            window::open_mode(
-                &app_ref,
-                dirs_ref.clone(),
-                OpenMode::LaunchInstalled { app_id: id.clone(), extra_args: Vec::new() },
-            );
+            let scope_id = format!("neodesk-win-{id}");
+            let launch_argv = ["neodesk-compat".to_owned(), "--launch".to_owned(), id.clone()];
+            if !launching::user_systemd_available() || launching::spawn_here_for_app(&scope_id, &launch_argv).is_err() {
+                window::open_mode(
+                    &app_ref,
+                    dirs_ref.clone(),
+                    OpenMode::LaunchInstalled { app_id: id.clone(), extra_args: Vec::new() },
+                );
+            }
         } else if is_rom || argv.first().is_some_and(|a| a == "neodesk-compat") {
             window::open_mode(&app_ref, dirs_ref.clone(), OpenMode::NativeOpen(install_path.clone()));
         } else {
@@ -1071,12 +1079,22 @@ fn build_windows_app_row(ctx: &HubCtx, item: &AppManifest) -> gtk::Box {
     let app_ref = ctx.app.clone();
     let launch_dirs = ctx.dirs.clone();
     let app_id_launch = item.app_id.clone();
+    let desktop_id_launch = item
+        .desktop_entry
+        .as_deref()
+        .and_then(|p| launching::desktop_id_from_entry(&p.to_string_lossy()))
+        .unwrap_or_else(|| format!("neodesk-win-{}", item.app_id));
     launch_btn.connect_clicked(move |_| {
-        window::open_mode(
-            &app_ref,
-            launch_dirs.clone(),
-            OpenMode::LaunchInstalled { app_id: app_id_launch.clone(), extra_args: Vec::new() },
-        );
+        let launch_argv = ["neodesk-compat".to_owned(), "--launch".to_owned(), app_id_launch.clone()];
+        if !launching::user_systemd_available()
+            || launching::spawn_here_for_app(&desktop_id_launch, &launch_argv).is_err()
+        {
+            window::open_mode(
+                &app_ref,
+                launch_dirs.clone(),
+                OpenMode::LaunchInstalled { app_id: app_id_launch.clone(), extra_args: Vec::new() },
+            );
+        }
     });
 
     actions.append(&cfg_btn);
@@ -1124,10 +1142,14 @@ fn build_android_app_row(ctx: &HubCtx, app: crate::android::InstalledAndroidApp)
     let launch_btn = gtk::Button::builder().label("Launch").css_classes(["compat-primary"]).build();
     let pkg_launch = app.package_name;
     launch_btn.connect_clicked(move |_| {
-        let pkg = pkg_launch.clone();
-        std::thread::spawn(move || {
-            let _ = crate::android::launch_android_app(&pkg);
-        });
+        let scope_id = format!("neodesk-android-{pkg_launch}");
+        let launch_argv = ["neodesk-compat".to_owned(), "--launch-android".to_owned(), pkg_launch.clone()];
+        if !launching::user_systemd_available() || launching::spawn_here_for_app(&scope_id, &launch_argv).is_err() {
+            let pkg = pkg_launch.clone();
+            std::thread::spawn(move || {
+                let _ = crate::android::launch_android_app(&pkg);
+            });
+        }
     });
 
     actions.append(&remove_btn);

@@ -640,8 +640,9 @@ window.explorer popover.explorer-sidebar-flyout > contents {
 }
 
 /* ── Drag and drop (OPS-16) ──────────────────────────────────────────────────────────────────────────────────────
-   The dragged items' picture: the item as it looks (ListViewItemDragThemeOpacity), with their count (an InfoBadge) when
-   there are several, and the caption of what a drop does (DragUIOverride.Caption, drawn as a tooltip). */
+   The dragged items' picture: a tile as it looks (ListViewItemDragThemeOpacity), a row of Details as its icon and name
+   (drawn as a tooltip, like the caption), with their count (an InfoBadge) when there are several, and the caption of
+   what a drop does (DragUIOverride.Caption, drawn as a tooltip). */
 .explorer-drag-badge {
   background: var(--InfoBadgeBackground);
   color: var(--InfoBadgeForeground);
@@ -652,7 +653,8 @@ window.explorer popover.explorer-sidebar-flyout > contents {
   padding: 0 4px;
 }
 
-.explorer-drag-caption {
+.explorer-drag-caption,
+.explorer-drag-item {
   color: var(--TextFillColorPrimaryBrush);
   background-color: var(--AcrylicInAppFillColorDefaultBrush);
   border: 1px solid var(--ControlStrokeColorDefaultBrush);
@@ -924,6 +926,28 @@ window.explorer-dialog {
 
 .explorer-add-item-list > row:hover {
   background: var(--SubtleFillColorSecondaryBrush);
+}
+
+/* The apps to open a file with, as WinUI's ListView has its items: the selected one has the accent line. */
+.explorer-app-list {
+  background: transparent;
+}
+
+window.explorer-dialog list.explorer-app-list > row {
+  border-radius: var(--ControlCornerRadius);
+  padding: 0 12px;
+}
+
+window.explorer-dialog list.explorer-app-list > row:hover {
+  background: var(--SubtleFillColorSecondaryBrush);
+}
+
+window.explorer-dialog list.explorer-app-list > row:selected {
+  background-color: var(--SubtleFillColorSecondaryBrush);
+  background-image: linear-gradient(var(--sidebar-item-indicator-colour), var(--sidebar-item-indicator-colour));
+  background-size: 3px 16px;
+  background-repeat: no-repeat;
+  background-position: left center;
 }
 
 /* GetFor_CreateItemDialog's TextBox: WinUI's TextBox (fill, corner, elevation border; the accent line with the

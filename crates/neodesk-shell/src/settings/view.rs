@@ -51,6 +51,13 @@ pub enum Kind {
         /// Save text automatically when the field loses focus.
         commit_on_blur: bool,
     },
+    /// A search field.
+    Search {
+        /// Shown while empty.
+        placeholder: String,
+        /// It stays above the page while the list scrolls.
+        pinned: bool,
+    },
     /// An editable list.
     Items {
         /// Up and down buttons.
@@ -291,6 +298,13 @@ pub enum Command {
         page: String,
         /// On screen.
         shown: bool,
+    },
+    /// Disarm any transient two-step confirmation on `page`, clear its notice, and refresh (`#391`).
+    Disarm {
+        /// The page.
+        page: String,
+        /// Fields not to read afterwards.
+        editing: Vec<ControlId>,
     },
     /// The user answered (or dismissed: None) a prompt.
     Answer {

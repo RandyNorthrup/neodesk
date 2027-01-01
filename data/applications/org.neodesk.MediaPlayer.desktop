@@ -7,5 +7,5 @@ Exec=neodesk play %F
 Icon=org.neodesk.MediaPlayer
 Terminal=false
 Categories=AudioVideo;Player;Video;Audio;
-MimeType=video/mp4;video/x-matroska;video/webm;video/quicktime;audio/mpeg;audio/flac;audio/ogg;audio/opus;audio/wav;audio/mp4;
+MimeType=video/mp4;video/x-matroska;video/matroska-3d;video/webm;video/quicktime;video/mpeg;video/mp2t;video/vnd.avi;video/x-ms-wmv;application/vnd.ms-asf;video/x-flv;video/ogg;video/x-theora+ogg;video/x-ogm+ogg;video/3gpp;video/3gpp2;video/dv;application/vnd.rn-realmedia;application/mxf;audio/mpeg;audio/mp2;audio/flac;audio/x-flac+ogg;audio/ogg;audio/x-vorbis+ogg;audio/opus;audio/x-opus+ogg;audio/x-speex+ogg;audio/wav;audio/mp4;audio/x-m4b;audio/x-m4r;audio/aac;audio/ac3;audio/vnd.dts;audio/x-aiff;audio/x-aifc;audio/basic;audio/x-ms-wma;audio/x-matroska;audio/AMR;audio/x-tta;audio/x-wavpack;
 StartupWMClass=org.neodesk.MediaPlayer

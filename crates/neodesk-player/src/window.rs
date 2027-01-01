@@ -12,10 +12,11 @@ use std::rc::Rc;
 
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib, pango};
+use neodesk_core::app_theme;
 use neodesk_core::appmenu::{AppMenuRegistration, MenuEntry, MenuSection};
 use neodesk_core::responsive::{self, Density, Orientation, WidthTier};
-use neodesk_core::theme::render::neodesk_css::{self, APP_CHROME_CLASS};
-use neodesk_core::theme::{model as theme_model, recolour};
+use neodesk_core::theme::model as theme_model;
+use neodesk_core::theme::render::neodesk_css::APP_CHROME_CLASS;
 use neodesk_core::{config, launching, paths};
 
 use crate::playlist::{self, MediaKind};
@@ -134,28 +135,7 @@ window.neodesk-player.tier-compact button.player-transport.primary-play {
 
 /// Install the unified NeoDesk app chrome and recoloured Media Player stylesheet on `display`.
 pub fn install_style(display: &gdk::Display) {
-    let theme_name = paths::resolve()
-        .ok()
-        .and_then(|dirs| config::load(&dirs.config_file()).ok())
-        .map_or_else(|| config::Config::default().appearance.theme, |cfg| cfg.appearance.theme);
-    let theme = theme_model::builtin(&theme_name)
-        .or_else(|_| theme_model::builtin(&config::Config::default().appearance.theme))
-        .ok();
-    let scheme = if theme.as_ref().is_some_and(|t| t.bg.luminance() > 0.4) {
-        gtk::InterfaceColorScheme::Light
-    } else {
-        gtk::InterfaceColorScheme::Dark
-    };
-    gtk::Settings::for_display(display).set_gtk_interface_color_scheme(scheme);
-    if let Some(theme) = theme.as_ref() {
-        let chrome = gtk::CssProvider::new();
-        chrome.load_from_string(&neodesk_css::render_app_chrome(theme));
-        gtk::style_context_add_provider_for_display(display, &chrome, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
-    }
-    let styled = theme.as_ref().and_then(|t| recolour::recolour(CSS, t).ok()).unwrap_or_else(|| CSS.to_owned());
-    let provider = gtk::CssProvider::new();
-    provider.load_from_string(&styled);
-    gtk::style_context_add_provider_for_display(display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
+    app_theme::install(display, CSS, &config::Config::default().appearance.theme, "neodesk-player");
 }
 
 /// One NeoDesk Media Player window.
@@ -175,6 +155,8 @@ pub struct PlayerWindow {
     loop_btn: gtk::ToggleButton,
     time_label: gtk::Label,
     playlist: RefCell<Vec<PathBuf>>,
+    /// The files of the playlist were opened together: when one ends, the next one plays.
+    plays_on: Cell<bool>,
     index: Cell<usize>,
     media: RefCell<Option<gtk::MediaFile>>,
     demo_mode: Cell<bool>,
@@ -183,9 +165,10 @@ pub struct PlayerWindow {
 }
 
 impl PlayerWindow {
-    /// Open the Media Player window (optionally on `initial_path` or in `--demo` preview mode).
+    /// Open the Media Player window: with one file and the others of its folder to go to, with several files that play one
+    /// after the other, or empty. `demo` is the `--demo` preview mode.
     #[must_use]
-    pub fn open(app: &gtk::Application, initial_path: Option<&Path>, demo: bool) -> Rc<Self> {
+    pub fn open(app: &gtk::Application, files: &[PathBuf], demo: bool) -> Rc<Self> {
         let window = gtk::ApplicationWindow::builder()
             .application(app)
             .title("Media Player")
@@ -270,6 +253,7 @@ impl PlayerWindow {
             loop_btn,
             time_label: deck.time,
             playlist: RefCell::new(Vec::new()),
+            plays_on: Cell::new(false),
             index: Cell::new(0),
             media: RefCell::new(None),
             demo_mode: Cell::new(demo),
@@ -281,13 +265,14 @@ impl PlayerWindow {
         this.wire_app_menu();
         this.wire_responsive(&deck.bar, &deck.controls, &audio_page);
 
-        if let Some(path) = initial_path {
-            this.load_file(path);
-        } else if demo {
-            this.load_demo();
-        } else {
-            this.stack.set_visible_child_name(PAGE_EMPTY);
-            this.sync_buttons();
+        match files {
+            [] if demo => this.load_demo(),
+            [] => {
+                this.stack.set_visible_child_name(PAGE_EMPTY);
+                this.sync_buttons();
+            }
+            [file] => this.load_file(file),
+            files => this.load_files(files),
         }
 
         this.window.present();
@@ -528,8 +513,32 @@ impl PlayerWindow {
         let list = playlist::sibling_playlist(&abs);
         let idx = list.iter().position(|p| p == &abs).unwrap_or(0);
         self.playlist.replace(list);
+        self.plays_on.set(false);
         self.index.set(idx);
         self.open_index(idx);
+    }
+
+    fn load_files(self: &Rc<Self>, files: &[PathBuf]) {
+        self.demo_mode.set(false);
+        self.playlist.replace(files.to_vec());
+        self.plays_on.set(true);
+        self.open_index(0);
+    }
+
+    /// Go on to the next file when `stream` is over, or can't be played.
+    fn play_on(self: &Rc<Self>, stream: &gtk::MediaFile) {
+        if !self.plays_on.get() || !(stream.is_ended() || stream.error().is_some()) {
+            return;
+        }
+        // not from within a message of the stream that has to go
+        let (this, stream) = (Rc::downgrade(self), stream.clone());
+        glib::idle_add_local_once(move || {
+            if let Some(this) = this.upgrade()
+                && this.media.borrow().as_ref() == Some(&stream)
+            {
+                this.step(1);
+            }
+        });
     }
 
     fn stop_current(&self) {
@@ -578,6 +587,18 @@ impl PlayerWindow {
         mf.connect_duration_notify(move |stream| {
             if let Some(this) = w.upgrade() {
                 this.update_time(stream.timestamp(), stream.duration());
+            }
+        });
+        let w = Rc::downgrade(self);
+        mf.connect_ended_notify(move |stream| {
+            if let Some(this) = w.upgrade() {
+                this.play_on(stream);
+            }
+        });
+        let w = Rc::downgrade(self);
+        mf.connect_error_notify(move |stream| {
+            if let Some(this) = w.upgrade() {
+                this.play_on(stream);
             }
         });
 

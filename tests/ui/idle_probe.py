@@ -68,9 +68,9 @@ def measure(outputs: int, seconds: float, perf: Path | None, *, commits: bool, s
     """One run, as the module says (``commits``: Wayland's request log, which costs CPU of its own)."""
     with _session(commits=commits, still=still) as (shell, log):
         if outputs == 2:
-            shell._sway("create_output")
+            shell.sway("create_output")
             name, mode, scale = SECOND_OUTPUT
-            shell._sway("output", name, "resolution", mode, "scale", scale, "position", "1280", "0")
+            shell.sway("output", name, "resolution", mode, "scale", scale, "position", "1280", "0")
             assert shell_driver.wait_for(lambda: bool(shell.showing(f"Wallpaper {name}", "frame")))
         load = machine.wait_idle(WAIT_IDLE_S)
         time.sleep(SETTLE_S)

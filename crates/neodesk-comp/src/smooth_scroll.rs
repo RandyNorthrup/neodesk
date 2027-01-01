@@ -1,142 +1,175 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Randy Northrup
 
-//! Silky 120 Hz compositor-level smooth scrolling for discrete mouse wheels (`H235`).
+//! Smooth scrolling for mouse wheels, done in the compositor (`H235`).
 //!
-//! Precision trackpad (`AxisSource::Finger`) and continuous scroll streams pass straight through
-//! untouched with zero added latency. Discrete mouse wheel notches (`AxisSource::Wheel` /
-//! `AxisSource::WheelTilt`) feed an exponentially eased target accumulator that delivers an
-//! immediate first sub-step on arrival and then ticks at 120 Hz (`8 ms`) only while motion remains,
-//! conserving 100% of total logical pixel and `v120` displacement and dropping back to 0% idle CPU
-//! the instant the scroll settles.
+//! Touchpads (`AxisSource::Finger`) and other continuous sources pass straight through with no added latency. A click
+//! of a wheel is cut into small steps that slow down: the first one goes out at once, the others follow at 120 Hz
+//! (`8 ms`) while there is something left, and the timer is off at rest.
+//!
+//! For programs, a wheel stays a wheel: they get what a high-resolution wheel sends. Every step has wheel units (120
+//! for one click) and pixels in the same proportion, together exactly what the mouse reported. A step without units
+//! would be a touchpad's for GTK, whose scrolling lasts until the finger lifts, and a wheel never says that (#406).
 
 use std::time::{Duration, Instant};
 
-/// Tick cadence while a smooth-scroll glide is in flight (~120 Hz).
+/// Time between two steps (~120 Hz).
 pub const SMOOTH_SCROLL_TICK: Duration = Duration::from_millis(8);
-/// Exponential decay time constant (seconds): crisp ~150 ms settle without mushy overshoot.
+/// Time constant of the slowing down (seconds): settles in ~150 ms.
 const DECAY_TAU_SECS: f64 = 0.042;
-/// Snap-to-zero threshold (logical pixels) so total distance is conserved cleanly on the final frame.
-const SETTLE_THRESHOLD_PX: f64 = 0.15;
-/// Logical pixel distance corresponding to one standard 120-unit discrete wheel detent.
+/// Wheel units of one click, as `wl_pointer.axis_value120` counts them.
+pub const UNITS_PER_DETENT: f64 = 120.0;
+/// Logical pixels of one click, for devices and programs that do not say.
 pub const PX_PER_DETENT: f64 = 15.0;
-/// Maximum clamped `dt` per frame so a stall never causes a giant teleport jump.
+/// With no more than this left to come, the next step is the last one (wheel units).
+const SETTLE_UNITS: f64 = 1.0;
+/// Longest time one step can stand for, so that a stall never makes the page jump.
 const MAX_DT_SECS: f64 = 0.050;
-/// Immediate frame-0 fraction delivered on the wheel event itself for zero perceived input lag.
+/// Part of a click that goes out at once, so that the page moves with the wheel.
 const IMMEDIATE_FRACTION: f64 = 0.22;
+/// Less than this is a rounding error of the sums, not a part of a wheel unit.
+const ROUNDING: f64 = 1e-6;
 
-/// One sub-frame scroll increment ready to emit via `wl_pointer::axis`.
+/// How far a wheel turned along one axis.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Turn {
+    /// Logical pixels.
+    pub px: f64,
+    /// Wheel units, [`UNITS_PER_DETENT`] for one click.
+    pub units: f64,
+}
+
+impl Turn {
+    /// A turn by `px` pixels, which are `units` wheel units. What the device or program does not tell follows from the
+    /// other one. The angle of a click differs between mice, so the two are not always in the same proportion.
+    #[must_use]
+    pub fn new(px: f64, units: f64) -> Self {
+        if px == 0.0 {
+            Self { px: units * PX_PER_DETENT / UNITS_PER_DETENT, units }
+        } else if px * units > 0.0 {
+            Self { px, units }
+        } else {
+            Self { px, units: px * UNITS_PER_DETENT / PX_PER_DETENT }
+        }
+    }
+
+    /// True when the wheel did not turn along this axis.
+    #[must_use]
+    pub fn is_zero(self) -> bool {
+        self.units == 0.0
+    }
+}
+
+/// One step of the scrolling, ready to be sent.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ScrollStep {
-    /// Horizontal logical pixel delta to emit this frame.
+    /// Horizontal pixels.
     pub dx: f64,
-    /// Vertical logical pixel delta to emit this frame.
+    /// Vertical pixels.
     pub dy: f64,
-    /// Horizontal high-resolution `v120` integer delta to emit this frame.
+    /// Horizontal wheel units. Without units there are no pixels either.
     pub v120_x: i32,
-    /// Vertical high-resolution `v120` integer delta to emit this frame.
+    /// Vertical wheel units. Without units there are no pixels either.
     pub v120_y: i32,
-    /// True when horizontal glide just completed and should emit `axis_stop`.
-    pub stop_x: bool,
-    /// True when vertical glide just completed and should emit `axis_stop`.
-    pub stop_y: bool,
-    /// True while additional 120 Hz ticks are required to finish settling.
+    /// True while more steps follow.
     pub keep_running: bool,
 }
 
 impl ScrollStep {
-    /// True when this step carries at least one non-zero axis value, v120 delta, or stop signal.
+    /// True when there is something to send.
     #[must_use]
-    pub fn has_events(self) -> bool {
-        self.dx != 0.0 || self.dy != 0.0 || self.v120_x != 0 || self.v120_y != 0 || self.stop_x || self.stop_y
+    pub const fn has_events(self) -> bool {
+        self.v120_x != 0 || self.v120_y != 0
     }
 }
 
-/// Stateful per-compositor mouse-wheel smooth-scroll interpolator.
-#[derive(Debug)]
+/// The scrolling along one axis.
+#[derive(Debug, Clone, Copy, Default)]
+struct Glide {
+    /// What is still to come.
+    rest: Turn,
+    /// What has passed and was not sent: less than one wheel unit.
+    due: Turn,
+}
+
+impl Glide {
+    fn push(&mut self, turn: Turn) {
+        // Turning back stops what is left of the other direction at once.
+        if turn.units * self.rest.units < 0.0 || turn.units * self.due.units < 0.0 {
+            *self = Self::default();
+        }
+        self.rest.px += turn.px;
+        self.rest.units += turn.units;
+    }
+
+    /// Let `fraction` of the rest pass. Returns the pixels and wheel units to send.
+    #[allow(clippy::cast_possible_truncation)] // a turn is some clicks, far from the limits
+    fn pass(&mut self, fraction: f64) -> (f64, i32) {
+        let mut now = Turn { px: self.rest.px * fraction, units: self.rest.units * fraction };
+        if (self.rest.units - now.units).abs() <= SETTLE_UNITS {
+            now = self.rest;
+            self.rest = Turn::default();
+        } else {
+            self.rest.px -= now.px;
+            self.rest.units -= now.units;
+        }
+        self.due.px += now.px;
+        self.due.units += now.units;
+
+        let units = (self.due.units + ROUNDING.copysign(self.due.units)).trunc();
+        if units == 0.0 {
+            return (0.0, 0);
+        }
+        let px = quantize_wl_fixed(self.due.px * units / self.due.units);
+        self.due.px -= px;
+        self.due.units -= units;
+        if self.due.units.abs() <= ROUNDING && self.rest.is_zero() {
+            self.due = Turn::default();
+        }
+        (px, units as i32)
+    }
+}
+
+/// The smooth scrolling of all wheels of the session.
+#[derive(Debug, Default)]
 pub struct SmoothScroller {
-    rem_x: f64,
-    rem_y: f64,
-    /// Sub-integer `v120` remainder carried across frames so total `v120` matches exact detents.
-    rem_v120_x: f64,
-    rem_v120_y: f64,
-    was_active_x: bool,
-    was_active_y: bool,
+    x: Glide,
+    y: Glide,
     timer_armed: bool,
     last_tick: Option<Instant>,
 }
 
-impl Default for SmoothScroller {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl SmoothScroller {
-    /// Create an idle smooth scroller consuming zero timers until a wheel tick arrives.
+    /// A scroller at rest. It needs no timer until a wheel turns.
     #[must_use]
-    pub const fn new() -> Self {
-        Self {
-            rem_x: 0.0,
-            rem_y: 0.0,
-            rem_v120_x: 0.0,
-            rem_v120_y: 0.0,
-            was_active_x: false,
-            was_active_y: false,
-            timer_armed: false,
-            last_tick: None,
-        }
+    pub fn new() -> Self {
+        Self::default()
     }
 
-    /// True when a smooth-scroll animation currently has a timer scheduled.
+    /// True while a timer runs for more steps.
     #[must_use]
     pub const fn is_active(&self) -> bool {
         self.timer_armed
     }
 
-    /// Immediately cancel any in-flight glide (e.g. when smooth scrolling is toggled off live).
+    /// Stop at once, for example when smooth scrolling is turned off or the pointer goes to another window.
     pub fn cancel(&mut self) {
-        self.rem_x = 0.0;
-        self.rem_y = 0.0;
-        self.rem_v120_x = 0.0;
-        self.rem_v120_y = 0.0;
-        self.was_active_x = false;
-        self.was_active_y = false;
-        self.timer_armed = false;
-        self.last_tick = None;
+        *self = Self::default();
     }
 
-    /// Queue a discrete mouse wheel impulse (`dx`, `dy` logical pixels) and compute an immediate
-    /// frame-0 sub-step plus whether the caller should arm a new [`SMOOTH_SCROLL_TICK`] timer.
-    pub fn enqueue(&mut self, dx: f64, dy: f64, now: Instant) -> (ScrollStep, bool) {
-        // Reversing direction cancels opposite residual momentum instantly for crisp control.
-        if dx != 0.0 && self.rem_x != 0.0 && dx.signum() != self.rem_x.signum() {
-            self.rem_x = 0.0;
-            self.rem_v120_x = 0.0;
-        }
-        if dy != 0.0 && self.rem_y != 0.0 && dy.signum() != self.rem_y.signum() {
-            self.rem_y = 0.0;
-            self.rem_v120_y = 0.0;
-        }
-        self.rem_x += dx;
-        self.rem_y += dy;
-        if dx != 0.0 {
-            self.was_active_x = true;
-        }
-        if dy != 0.0 {
-            self.was_active_y = true;
-        }
+    /// Take a turn of the wheel. Returns the step to send at once, and whether the caller has to start a timer of
+    /// [`SMOOTH_SCROLL_TICK`].
+    pub fn enqueue(&mut self, x: Turn, y: Turn, now: Instant) -> (ScrollStep, bool) {
+        self.x.push(x);
+        self.y.push(y);
         self.last_tick = Some(now);
-
-        let step = self.extract_step(IMMEDIATE_FRACTION);
+        let step = self.step(IMMEDIATE_FRACTION);
         let should_arm = step.keep_running && !self.timer_armed;
-        if should_arm {
-            self.timer_armed = true;
-        }
+        self.timer_armed |= should_arm;
         (step, should_arm)
     }
 
-    /// Advance the glide at `now` and return the next sub-frame scroll increment.
+    /// The next step at `now`.
     pub fn tick(&mut self, now: Instant) -> ScrollStep {
         let dt = self
             .last_tick
@@ -144,8 +177,7 @@ impl SmoothScroller {
             .clamp(0.001, MAX_DT_SECS);
         self.last_tick = Some(now);
 
-        let alpha = 1.0 - (-dt / DECAY_TAU_SECS).exp();
-        let step = self.extract_step(alpha);
+        let step = self.step(1.0 - (-dt / DECAY_TAU_SECS).exp());
         if !step.keep_running {
             self.timer_armed = false;
             self.last_tick = None;
@@ -153,105 +185,105 @@ impl SmoothScroller {
         step
     }
 
-    fn extract_step(&mut self, fraction: f64) -> ScrollStep {
-        let (dx, stop_x) = take_axis(&mut self.rem_x, &mut self.was_active_x, fraction);
-        let (dy, stop_y) = take_axis(&mut self.rem_y, &mut self.was_active_y, fraction);
-        let v120_x = take_v120(dx, &mut self.rem_v120_x, stop_x);
-        let v120_y = take_v120(dy, &mut self.rem_v120_y, stop_y);
-        let keep_running = self.rem_x != 0.0 || self.rem_y != 0.0;
-        ScrollStep { dx, dy, v120_x, v120_y, stop_x, stop_y, keep_running }
+    fn step(&mut self, fraction: f64) -> ScrollStep {
+        let (dx, v120_x) = self.x.pass(fraction);
+        let (dy, v120_y) = self.y.pass(fraction);
+        let keep_running = !self.x.rest.is_zero() || !self.y.rest.is_zero();
+        ScrollStep { dx, dy, v120_x, v120_y, keep_running }
     }
 }
 
-/// Quantize an intermediate sub-step onto Wayland's 24.8 `wl_fixed_t` wire grid (`1/256` px)
-/// so cumulative fixed-point truncation across 15-20 frames never loses logical scroll distance.
+/// Round to Wayland's 24.8 `wl_fixed_t` (`1/256` px), so that nothing gets lost on the way to the program.
 fn quantize_wl_fixed(px: f64) -> f64 {
     (px * 256.0).round() / 256.0
-}
-
-fn take_axis(rem: &mut f64, was_active: &mut bool, fraction: f64) -> (f64, bool) {
-    if *rem == 0.0 {
-        return (0.0, false);
-    }
-    if rem.abs() <= SETTLE_THRESHOLD_PX {
-        let final_delta = *rem;
-        *rem = 0.0;
-        let stop = *was_active;
-        *was_active = false;
-        return (final_delta, stop);
-    }
-    let delta = quantize_wl_fixed(*rem * fraction);
-    if delta == 0.0 || (*rem - delta).abs() <= SETTLE_THRESHOLD_PX {
-        let total = *rem;
-        *rem = 0.0;
-        let stop = *was_active;
-        *was_active = false;
-        return (total, stop);
-    }
-    *rem -= delta;
-    (delta, false)
-}
-
-#[allow(clippy::cast_possible_truncation)] // wheel increments per 8 ms frame are tiny
-fn take_v120(px_delta: f64, carry: &mut f64, flush: bool) -> i32 {
-    if px_delta == 0.0 && !flush {
-        return 0;
-    }
-    let raw = px_delta * (120.0 / PX_PER_DETENT) + *carry;
-    let emit = if flush { raw.round() } else { raw.trunc() };
-    *carry = if flush { 0.0 } else { raw - emit };
-    emit as i32
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    const NONE: Turn = Turn { px: 0.0, units: 0.0 };
+
+    /// Turn a wheel along the vertical axis and wait until the page rests. Returns the steps.
+    fn turn(scroller: &mut SmoothScroller, turn: Turn, now: &mut Instant) -> Vec<ScrollStep> {
+        let (first, _) = scroller.enqueue(NONE, turn, *now);
+        let mut steps = vec![first];
+        while scroller.is_active() {
+            *now += SMOOTH_SCROLL_TICK;
+            steps.push(scroller.tick(*now));
+            assert!(steps.len() < 60, "the page has to come to rest soon");
+        }
+        steps
+    }
+
+    fn sum(steps: &[ScrollStep]) -> (f64, i32) {
+        (steps.iter().map(|s| s.dy).sum(), steps.iter().map(|s| s.v120_y).sum())
+    }
+
     #[test]
-    fn single_wheel_notch_glides_smoothly_and_conserves_exact_distance() {
+    fn one_click_glides_and_arrives_whole() {
         let mut scroller = SmoothScroller::new();
         let mut now = Instant::now();
-        let (first, arm) = scroller.enqueue(0.0, PX_PER_DETENT, now);
-        assert!(arm, "first wheel notch must arm the 120 Hz timer");
-        assert!(first.dy > 0.0 && first.dy < PX_PER_DETENT, "immediate frame-0 sub-step must be partial");
-        assert!(first.keep_running);
+        let steps = turn(&mut scroller, Turn::new(15.0, 120.0), &mut now);
+        assert!(steps[0].dy > 0.0 && steps[0].dy < 15.0, "a part of the click goes out at once");
+        assert!(steps.iter().filter(|s| s.has_events()).count() >= 10, "the click has to glide: {steps:?}");
+        assert_eq!(sum(&steps), (15.0, 120));
+        assert!(!scroller.is_active(), "no timer at rest");
+    }
 
-        let mut total_y = first.dy;
-        let mut total_v120 = first.v120_y;
-        let mut steps = 1;
-        let mut saw_stop = first.stop_y;
-
-        while scroller.is_active() {
-            now += SMOOTH_SCROLL_TICK;
-            let s = scroller.tick(now);
-            total_y += s.dy;
-            total_v120 += s.v120_y;
-            saw_stop |= s.stop_y;
-            steps += 1;
-            assert!(steps < 60, "scroll must settle briskly without hanging");
+    #[test]
+    fn every_step_is_one_of_a_wheel() {
+        // One click, many, a part of one, and a mouse whose click is 20 degrees (`MOUSE_WHEEL_CLICK_ANGLE`).
+        for (px, units) in [(15.0, 120.0), (-45.0, -360.0), (900.0, 7200.0), (1.875, 15.0), (20.0, 120.0)] {
+            let mut scroller = SmoothScroller::new();
+            let mut now = Instant::now();
+            let steps = turn(&mut scroller, Turn::new(px, units), &mut now);
+            for step in &steps {
+                assert_eq!(step.dy == 0.0, step.v120_y == 0, "pixels without wheel units, or the other way: {step:?}");
+                let expected = f64::from(step.v120_y) * px / units;
+                assert!((step.dy - expected).abs() <= 1.0 / 128.0, "pixels and units differ: {step:?}");
+            }
+            let (total_px, total_units) = sum(&steps);
+            assert!((total_px - px).abs() < 1e-9, "{px} px became {total_px}");
+            assert!((f64::from(total_units) - units).abs() < 1e-9, "{units} units became {total_units}");
         }
-
-        assert!(steps >= 10, "smooth scroll should interpolate across >= 10 frames (got {steps})");
-        assert!((total_y - PX_PER_DETENT).abs() < 1e-9, "total logical px must be conserved: {total_y}");
-        assert_eq!(total_v120, 120, "total v120 units must equal exactly 1 detent");
-        assert!(saw_stop, "final frame must emit axis_stop");
-        assert!(!scroller.is_active(), "scroller must disarm completely at rest");
     }
 
     #[test]
-    fn reversing_direction_immediately_cancels_opposite_momentum() {
+    fn what_a_device_does_not_tell_follows_from_the_rest() {
+        assert_eq!(Turn::new(15.0, 0.0), Turn { px: 15.0, units: 120.0 });
+        assert_eq!(Turn::new(0.0, -240.0), Turn { px: -30.0, units: -240.0 });
+        assert_eq!(Turn::new(20.0, 120.0), Turn { px: 20.0, units: 120.0 });
+        assert_eq!(Turn::new(15.0, -120.0), Turn { px: 15.0, units: 120.0 }, "the pixels say where to");
+        assert!(Turn::new(0.0, 0.0).is_zero());
+    }
+
+    #[test]
+    fn less_than_a_wheel_unit_waits_for_the_next_turn() {
         let mut scroller = SmoothScroller::new();
-        let now = Instant::now();
-        let (down, _) = scroller.enqueue(0.0, PX_PER_DETENT * 3.0, now);
+        let mut now = Instant::now();
+        let steps: Vec<ScrollStep> =
+            (0..10).flat_map(|_| turn(&mut scroller, Turn::new(0.0375, 0.0), &mut now)).collect();
+        assert!(!steps[0].has_events(), "0.3 units are not a step yet");
+        assert_eq!(sum(&steps), (0.375, 3), "ten times 0.3 units");
+    }
+
+    #[test]
+    fn turning_back_stops_the_other_direction_at_once() {
+        let mut scroller = SmoothScroller::new();
+        let mut now = Instant::now();
+        let (down, _) = scroller.enqueue(NONE, Turn::new(45.0, 360.0), now);
         assert!(down.dy > 0.0);
-        let (up, _) = scroller.enqueue(0.0, -PX_PER_DETENT, now + SMOOTH_SCROLL_TICK);
-        assert!(up.dy < 0.0, "reversing wheel must move upward immediately without fighting old downward momentum");
+        now += SMOOTH_SCROLL_TICK;
+        let steps = turn(&mut scroller, Turn::new(-15.0, -120.0), &mut now);
+        assert!(steps.iter().all(|s| s.dy <= 0.0), "nothing of the old direction is left: {steps:?}");
+        assert_eq!(sum(&steps), (-15.0, -120));
     }
 
     #[test]
-    fn cancel_stops_active_glide_cleanly() {
+    fn cancel_stops_at_once() {
         let mut scroller = SmoothScroller::new();
-        let (_, arm) = scroller.enqueue(0.0, PX_PER_DETENT, Instant::now());
+        let (_, arm) = scroller.enqueue(NONE, Turn::new(15.0, 120.0), Instant::now());
         assert!(arm);
         assert!(scroller.is_active());
         scroller.cancel();
