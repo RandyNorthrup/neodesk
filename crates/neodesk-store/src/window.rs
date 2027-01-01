@@ -921,8 +921,9 @@ impl StoreWindow {
 
     fn launch_app(&self, entry: &AppEntry, desktop_id: Option<&str>) {
         if entry.source == PackageSource::AndroidPlay {
+            let scope_id = format!("neodesk-android-{}", entry.package);
             let argv = vec!["neodesk-compat".to_owned(), "--launch-android".to_owned(), entry.package.clone()];
-            if let Err(err) = neodesk_core::launching::spawn_here(&argv) {
+            if let Err(err) = neodesk_core::launching::spawn_here_for_app(&scope_id, &argv) {
                 self.set_status(&format!("Could not open {}: {err}", entry.title), false, true);
             } else {
                 self.set_status(&format!("Opened {}", entry.title), false, false);
@@ -938,8 +939,8 @@ impl StoreWindow {
             self.set_status(&format!("{} has no desktop launcher entry", entry.title), false, false);
             return;
         };
-        let argv = vec!["gtk-launch".to_owned(), desktop];
-        if let Err(err) = neodesk_core::launching::spawn_here(&argv) {
+        let argv = vec!["gtk-launch".to_owned(), desktop.clone()];
+        if let Err(err) = neodesk_core::launching::spawn_here_for_app(&desktop, &argv) {
             self.set_status(&format!("Could not open {}: {err}", entry.title), false, true);
         } else {
             self.set_status(&format!("Opened {}", entry.title), false, false);

@@ -401,11 +401,14 @@ pub fn run_pkce_flow(
     exchange_code(cfg, &token_url, &code, &verifier, &redirect_uri)
 }
 
-/// Launch `url` in the user's default browser via GIO (with `xdg-open` fallback).
+/// Launch `url` in the user's default browser in its own named systemd scope (with GIO/`xdg-open` fallback).
 ///
 /// # Errors
 /// Returns an error if no browser could be launched.
 pub fn open_default_browser(url: &str) -> Result<(), CalendarError> {
+    if neodesk_core::launching::open_target(url, &mut neodesk_core::launching::spawn_here).is_ok() {
+        return Ok(());
+    }
     if gio::AppInfo::launch_default_for_uri(url, gio::AppLaunchContext::NONE).is_ok() {
         return Ok(());
     }

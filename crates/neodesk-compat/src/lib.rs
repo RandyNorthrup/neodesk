@@ -1163,6 +1163,54 @@ fn prefix_needs_headless_boot(pfx: &Path) -> bool {
     }
 }
 
+fn manifest_desktop_id(manifest: &AppManifest) -> String {
+    manifest
+        .desktop_entry
+        .as_deref()
+        .and_then(|p| neodesk_core::launching::desktop_id_from_entry(&p.to_string_lossy()))
+        .unwrap_or_else(|| format!("neodesk-win-{}", manifest.app_id))
+}
+
+fn in_manifest_scope(manifest: &AppManifest) -> bool {
+    let Some(unit) = neodesk_core::launching::current_cgroup_unit() else {
+        return false;
+    };
+    let primary = manifest_desktop_id(manifest);
+    if neodesk_core::launching::unit_matches_desktop_id(&unit, &primary) {
+        return true;
+    }
+    manifest
+        .extra_desktop_entries
+        .iter()
+        .any(|entry| neodesk_core::launching::unit_matches_desktop_id(&unit, &entry.to_string_lossy()))
+}
+
+fn scoped_command_for_manifest(
+    manifest: &AppManifest,
+    argv: &[String],
+    env: &HashMap<String, String>,
+) -> Result<Command, String> {
+    let (prog, rest) = argv.split_first().ok_or_else(|| "empty launch command".to_owned())?;
+    let user_systemd_ready = env
+        .get("XDG_RUNTIME_DIR")
+        .filter(|v| !v.is_empty())
+        .is_some_and(|dir| Path::new(dir).join("systemd/private").exists())
+        && env.get("DBUS_SESSION_BUS_ADDRESS").is_some_and(|v| !v.is_empty())
+        && binary_in_path("systemd-run");
+    let mut cmd = if !in_manifest_scope(manifest) && user_systemd_ready {
+        let desktop_id = manifest_desktop_id(manifest);
+        let mut sd = Command::new("systemd-run");
+        sd.args(neodesk_core::launching::systemd_run_args(argv, Some(&desktop_id)));
+        sd
+    } else {
+        let mut direct = Command::new(prog);
+        direct.args(rest);
+        direct
+    };
+    cmd.env_clear().envs(env);
+    Ok(cmd)
+}
+
 fn spawn_native_linux_child(manifest: &AppManifest) -> Result<Child, String> {
     let mut env: HashMap<String, String> = std::env::vars().collect();
     if manifest.show_fps_overlay {
@@ -1186,9 +1234,7 @@ fn spawn_native_linux_child(manifest: &AppManifest) -> Result<Child, String> {
     }
     argv.push(manifest.executable.clone());
     argv.extend(manifest.args.iter().filter(|a| !a.is_empty() && !a.contains('\0')).cloned());
-    let (prog, rest) = argv.split_first().ok_or_else(|| "empty launch command".to_owned())?;
-    let mut cmd = Command::new(prog);
-    cmd.args(rest).env_clear().envs(&env);
+    let mut cmd = scoped_command_for_manifest(manifest, &argv, &env)?;
     if let Some(wd) = &manifest.working_dir
         && wd.is_dir()
     {
@@ -1577,11 +1623,9 @@ pub fn spawn_windows_child_with_progress(
     }
     argv.extend(manifest.args.iter().filter(|a| !a.is_empty() && !a.contains('\0')).cloned());
 
-    let (prog, rest) = argv.split_first().ok_or_else(|| "empty launch command".to_owned())?;
-    let mut cmd = Command::new(prog);
     // Use env_clear() + envs(&env) so explicitly removed keys (such as DISPLAY when running on
     // native Wayland) are never silently inherited from the parent desktop session.
-    cmd.args(rest).env_clear().envs(&env);
+    let mut cmd = scoped_command_for_manifest(&normalized_manifest, &argv, &env)?;
     if let Some(wd) = effective_working_dir(&normalized_manifest, &pfx) {
         cmd.current_dir(wd);
     }
@@ -1900,9 +1944,7 @@ pub fn launch_installed_app_with_args(dirs: &XdgDirs, app_id: &str, extra_args: 
         warm_wineserver_keepalive(&pfx, &env);
     }
     disable_wine_coredumps();
-    let (prog, rest) = argv.split_first().ok_or_else(|| "empty launch command".to_owned())?;
-    let mut cmd = Command::new(prog);
-    cmd.args(rest).env_clear().envs(&env);
+    let mut cmd = scoped_command_for_manifest(&manifest, &argv, &env)?;
     if let Some(wd) = effective_working_dir(&manifest, &pfx) {
         cmd.current_dir(wd);
     }
@@ -3512,5 +3554,44 @@ WINE REGISTRY Version 2
 
         assert_eq!(prune_orphaned_windows_launchers(&dirs), 0);
         assert!(launcher.exists(), "must never prune neodesk-win launchers when any manifest is unreadable");
+    }
+
+    #[test]
+    fn manifest_desktop_id_and_scoped_command_use_desktop_entry_name() {
+        let mut manifest = AppManifest {
+            app_id: "notepad-pp".to_owned(),
+            name: "Notepad++".to_owned(),
+            executable: "C:\\Program Files\\Notepad++\\notepad++.exe".to_owned(),
+            ..AppManifest::default()
+        };
+        assert_eq!(manifest_desktop_id(&manifest), "neodesk-win-notepad-pp");
+
+        manifest.desktop_entry =
+            Some(PathBuf::from("/home/u/.local/share/applications/neodesk-win-custom-npp.desktop"));
+        assert_eq!(manifest_desktop_id(&manifest), "neodesk-win-custom-npp");
+
+        // Without a live systemd/private socket, scoped_command_for_manifest runs directly.
+        let argv = vec!["wine".to_owned(), manifest.executable.clone()];
+        let empty_env = HashMap::new();
+        let direct = scoped_command_for_manifest(&manifest, &argv, &empty_env).expect("direct cmd");
+        assert_eq!(direct.get_program(), "wine");
+
+        // With a systemd/private socket + DBUS_SESSION_BUS_ADDRESS, wraps in systemd-run with the escaped desktop ID.
+        if binary_in_path("systemd-run") {
+            let td = tempfile::tempdir().expect("tempdir");
+            fs::create_dir_all(td.path().join("systemd")).expect("mkdir systemd");
+            fs::write(td.path().join("systemd/private"), b"").expect("fake private socket");
+            let mut env = HashMap::new();
+            env.insert("XDG_RUNTIME_DIR".to_owned(), td.path().to_string_lossy().into_owned());
+            env.insert("DBUS_SESSION_BUS_ADDRESS".to_owned(), "unix:path=/tmp/fake-bus".to_owned());
+            let scoped = scoped_command_for_manifest(&manifest, &argv, &env).expect("scoped cmd");
+            assert_eq!(scoped.get_program(), "systemd-run");
+            let sd_args: Vec<String> = scoped.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+            assert!(
+                sd_args.iter().any(|a| a.starts_with(r"--unit=app-neodesk-neodesk\x2dwin\x2dcustom\x2dnpp-")
+                    && a.strip_suffix(".scope").is_some()),
+                "expected named systemd scope unit, got: {sd_args:?}"
+            );
+        }
     }
 }
