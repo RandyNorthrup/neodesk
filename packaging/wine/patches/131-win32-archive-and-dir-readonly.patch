@@ -2540,72 +2540,6 @@ index 6e54727..9abb262 100644
      server_leave_uninterrupted_section( &fd_cache_mutex, &sigset );
  
      if (fd != -1) close( fd );
-diff --git a/dlls/ntdll/unix/server.c.orig b/dlls/ntdll/unix/server.c.orig
-index b9f7ed1..6e54727 100644
---- a/dlls/ntdll/unix/server.c.orig
-+++ b/dlls/ntdll/unix/server.c.orig
-@@ -1210,6 +1210,21 @@ static int remove_fd_from_cache( HANDLE handle )
- }
- 
- 
-+/***********************************************************************
-+ *           server_invalidate_fd_cache
-+ */
-+void server_invalidate_fd_cache( HANDLE handle )
-+{
-+    sigset_t sigset;
-+    int fd;
-+
-+    server_enter_uninterrupted_section( &fd_cache_mutex, &sigset );
-+    fd = remove_fd_from_cache( handle );
-+    server_leave_uninterrupted_section( &fd_cache_mutex, &sigset );
-+    if (fd != -1) close( fd );
-+}
-+
-+
- /***********************************************************************
-  *           server_get_unix_fd
-  *
-@@ -1560,6 +1575,24 @@ static int server_connect(void)
- }
- 
- 
-+/***********************************************************************
-+ *           server_accepted_connection
-+ *
-+ * Wait for the first message on a new connection to the server socket.
-+ * A server that is exiting closes its socket without accepting the
-+ * connections that are still queued on it, and those are reset.
-+ */
-+static BOOL server_accepted_connection( int fd )
-+{
-+    char dummy;
-+    ssize_t ret;
-+
-+    while ((ret = recv( fd, &dummy, 1, MSG_PEEK )) == -1 && errno == EINTR);
-+    if (!ret) return FALSE;
-+    return ret > 0 || errno != ECONNRESET;
-+}
-+
-+
- #ifdef __APPLE__
- #include <mach/mach.h>
- #include <mach/mach_error.h>
-@@ -1721,7 +1754,13 @@ size_t server_init_process(void)
-         if (arch && strcmp( arch, "win32" ) && strcmp( arch, "win64" ) && strcmp( arch, "wow64" ))
-             fatal_error( "WINEARCH set to invalid value '%s', it must be win32, win64, or wow64.\n", arch );
- 
--        fd_socket = server_connect();
-+        for (i = 0; ; i++)
-+        {
-+            fd_socket = server_connect();
-+            /* the server exited without accepting us, the next connection starts a new one */
-+            if (server_accepted_connection( fd_socket ) || i == 5) break;
-+            close( fd_socket );
-+        }
-     }
- 
-     /* setup the signal mask */
 diff --git a/dlls/ntdll/unix/unix_private.h b/dlls/ntdll/unix/unix_private.h
 index ba62403..4fa2140 100644
 --- a/dlls/ntdll/unix/unix_private.h
@@ -2630,50 +2564,6 @@ index ba62403..4fa2140 100644
 +
  BOOL WINAPI __wine_needs_override_large_address_aware(void);
  
- #endif /* __NTDLL_UNIX_PRIVATE_H */
-diff --git a/dlls/ntdll/unix/unix_private.h.orig b/dlls/ntdll/unix/unix_private.h.orig
-index ef1d9ef..ba62403 100644
---- a/dlls/ntdll/unix/unix_private.h.orig
-+++ b/dlls/ntdll/unix/unix_private.h.orig
-@@ -231,6 +231,9 @@ extern void *create_startup_info( const UNICODE_STRING *nt_image, ULONG process_
-                                   const struct pe_image_info *pe_info, DWORD *info_size );
- extern char *get_alternate_wineloader( WORD machine );
- extern NTSTATUS exec_wineloader( char **argv, int socketfd, const struct pe_image_info *pe_info );
-+#define NEUTRON_ACTIVATION_VALUE_SIZE 256  /* NEUTRON activation-token */
-+extern BOOL neutron_unix_activation_env( const char * const *names, char (*values)[NEUTRON_ACTIVATION_VALUE_SIZE],
-+                                         UINT count );
- extern NTSTATUS load_builtin( struct pe_mapping_info *pe_mapping, USHORT machine,
-                               SECTION_IMAGE_INFORMATION *info, void **module, SIZE_T *size,
-                               ULONG_PTR limit_low, ULONG_PTR limit_high, off_t offset );
-@@ -251,6 +254,9 @@ extern unsigned int server_wait( const union select_op *select_op, data_size_t s
- extern unsigned int server_wait_for_object( HANDLE handle, BOOL alertable, const LARGE_INTEGER *timeout );
- extern unsigned int server_queue_process_apc( HANDLE process, const union apc_call *call,
-                                               union apc_result *result );
-+extern void server_invalidate_fd_cache( HANDLE handle );
-+extern NTSTATUS file_set_symlink_sd( HANDLE handle, unsigned int security_info,
-+                                       const void *sd, unsigned int sd_len, BOOL *handled );
- extern int server_get_unix_fd( HANDLE handle, unsigned int wanted_access, int *unix_fd,
-                                int *needs_close, enum server_fd_type *type, unsigned int *options );
- extern int wine_server_receive_fd( obj_handle_t *handle );
-@@ -314,8 +320,12 @@ extern NTSTATUS virtual_alloc_teb( struct thread_data *data );
- struct thread_data *virtual_alloc_thread_data(void);
- extern void virtual_free_thread_data( struct thread_data *data );
- extern NTSTATUS virtual_clear_tls_index( ULONG index );
-+extern NTSTATUS virtual_tls_cell_barrier( void *args );
-+extern NTSTATUS virtual_set_tls_info( PROCESS_TLS_INFORMATION *info, ULONG size );
- extern NTSTATUS virtual_alloc_thread_stack( INITIAL_TEB *stack, ULONG_PTR limit_low, ULONG_PTR limit_high,
-                                             SIZE_T reserve_size, SIZE_T commit_size, BOOL guard_page );
-+extern NTSTATUS virtual_alloc_thread_stack_min( INITIAL_TEB *stack, ULONG_PTR limit_low, ULONG_PTR limit_high,
-+                                                SIZE_T reserve_size, SIZE_T commit_size, BOOL guard_page, SIZE_T min_size );
- extern void virtual_map_user_shared_data(void);
- extern void virtual_init_user_shared_data(void);
- extern NTSTATUS virtual_handle_fault( struct thread_data *data, EXCEPTION_RECORD *rec, void *stack );
-@@ -738,4 +748,6 @@ static inline int is_gdt_sel( WORD sel )
- 
- #endif  /* defined(__i386__) || defined(__x86_64__) */
- 
-+BOOL WINAPI __wine_needs_override_large_address_aware(void);
-+
  #endif /* __NTDLL_UNIX_PRIVATE_H */
 diff --git a/server/fd.c b/server/fd.c
 index 49cddcb..e28ad92 100644
@@ -3209,14 +3099,13 @@ index 0489515..d972fa6 100644
          mode = (attrs & FILE_ATTRIBUTE_READONLY) ? 0444 : 0666;
  
 diff --git a/server/protocol.def b/server/protocol.def
-index 992a38b..23fe06e 100644
+index 99a8fe2..01433f0 100644
 --- a/server/protocol.def
 +++ b/server/protocol.def
-@@ -4389,3 +4389,32 @@ enum inproc_sync_type
- @REQ(release_kept_inproc_sync)
+@@ -4404,3 +4404,31 @@ enum inproc_sync_type
      unsigned int serial;        /* serial given to keep_inproc_sync */
  @END
-+
+ 
 +
 +/* Query or update the per-file-object archive keep-cleared state (shared across duplicated handles). */
 +@REQ(set_fd_archive_state)
@@ -3244,45 +3133,4 @@ index 992a38b..23fe06e 100644
 +    timeout_t    post_ctime_sec;      /* ctime seconds immediately after xattr publication */
 +    int          post_ctime_nsec;     /* ctime nanoseconds immediately after xattr publication */
 +    int          err;                 /* errno on xattr failure, else 0 */
-+@END
-diff --git a/server/protocol.def.orig b/server/protocol.def.orig
-index 99d1469..992a38b 100644
---- a/server/protocol.def.orig
-+++ b/server/protocol.def.orig
-@@ -4027,6 +4027,16 @@ struct handle_info
- @END
- 
- 
-+/* replace a file or empty directory with a unix symbolic link (or atomically materialize + set_sd) */
-+@REQ(set_fd_symlink)
-+    obj_handle_t handle;          /* handle to a file or directory */
-+    unsigned int flags;           /* 0 = create symlink, bit 31 = atomic materialize + set_sd */
-+    unsigned int security_info;   /* SECURITY_INFORMATION when bit 31 is set */
-+    data_size_t  reparse_len;     /* byte length of REPARSE_DATA_BUFFER prefix when bit 31 is set */
-+    VARARG(target,bytes);         /* unix symlink target OR (REPARSE_DATA_BUFFER || security_descriptor) */
-+@END
-+
-+
- /* set fd eof information */
- @REQ(set_fd_eof_info)
-     obj_handle_t handle;        /* handle to a file or directory */
-@@ -4363,3 +4373,19 @@ enum inproc_sync_type
- @REPLY
-     unsigned int dpi_context;      /* process DPI awareness context */
- @END
-+
-+
-+/* The next two requests are appended after every other one so that existing request numbers stay the same. */
-+
-+/* Keep the in-process sync of a mutex whose handle is about to be closed while another thread of the process
-+ * is still using it, until release_kept_inproc_sync with the same serial or the death of the process */
-+@REQ(keep_inproc_sync)
-+    obj_handle_t handle;        /* handle that is about to be closed */
-+    unsigned int serial;        /* id chosen by the client, unique within the process */
-+@END
-+
-+
-+/* Stop keeping an in-process sync that keep_inproc_sync kept: its last user is done */
-+@REQ(release_kept_inproc_sync)
-+    unsigned int serial;        /* serial given to keep_inproc_sync */
 +@END
