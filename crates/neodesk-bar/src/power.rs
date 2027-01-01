@@ -365,6 +365,8 @@ pub struct Power {
     /// Per-battery monotonic update versions so async `scan_devices` never overwrites fresher `PropertiesChanged` reads.
     device_gens: RefCell<BTreeMap<String, u64>>,
     scan_gen: Cell<u64>,
+    /// Monotonic UPower service epoch incremented whenever UPower disappears or changes owner.
+    upower_gen: Cell<u64>,
 }
 
 impl Power {
@@ -385,6 +387,7 @@ impl Power {
             battery_subscriptions: RefCell::new(BTreeMap::new()),
             device_gens: RefCell::new(BTreeMap::new()),
             scan_gen: Cell::new(0),
+            upower_gen: Cell::new(0),
         });
         let Some(bus) = bus else { return power };
         let mut subscriptions = Vec::new();
@@ -427,8 +430,75 @@ impl Power {
                 },
             ));
         }
+        power.subscribe_name_owners(&bus, &mut subscriptions);
         power.subscriptions.replace(subscriptions);
         power
+    }
+
+    fn subscribe_name_owners(self: &Rc<Self>, bus: &Connection, subscriptions: &mut Vec<Subscription>) {
+        let weak = Rc::downgrade(self);
+        subscriptions.push(dbus::subscribe(
+            bus,
+            dbus::rule_arg0(dbus::DBUS, "NameOwnerChanged", dbus::DBUS_PATH, UPOWER),
+            move |msg| {
+                let Some(power) = weak.upgrade() else { return };
+                if let Ok((_, _, new_owner)) = msg.body().deserialize::<(String, String, String)>() {
+                    power.clear_upower();
+                    if !new_owner.is_empty() {
+                        power.refresh_upower();
+                        let epoch = power.upower_gen.get();
+                        let retry = Rc::downgrade(&power);
+                        glib::timeout_add_local_once(Duration::from_millis(150), move || {
+                            if let Some(power) = retry.upgrade()
+                                && power.upower_gen.get() == epoch
+                                && (!power.upower_scanned.get() || power.on_battery.get().is_none())
+                            {
+                                power.refresh_upower();
+                            }
+                        });
+                    }
+                }
+            },
+            || {},
+        ));
+        let weak = Rc::downgrade(self);
+        subscriptions.push(dbus::subscribe(
+            bus,
+            dbus::rule_arg0(dbus::DBUS, "NameOwnerChanged", dbus::DBUS_PATH, PROFILES),
+            move |msg| {
+                let Some(power) = weak.upgrade() else { return };
+                if let Ok((_, _, new_owner)) = msg.body().deserialize::<(String, String, String)>() {
+                    if new_owner.is_empty() {
+                        if power.profile.replace(None).is_some() {
+                            power.listeners.notify();
+                        }
+                    } else {
+                        power.read(PROFILES, PROFILES_PATH, PROFILES);
+                    }
+                }
+            },
+            || {},
+        ));
+    }
+
+    fn clear_upower(&self) {
+        self.upower_gen.set(self.upower_gen.get().wrapping_add(1));
+        self.scan_gen.set(self.scan_gen.get().wrapping_add(1));
+        self.battery_subscriptions.borrow_mut().clear();
+        self.device_gens.borrow_mut().clear();
+        self.system_batteries.borrow_mut().clear();
+        self.display_device.borrow_mut().clear();
+        self.battery.borrow_mut().clear();
+        self.peripherals.borrow_mut().clear();
+        self.on_battery.set(None);
+        self.upower_scanned.set(false);
+        self.listeners.notify();
+    }
+
+    fn refresh_upower(self: &Rc<Self>) {
+        self.read(UPOWER, UPOWER_DISPLAY, UPOWER_DEVICE);
+        self.read(UPOWER, UPOWER_PATH, UPOWER);
+        self.scan_devices();
     }
 
     fn recompute_battery(&self) {
@@ -499,6 +569,12 @@ impl Power {
             power.peripherals.replace(found_peripherals);
             power.upower_scanned.set(true);
             power.recompute_battery();
+            if power.on_battery.get().is_none() {
+                power.read(UPOWER, UPOWER_PATH, UPOWER);
+            }
+            if power.display_device.borrow().is_empty() {
+                power.read(UPOWER, UPOWER_DISPLAY, UPOWER_DEVICE);
+            }
             power.listeners.notify();
         });
     }
@@ -534,6 +610,7 @@ impl Power {
 
     fn read_battery_device(self: &Rc<Self>, path: String) {
         let Some(bus) = self.bus.clone() else { return };
+        let upower_gen = self.upower_gen.get();
         let req_gen = {
             let mut gens = self.device_gens.borrow_mut();
             let next = gens.get(&path).copied().unwrap_or(0).wrapping_add(1);
@@ -550,6 +627,9 @@ impl Power {
             )
             .await;
             let Some(power) = weak.upgrade() else { return };
+            if power.upower_gen.get() != upower_gen {
+                return;
+            }
             if !power.battery_subscriptions.borrow().contains_key(&path) {
                 return;
             }
@@ -571,12 +651,20 @@ impl Power {
 
     fn read(self: &Rc<Self>, name: &'static str, path: &'static str, interface: &'static str) {
         let Some(bus) = self.bus.clone() else { return };
+        let upower_gen = self.upower_gen.get();
         let weak = Rc::downgrade(self);
         dbus::spawn(async move {
             let reply: Result<(Props,), _> =
                 dbus::call_for(&bus, (name, path, dbus::PROPERTIES, "GetAll"), &(interface,), CALL_TIMEOUT).await;
             let Some(power) = weak.upgrade() else { return };
-            let values = reply.map_or_default(|(values,)| values);
+            if name == UPOWER && power.upower_gen.get() != upower_gen {
+                return;
+            }
+            let values = match reply {
+                Ok((values,)) => values,
+                Err(_) if name == UPOWER => return,
+                Err(_) => Props::new(),
+            };
             if path == UPOWER_DISPLAY {
                 power.display_device.replace(values);
                 power.recompute_battery();
@@ -862,5 +950,43 @@ mod tests {
         let no_rate_combined = aggregate_system_batteries(&no_rate, None);
         assert_eq!(nonneg_f64(&no_rate_combined, "Percentage"), Some(50.0));
         assert!(!no_rate_combined.contains_key("TimeToEmpty"));
+    }
+
+    #[test]
+    fn clear_upower_invalidates_cached_battery_and_reenables_fallback() {
+        let power = Power::new(None);
+        power.system_batteries.borrow_mut().insert(
+            "/org/freedesktop/UPower/devices/battery_BAT0".to_owned(),
+            sys_bat_props(BatSpec {
+                pct: 62.0,
+                state: 1,
+                energy: 31.0,
+                full: 50.0,
+                design: 50.0,
+                rate: 12.0,
+                tte: 0,
+                cycles: 4,
+            }),
+        );
+        power.on_battery.set(Some(false));
+        power.upower_scanned.set(true);
+        power.recompute_battery();
+        let cached = power.snapshot().expect("cached UPower snapshot");
+        assert!((cached.percentage - 62.0).abs() < 1e-6);
+        assert_eq!(cached.plugged_in, Some(true));
+
+        let prev_upower_gen = power.upower_gen.get();
+        let prev_scan_gen = power.scan_gen.get();
+        power.clear_upower();
+
+        assert!(power.battery.borrow().is_empty());
+        assert!(power.system_batteries.borrow().is_empty());
+        assert!(power.display_device.borrow().is_empty());
+        assert!(power.peripherals.borrow().is_empty());
+        assert_eq!(power.on_battery.get(), None);
+        assert!(!power.upower_scanned.get());
+        assert_ne!(power.upower_gen.get(), prev_upower_gen);
+        assert_ne!(power.scan_gen.get(), prev_scan_gen);
+        assert!(battery_snapshot(&power.battery.borrow(), power.on_battery.get()).is_none());
     }
 }

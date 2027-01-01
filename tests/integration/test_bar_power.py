@@ -226,3 +226,50 @@ def keep_awake_scenario(awake: Any, systemd: Any, buses: Buses, state_file: Path
     awake.toggle_lid()
     assert spin(lambda: lid_file.exists() and lid_file.read_text(encoding="utf-8") == "on")
     assert spin(lambda: awake.lid_preference)
+
+
+def test_upower_disappearing_invalidates_cached_battery_and_recovers_on_restart(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """When UPower stops, cached readings are cleared immediately so sysfs fallback applies, and return on restart."""
+    monkeypatch.delenv("DBUS_SYSTEM_BUS_ADDRESS", raising=False)
+    monkeypatch.delenv("DBUS_SESSION_BUS_ADDRESS", raising=False)
+    DBusTestCase.start_system_bus()
+    DBusTestCase.start_session_bus()
+    system_address = os.environ["DBUS_SYSTEM_BUS_ADDRESS"]
+    session_address = os.environ["DBUS_SESSION_BUS_ADDRESS"]
+    upower_proc = DBusTestCase.spawn_server_template("upower", {"OnBattery": False}, stdout=subprocess.DEVNULL)[0]
+    systemd_proc = DBusTestCase.spawn_server_template("systemd", {}, stdout=subprocess.DEVNULL, system_bus=False)[0]
+    upower_restarted: subprocess.Popen[bytes] | None = None
+    source: Any = None
+    try:
+        sys_bus = dbus.bus.BusConnection(system_address)
+        upower = dbus.Interface(sys_bus.get_object(UPOWER_MOCK, "/org/freedesktop/UPower"), MOCK_IFACE)
+        upower.AddChargingBattery("battery_BAT0", "Battery", 62.0, HOUR)
+
+        env = {"DBUS_SYSTEM_BUS_ADDRESS": system_address, "DBUS_SESSION_BUS_ADDRESS": session_address}
+        source = bar_native.native_power(env, tmp_path / "keep-awake.json", tmp_path / "keep-awake-lid")
+        assert spin(lambda: source.battery.get("Percentage") == 62.0 and source.on_battery is False)
+
+        # Stopping UPower must clear cached UPower state immediately instead of freezing at 62%.
+        upower_proc.terminate()
+        upower_proc.wait(timeout=5)
+        assert spin(lambda: not source.battery and source.on_battery is None)
+
+        # Restarting UPower repopulates live battery readings cleanly.
+        upower_restarted = DBusTestCase.spawn_server_template("upower", {"OnBattery": True}, stdout=subprocess.DEVNULL)[
+            0
+        ]
+        upower2 = dbus.Interface(sys_bus.get_object(UPOWER_MOCK, "/org/freedesktop/UPower"), MOCK_IFACE)
+        upower2.AddDischargingBattery("battery_BAT0", "Battery", 88.0, 2 * HOUR)
+        assert spin(lambda: source.battery.get("Percentage") == 88.0 and source.on_battery is True, timeout_s=5.0), (
+            f"unexpected post-restart state: battery={source.battery!r}, on_battery={source.on_battery!r}"
+        )
+    finally:
+        if source is not None:
+            source.close()
+        for proc in (upower_restarted, upower_proc, systemd_proc):
+            if proc is not None and proc.poll() is None:
+                proc.terminate()
+                proc.wait(timeout=5)
+        DBusTestCase.tearDownClass()

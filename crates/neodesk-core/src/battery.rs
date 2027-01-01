@@ -205,13 +205,12 @@ fn read_cell(battery: &Path) -> CellReading {
         .filter(|a| *a != 0)
         .map(|a| a.abs() as f64);
 
-    let power_w =
-        read_i64(&battery.join("power_now")).filter(|p| *p != 0).map(|p| p.abs() as f64 / MICRO_W).or_else(|| {
-            match (voltage_uv, current_ua) {
-                (Some(v), Some(a)) => Some(v * a / MICRO_VA),
-                _ => None,
-            }
-        });
+    let power_w = read_i64(&battery.join("power_now")).filter(|p| *p != 0).map(|p| p.abs() as f64 / MICRO_W).or(
+        match (voltage_uv, current_ua) {
+            (Some(v), Some(a)) => Some(v * a / MICRO_VA),
+            _ => None,
+        },
+    );
 
     let energy_wh = |energy_file: &str, charge_file: &str, allow_zero: bool| -> Option<f64> {
         if let Some(uwh) = read_i64(&battery.join(energy_file))
