@@ -7,16 +7,20 @@
 //! `tests/unit/test_launching.py`; `systemd-run` is a recording fake on `PATH` and the file manager lives on a
 //! private bus, so nothing reaches the real desktop.
 
+mod private_bus;
+
 use std::collections::HashMap;
 use std::fs;
-use std::io::{self, BufRead, BufReader};
+use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::Command;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use gio::prelude::*;
 use neodesk_core::launching::{self, SYSTEMD_RUN};
+
+use private_bus::{PrivateBus, connect, private_bus};
 
 const DEADLINE: Duration = Duration::from_secs(10);
 const POLL: Duration = Duration::from_millis(20);
@@ -271,54 +275,6 @@ fn reveal_falls_back_to_opening_the_folder_without_a_session_bus() {
     let no_bus = Err(glib::Error::new(gio::IOErrorEnum::Failed, "no session bus"));
     launching::reveal_on(no_bus, "/home/u/Documents/report.pdf", &mut recorder.run()).unwrap();
     assert_eq!(recorder.0, [strings(&["gio", "open", "/home/u/Documents"])]);
-}
-
-/// A private message bus with no activatable services (so no real file manager can start).
-struct PrivateBus {
-    daemon: Child,
-    address: String,
-    _folder: tempfile::TempDir,
-}
-
-impl Drop for PrivateBus {
-    fn drop(&mut self) {
-        let _ = self.daemon.kill();
-        let _ = self.daemon.wait();
-    }
-}
-
-/// Where the bus socket goes: a private folder with a short path (socket paths must stay under 108 bytes).
-const SOCKET_ROOT: &str = "/tmp";
-
-fn private_bus() -> PrivateBus {
-    let folder = tempfile::Builder::new().prefix("nd-bus-").tempdir_in(SOCKET_ROOT).unwrap();
-    let config = folder.path().join("bus.conf");
-    fs::write(
-        &config,
-        format!(
-            "<busconfig><type>session</type><listen>unix:dir={}</listen><auth>EXTERNAL</auth>\
-             <policy context=\"default\"><allow send_destination=\"*\" eavesdrop=\"true\"/>\
-             <allow eavesdrop=\"true\"/><allow own=\"*\"/></policy></busconfig>",
-            folder.path().display()
-        ),
-    )
-    .unwrap();
-    let mut daemon = Command::new("dbus-daemon")
-        .arg(format!("--config-file={}", config.display()))
-        .args(["--nofork", "--print-address=1"])
-        .env_clear()
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut address = String::new();
-    BufReader::new(daemon.stdout.take().unwrap()).read_line(&mut address).unwrap();
-    assert!(address.starts_with("unix:"), "dbus-daemon did not start: {address:?}");
-    PrivateBus { daemon, address: address.trim().to_owned(), _folder: folder }
-}
-
-fn connect(bus: &PrivateBus) -> gio::DBusConnection {
-    let flags = gio::DBusConnectionFlags::AUTHENTICATION_CLIENT | gio::DBusConnectionFlags::MESSAGE_BUS_CONNECTION;
-    gio::DBusConnection::for_address_sync(&bus.address, flags, None, gio::Cancellable::NONE).unwrap()
 }
 
 const FILE_MANAGER_XML: &str = r#"<node><interface name="org.freedesktop.FileManager1">

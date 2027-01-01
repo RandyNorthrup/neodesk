@@ -95,7 +95,7 @@ def _drill_sigkill_restart(neodesk: str, shell_bin: str, bar_bin: str, indexer_b
 def _drill_dbus_loss(neodesk: str, shell_bin: str) -> dict[str, Any]:
     started = time.monotonic()
     with HeadlessSession() as sess:
-        shell = sess.spawn([shell_bin])
+        shell = sess.spawn([shell_bin], tag="shell")
         assert wait_command([neodesk, "ping"], sess.env, timeout_s=12.0)[0]
         assert sess.dbus_proc is not None
         os.kill(sess.dbus_proc.pid, signal.SIGKILL)
@@ -106,9 +106,8 @@ def _drill_dbus_loss(neodesk: str, shell_bin: str) -> dict[str, Any]:
         resp = comp_ipc(sess.comp_sock, {"cmd": "monitors"})
         assert resp.get("status") == "monitors", f"compositor IPC failed after D-Bus loss: {resp}"
         assert len(resp.get("monitors", [])) >= 1
-        if shell.poll() is None:
-            shell.terminate()
-            shell.wait(timeout=5.0)
+        ended = shell.wait(timeout=10.0)
+        assert ended == 0, f"the shell did not end cleanly without its bus ({ended}): {sess.read_log('shell')}"
         (sess.rt / "bus").unlink(missing_ok=True)
         sess.start_dbus()
         shell2 = sess.spawn([shell_bin])
@@ -119,7 +118,7 @@ def _drill_dbus_loss(neodesk: str, shell_bin: str) -> dict[str, Any]:
         "drill": "dbus_loss_and_recovery",
         "ok": True,
         "seconds": round(time.monotonic() - started, 2),
-        "detail": "compositor survived D-Bus SIGKILL with intact IPC; shell recovered cleanly on bus restart",
+        "detail": "compositor survived D-Bus SIGKILL with intact IPC; shell ended cleanly and recovered on bus restart",
     }
 
 

@@ -13,6 +13,7 @@ use std::rc::{Rc, Weak};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gio::prelude::*;
+use neodesk_core::bus_names::OwnedName;
 use neodesk_core::config::NotificationsConfig;
 use neodesk_services::notifications::{
     self, CAPABILITIES, CLOSE_CALL, CLOSE_DISMISSED, CLOSE_EXPIRED, FDO_BUS, FDO_INTERFACE, FDO_PATH, FDO_XML,
@@ -41,20 +42,14 @@ struct Inner {
     local_actions: RefCell<HashMap<u32, LocalActionCallback>>,
     _fdo_reg: gio::RegistrationId,
     _neodesk_reg: gio::RegistrationId,
-    fdo_owner: RefCell<Option<gio::OwnerId>>,
-    neodesk_owner: RefCell<Option<gio::OwnerId>>,
+    _fdo_name: OwnedName,
+    _neodesk_name: OwnedName,
 }
 
 impl Drop for Inner {
     fn drop(&mut self) {
         for (_, source) in self.timers.borrow_mut().drain() {
             source.remove();
-        }
-        if let Some(id) = self.fdo_owner.borrow_mut().take() {
-            gio::bus_unown_name(id);
-        }
-        if let Some(id) = self.neodesk_owner.borrow_mut().take() {
-            gio::bus_unown_name(id);
         }
     }
 }
@@ -141,20 +136,8 @@ impl NotificationDaemon {
             })
             .build()?;
 
-        let fdo_owner = gio::bus_own_name_on_connection(
-            &bus,
-            FDO_BUS,
-            gio::BusNameOwnerFlags::ALLOW_REPLACEMENT,
-            |_, _| {},
-            |_, _| {},
-        );
-        let neodesk_owner = gio::bus_own_name_on_connection(
-            &bus,
-            NEODESK_BUS,
-            gio::BusNameOwnerFlags::ALLOW_REPLACEMENT,
-            |_, _| {},
-            |_, _| {},
-        );
+        let fdo_name = OwnedName::new(&bus, FDO_BUS, gio::BusNameOwnerFlags::ALLOW_REPLACEMENT);
+        let neodesk_name = OwnedName::new(&bus, NEODESK_BUS, gio::BusNameOwnerFlags::ALLOW_REPLACEMENT);
 
         let inner = Rc::new(Inner {
             bus,
@@ -165,8 +148,8 @@ impl NotificationDaemon {
             local_actions: RefCell::new(HashMap::new()),
             _fdo_reg: fdo_reg,
             _neodesk_reg: neodesk_reg,
-            fdo_owner: RefCell::new(Some(fdo_owner)),
-            neodesk_owner: RefCell::new(Some(neodesk_owner)),
+            _fdo_name: fdo_name,
+            _neodesk_name: neodesk_name,
         });
         *daemon_slot.borrow_mut() = Rc::downgrade(&inner);
         Ok(Self { inner })
