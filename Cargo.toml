@@ -51,7 +51,7 @@ gdk-pixbuf = "0.22"
 cairo-rs = "0.22"
 pango = "0.22"
 pangocairo = "0.22"
-zbus = { version = "6.9", default-features = false, features = ["default-rt", "proxy", "service"] }
+zbus = { version = "6.12", default-features = false, features = ["default-rt", "proxy", "service"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 futures-channel = "0.3"
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
