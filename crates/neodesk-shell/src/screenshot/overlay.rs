@@ -505,7 +505,7 @@ impl Overlay {
         surface.view.add_controller(twice);
         let motion = gtk::EventControllerMotion::new();
         let (weak, view) = (Rc::downgrade(&self.0), surface.view.downgrade());
-        motion.connect_motion(move |_, x, y| {
+        let pointed = move |x: f64, y: f64| {
             if let (Some(overlay), Some(view)) = (upgrade(&weak), view.upgrade()) {
                 let (gx, gy) = global(&view, x, y);
                 let dragging = overlay.selection().is_some_and(|s| s.borrow().dragging());
@@ -514,7 +514,10 @@ impl Overlay {
                 }
                 overlay.cursor(&view, gx, gy);
             }
-        });
+        };
+        let entered = pointed.clone();
+        motion.connect_enter(move |_, x, y| entered(x, y));
+        motion.connect_motion(move |_, x, y| pointed(x, y));
         surface.view.add_controller(motion);
         let keys = gtk::EventControllerKey::new();
         let weak = Rc::downgrade(&self.0);

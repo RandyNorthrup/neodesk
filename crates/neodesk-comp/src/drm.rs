@@ -26,7 +26,7 @@ use neodesk_core::compositor::neodesk::WireMode;
 use neodesk_core::shortcuts::Modifiers;
 use smithay::backend::allocator::gbm::{GbmAllocator, GbmBufferFlags, GbmDevice};
 use smithay::backend::allocator::{Format, Fourcc, Modifier};
-use smithay::backend::drm::compositor::{FrameFlags, PrimaryPlaneElement};
+use smithay::backend::drm::compositor::{DrmCompositor, FrameFlags, PrimaryPlaneElement};
 use smithay::backend::drm::exporter::gbm::{GbmFramebufferExporter, NodeFilter};
 use smithay::backend::drm::output::{DrmOutput, DrmOutputManager, DrmOutputRenderElements};
 use smithay::backend::drm::{DrmDevice, DrmDeviceFd, DrmEvent, DrmEventMetadata, DrmEventTime, DrmNode};
@@ -1004,6 +1004,7 @@ fn light_connector(
                         pending_presentation: None,
                         pending_buffers: Vec::new(),
                         pending_redraw: true,
+                        signal: Signal::On,
                         failed_frames: 0,
                         vrr_desired: None,
                         gamma_generation: u64::MAX,
@@ -1355,6 +1356,7 @@ struct ActiveCrtc {
     pending_buffers: Vec<smithay::backend::renderer::utils::Buffer>,
     /// Whether new client/compositor damage arrived for this CRTC while it was waiting for `VBlank`.
     pending_redraw: bool,
+    signal: Signal,
     /// Consecutive frames the kernel refused (`queue_frame`/`render_frame` errors); reset by a good frame.
     failed_frames: u32,
     /// Last VRR state requested on this CRTC (prevents redundant KMS `use_vrr` calls and error spam).
@@ -1363,6 +1365,29 @@ struct ActiveCrtc {
     gamma_generation: u64,
     /// Whether this CRTC accepted hardware 16-bit gamma LUT programming via `drm.set_gamma`.
     hw_gamma_supported: bool,
+}
+
+/// What a monitor gets from its display controller.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Signal {
+    /// A picture.
+    On,
+    /// Nothing, so that it goes to sleep. The next frame turns the controller on again.
+    Off,
+}
+
+impl ActiveCrtc {
+    /// Stop the signal to the monitor. The last frame must have arrived (`waiting_vblank`).
+    fn turn_off(&mut self) {
+        self.pending_redraw = false;
+        if std::mem::replace(&mut self.signal, Signal::Off) == Signal::Off {
+            return;
+        }
+        self.pending_buffers.clear();
+        if let Err(err) = self.drm_output.with_compositor(DrmCompositor::clear) {
+            log_drm(&format!("{} could not be turned off: {err}", self.connector_name));
+        }
+    }
 }
 
 /// Apply the active Night Light gamma LUT (or reset to linear identity when cleared) on one DRM CRTC.
@@ -2109,8 +2134,16 @@ impl DrmRuntime {
             }
             let mut gpu_resets: Vec<crtc::Handle> = Vec::new();
             for (crtc_handle, active) in &mut gpu.crtcs {
-                if active.waiting_vblank || state.protocols.is_output_powered_off(&active.output.name()) {
+                if active.waiting_vblank {
                     continue;
+                }
+                if state.protocols.is_output_powered_off(&active.output.name()) {
+                    active.turn_off();
+                    continue;
+                }
+                if std::mem::replace(&mut active.signal, Signal::On) == Signal::Off {
+                    active.pending_redraw = true;
+                    active.gamma_generation = u64::MAX; // not every driver keeps the colors over this
                 }
                 let prev_hw_gamma = active.hw_gamma_supported;
                 sync_crtc_gamma(gpu.output_manager.device(), *crtc_handle, active, state);
@@ -2349,6 +2382,7 @@ impl DrmRuntime {
             gpu.failed_connectors.clear();
             for active in gpu.crtcs.values_mut() {
                 active.waiting_vblank = false;
+                active.signal = Signal::On;
                 active.gamma_generation = u64::MAX;
                 active.vblank_submitted_at = None;
                 active.vblank_timeouts = 0;
@@ -2362,6 +2396,7 @@ impl DrmRuntime {
             self.scan_connectors(dev_id, state);
         }
         self.sync_keyboard_leds(state, true);
+        state.notify_user_activity(); // somebody switched to this desktop
         state.needs_redraw = true;
     }
 }
@@ -2954,6 +2989,9 @@ pub fn run_drm(config: &CompConfig) -> Result<(), String> {
         let waiting_vblank = {
             let mut rt = runtime.borrow_mut();
             rt.apply_monitor_changes(&mut state);
+            if state.needs_redraw {
+                state.look_under_pointer();
+            }
             rt.render_all(&mut state);
             rt.any_waiting_vblank()
         };

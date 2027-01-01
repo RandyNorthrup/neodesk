@@ -198,13 +198,15 @@ class Shell:
         """Give the showing node called ``name`` (of ``role``) the keyboard focus."""
         return self._atspi("focus", name, *([role] if role else []))
 
-    def _sway(self, *command: str) -> None:
+    def sway(self, *command: str) -> str:
+        """Send ``command`` to the test compositor: its answer."""
         sock = next(self.session.runtime_dir.glob("sway-ipc.*.sock"))
-        subprocess.run([SWAYMSG, "-s", str(sock), *command], env=self._plain(), check=True, capture_output=True)  # noqa: S603
+        argv = [SWAYMSG, "-s", str(sock), *command]
+        return subprocess.run(argv, env=self._plain(), check=True, capture_output=True, text=True).stdout  # noqa: S603
 
     def close_window(self) -> None:
         """Close the focused window, as its close button or Alt+F4 asks the compositor to."""
-        self._sway("kill")
+        self.sway("kill")
 
     def resize_screen(self, width: int, height: int) -> None:
         """Give the test compositor's screen another size (a tiled window follows it).
@@ -212,7 +214,7 @@ class Shell:
         The test pointer's positions are fractions of its extent (``test_input``'s ``extent``): it is the screen's new
         size too, or a click after the change lands where the old size's fraction is.
         """
-        self._sway("output", "HEADLESS-1", "resolution", f"{width}x{height}")
+        self.sway("output", "HEADLESS-1", "resolution", f"{width}x{height}")
         self._input(f"extent {width} {height}")
 
     def hyprctl(self, *words: str) -> str:

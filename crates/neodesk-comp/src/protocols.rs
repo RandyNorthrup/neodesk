@@ -72,6 +72,7 @@ use wayland_protocols_wlr::virtual_pointer::v1::server::{
     zwlr_virtual_pointer_v1::{self, ZwlrVirtualPointerV1},
 };
 
+use crate::screens_off::{Held, Step};
 use crate::smooth_scroll::{Turn, UNITS_PER_DETENT};
 use crate::state::NeoDeskComp;
 
@@ -355,6 +356,16 @@ impl ProtocolState {
     #[must_use]
     pub fn is_output_powered_off(&self, output_name: &str) -> bool {
         self.output_power_on.get(output_name).is_some_and(|&on| !on)
+    }
+
+    /// Turn `output_name` on or off, and tell every program that follows it.
+    pub(crate) fn set_output_power(&mut self, output_name: &str, on: bool) {
+        self.output_power_on.insert(output_name.to_owned(), on);
+        self.power_clients.retain(|(_, client)| client.is_alive());
+        let mode = if on { PowerMode::On } else { PowerMode::Off };
+        for (_, client) in self.power_clients.iter().filter(|(name, _)| name == output_name) {
+            client.mode(mode);
+        }
     }
 
     /// Whether any live surface requested `wp_tearing_control_v1::PresentationHint::Async`.
@@ -1112,12 +1123,12 @@ impl Dispatch<ZwlrOutputConfigurationV1, OutputConfigData> for NeoDeskComp {
                         if let Some(vrr) = cfg.adaptive_sync {
                             state.protocols.output_vrr.insert(cfg.output_name.clone(), vrr);
                         }
-                        state.protocols.output_power_on.insert(cfg.output_name.clone(), true);
+                        state.set_screen_power(&cfg.output_name, true);
                     }
                 }
                 if let Ok(guard) = data.disabled.lock() {
                     for name in guard.iter() {
-                        state.protocols.output_power_on.insert(name.clone(), false);
+                        state.set_screen_power(name, false);
                     }
                 }
                 state.arrange_layers();
@@ -1227,16 +1238,7 @@ impl Dispatch<ZwlrOutputPowerV1, OutputPowerData> for NeoDeskComp {
     ) {
         match request {
             zwlr_output_power_v1::Request::SetMode { mode } => {
-                let on = matches!(mode, WEnum::Value(PowerMode::On));
-                state.protocols.output_power_on.insert(data.output_name.clone(), on);
-                state.protocols.power_clients.retain(|(_, p)| p.is_alive());
-                let wire_mode = if on { PowerMode::On } else { PowerMode::Off };
-                for (name, client_power) in &state.protocols.power_clients {
-                    if *name == data.output_name {
-                        client_power.mode(wire_mode);
-                    }
-                }
-                state.needs_redraw = true;
+                state.set_screen_power(&data.output_name, matches!(mode, WEnum::Value(PowerMode::On)));
             }
             zwlr_output_power_v1::Request::Destroy => {
                 state.protocols.power_clients.retain(|(_, p)| p != resource);
@@ -1545,7 +1547,20 @@ impl Dispatch<ZwlrVirtualPointerV1, VirtualPointerData> for NeoDeskComp {
         use smithay::input::pointer::{ButtonEvent, MotionEvent};
         use smithay::utils::{Rectangle, SERIAL_COUNTER};
 
-        state.notify_user_activity();
+        match &request {
+            zwlr_virtual_pointer_v1::Request::Button { button, state: step, .. } => {
+                let pressed = matches!(step, WEnum::Value(wl_pointer::ButtonState::Pressed));
+                let step = if pressed { Step::Begins } else { Step::Ends };
+                if state.only_wakes_with(Held::Button(*button), step) {
+                    return;
+                }
+            }
+            zwlr_virtual_pointer_v1::Request::Motion { .. }
+            | zwlr_virtual_pointer_v1::Request::MotionAbsolute { .. }
+            | zwlr_virtual_pointer_v1::Request::Axis { .. }
+            | zwlr_virtual_pointer_v1::Request::AxisDiscrete { .. } => state.notify_user_activity(),
+            _ => {}
+        }
         match request {
             zwlr_virtual_pointer_v1::Request::Motion { time, dx, dy } => {
                 let time = InputTime::from_millis(time);

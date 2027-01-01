@@ -2682,20 +2682,47 @@ DRILLS = [
         r"resting under the fullscreen window again: the orb drew frames no one could see",
     ),
     Drill(
-        "idle-screen-set-not-toggled-native",
-        "the native idle manager uses Hyprland's table syntax for DPMS enable rather than toggle",
+        "idle-times-start-again-after-an-inhibitor",
+        "the lock and the screen count from the end of a film that kept the PC awake, when nobody came back",
         "crates/neodesk-services/src/idle.rs",
-        'pub const DPMS_ON_DISPATCHER: &str = "hl.dsp.dpms({ action = \\"enable\\" })";',
-        'pub const DPMS_ON_DISPATCHER: &str = "hl.dsp.dpms(\\"on\\")";',
+        "                actions.extend(free.into_iter().map(IdleAction::RestartTimer));",
+        "                drop(free);",
         (CARGO, "test", "-p", "neodesk-services", "--locked", "--lib", "idle::tests"),
-        r"dpms_dispatchers_use_hyprland_table_syntax",
+        r"only_a_time_that_came_while_held_starts_again",
+    ),
+    Drill(
+        "comp-a-press-only-lights-the-screens",
+        "the press that lights the screens reaches no app",
+        "crates/neodesk-comp/src/screens_off.rs",
+        "                if woke && !for_the_pc {",
+        "                if woke && !for_the_pc && self.screens_asleep {",
+        (CARGO, "test", "-p", "neodesk-comp", "--locked", "--test", "headless_compositor", "a_press_lights"),
+        r"a_press_lights_the_screens_and_no_app_gets_it",
+    ),
+    Drill(
+        "comp-a-still-pointer-is-looked-after",
+        "an app hears that its window opened under a pointer that lies still",
+        "crates/neodesk-comp/src/hover.rs",
+        "    if focus != Some(surface) {\n        return true;",
+        "    if focus != Some(surface) {\n        return false;",
+        (CARGO, "test", "-p", "neodesk-comp", "--locked", "--test", "headless_compositor", "a_window_under_a_still"),
+        r"a_window_under_a_still_pointer_is_told_of_it",
+    ),
+    Drill(
+        "shell-a-resting-pointer-does-not-point",
+        "a notification that comes up under a mouse that lies still goes away by itself",
+        "crates/neodesk-shell/src/ui/pointing.rs",
+        "            Some(came) if came != (x, y) => self.moved.set(true),",
+        "            Some(came) if came != (-x, y) => self.moved.set(true),",
+        (CARGO, "test", "-p", "neodesk-shell", "--locked", "--lib", "pointing::tests"),
+        r"a_pointer_that_lies_still_does_not_point",
     ),
     Drill(
         "idle-inhibit-blocks-timeout",
         "an active logind idle block inhibitor prevents idle lock, screen-off and sleep actions",
         "crates/neodesk-services/src/idle.rs",
-        "if !self.inhibitors.idle && !self.locked && self.settings.lock_minutes > 0 {",
-        "if !self.locked && self.settings.lock_minutes > 0 {",
+        "        self.idle || (self.sleep && matches!(stage, IdleStage::Sleep))",
+        "        self.sleep && (self.idle || matches!(stage, IdleStage::Sleep))",
         (CARGO, "test", "-p", "neodesk-services", "--locked", "--lib", "idle::tests"),
         r"idle_inhibitor_blocks_all_idle_timeouts",
     ),
@@ -2704,10 +2731,10 @@ DRILLS = [
         "PrepareForSleep(true) requests session lock before releasing the sleep delay inhibitor",
         "crates/neodesk-services/src/idle.rs",
         (
-            "                        actions.push(IdleAction::RequestLockSession);\n"
-            "                        actions.push(IdleAction::ArmSleepLockTimeout);"
+            "                    actions.push(IdleAction::RequestLockSession);\n"
+            "                    actions.push(IdleAction::ArmSleepLockTimeout);"
         ),
-        "                        actions.push(IdleAction::ReleaseSleepInhibitor);",
+        "                    actions.push(IdleAction::ReleaseSleepInhibitor);",
         (CARGO, "test", "-p", "neodesk-services", "--locked", "--lib", "idle::tests"),
         r"prepare_for_sleep_locks_before_releasing_inhibitor_and_wakes_dpms",
     ),
@@ -4375,7 +4402,6 @@ GPU_TEST_FILES = frozenset(
         "tests/ui/test_glass.py",
         "tests/ui/test_explorer_hyprland.py",
         "tests/ui/test_explorer_timing.py",
-        "tests/ui/test_idle_screen.py",
         "tests/ui/test_shell_orb_unseen.py",
     }
 )

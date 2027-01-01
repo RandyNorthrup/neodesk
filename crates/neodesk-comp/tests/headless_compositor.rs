@@ -59,6 +59,10 @@ use wayland_protocols::xdg::system_bell::v1::client::xdg_system_bell_v1;
 use wayland_protocols::xdg::toplevel_icon::v1::client::{xdg_toplevel_icon_manager_v1, xdg_toplevel_icon_v1};
 use wayland_protocols::xdg::toplevel_tag::v1::client::xdg_toplevel_tag_manager_v1;
 use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_layer_surface_v1};
+use wayland_protocols_wlr::output_power_management::v1::client::{
+    zwlr_output_power_manager_v1::ZwlrOutputPowerManagerV1,
+    zwlr_output_power_v1::{self, ZwlrOutputPowerV1},
+};
 use wayland_protocols_wlr::screencopy::v1::client::{
     zwlr_screencopy_frame_v1::{self, ZwlrScreencopyFrameV1},
     zwlr_screencopy_manager_v1::ZwlrScreencopyManagerV1,
@@ -3412,6 +3416,13 @@ struct PointerCoordClient {
     popup_configures: Vec<(wayland_client::backend::ObjectId, i32, i32, i32, i32)>,
     popups_done: Vec<wayland_client::backend::ObjectId>,
     layer_shell: Option<zwlr_layer_shell_v1::ZwlrLayerShellV1>,
+    motions: usize,
+    /// Mouse buttons that were pressed (true) or let go.
+    buttons: Vec<(u32, bool)>,
+    outputs: Vec<wl_output::WlOutput>,
+    power_mgr: Option<ZwlrOutputPowerManagerV1>,
+    /// Whether each of the outputs is on, as far as the app was told.
+    powered: Vec<Option<bool>>,
 }
 
 impl Dispatch<wl_registry::WlRegistry, ()> for PointerCoordClient {
@@ -3435,12 +3446,50 @@ impl Dispatch<wl_registry::WlRegistry, ()> for PointerCoordClient {
                 "xdg_wm_base" => state.xdg_wm_base = Some(registry.bind(name, version.min(5), qh, ())),
                 "zwlr_virtual_pointer_manager_v1" => state.vptr_mgr = Some(registry.bind(name, version.min(2), qh, ())),
                 "zwlr_layer_shell_v1" => state.layer_shell = Some(registry.bind(name, version.min(4), qh, ())),
+                "wl_output" => state.outputs.push(registry.bind(name, 1, qh, ())),
+                "zwlr_output_power_manager_v1" => state.power_mgr = Some(registry.bind(name, 1, qh, ())),
                 _ => {}
             }
         }
     }
 }
 
+impl Dispatch<wl_output::WlOutput, ()> for PointerCoordClient {
+    fn event(
+        _: &mut Self,
+        _: &wl_output::WlOutput,
+        _: wl_output::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+impl Dispatch<ZwlrOutputPowerManagerV1, ()> for PointerCoordClient {
+    fn event(
+        _: &mut Self,
+        _: &ZwlrOutputPowerManagerV1,
+        _: <ZwlrOutputPowerManagerV1 as Proxy>::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+impl Dispatch<ZwlrOutputPowerV1, usize> for PointerCoordClient {
+    fn event(
+        state: &mut Self,
+        _: &ZwlrOutputPowerV1,
+        event: zwlr_output_power_v1::Event,
+        which: &usize,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let zwlr_output_power_v1::Event::Mode { mode } = event {
+            state.powered[*which] = Some(mode == wayland_client::WEnum::Value(zwlr_output_power_v1::Mode::On));
+        }
+    }
+}
 impl Dispatch<wl_compositor::WlCompositor, ()> for PointerCoordClient {
     fn event(
         _: &mut Self,
@@ -3522,6 +3571,10 @@ impl Dispatch<wl_pointer::WlPointer, ()> for PointerCoordClient {
             }
             wl_pointer::Event::Motion { surface_x, surface_y, .. } => {
                 state.last_pointer_coords = Some((surface_x, surface_y));
+                state.motions += 1;
+            }
+            wl_pointer::Event::Button { button, state: step, .. } => {
+                state.buttons.push((button, step == wayland_client::WEnum::Value(wl_pointer::ButtonState::Pressed)));
             }
             _ => {}
         }
@@ -3765,6 +3818,39 @@ impl MenuApp {
         Ok(())
     }
 
+    /// Follow the power of every screen.
+    fn follow_power(&mut self) -> Result<Vec<ZwlrOutputPowerV1>, Box<dyn Error>> {
+        let qh = self.queue.handle();
+        let manager = self.state.power_mgr.as_ref().ok_or("no output power")?;
+        let outputs = self.state.outputs.iter().enumerate();
+        let powers = outputs.map(|(which, output)| manager.get_output_power(output, &qh, which)).collect();
+        self.state.powered = vec![None; self.state.outputs.len()];
+        self.queue.roundtrip(&mut self.state)?;
+        Ok(powers)
+    }
+
+    /// Press or let go of the left mouse button, and return what the app hears of it.
+    fn button(&mut self, pressed: bool) -> Result<Vec<(u32, bool)>, Box<dyn Error>> {
+        let step = if pressed { wl_pointer::ButtonState::Pressed } else { wl_pointer::ButtonState::Released };
+        self.pointer.button(10, 0x110, step);
+        self.pointer.frame();
+        self.queue.roundtrip(&mut self.state)?;
+        Ok(std::mem::take(&mut self.state.buttons))
+    }
+
+    /// Wait for the frame in which the compositor looks what is under the pointer.
+    fn pointed_at(&mut self, surface: Option<&wayland_client::backend::ObjectId>) -> TestResult {
+        let until = Instant::now() + Duration::from_secs(5);
+        while self.state.last_pointer_surface.as_ref() != surface {
+            if Instant::now() > until {
+                return Err(format!("the pointer is at {:?}", self.state.last_pointer_surface).into());
+            }
+            thread::sleep(Duration::from_millis(20));
+            self.queue.roundtrip(&mut self.state)?;
+        }
+        Ok(())
+    }
+
     /// The popups that the compositor closed since the last call.
     fn closed(&mut self) -> Result<Vec<wayland_client::backend::ObjectId>, Box<dyn Error>> {
         self.queue.roundtrip(&mut self.state)?;
@@ -3862,6 +3948,138 @@ fn menus_are_in_front_of_every_window_and_close_with_a_click_into_another_app() 
         app.queue.roundtrip(&mut app.state)?;
         other.queue.roundtrip(&mut other.state)?;
     }
+
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}
+
+/// The idle manager could not turn screens off, and nothing but the idle manager turned them on again (#436).
+#[test]
+fn a_press_lights_the_screens_and_no_app_gets_it() -> TestResult {
+    const LEFT: u32 = 0x110;
+    let tmp = tempfile::tempdir()?;
+    let runtime = tmp.path().join("run");
+    let name = "wayland-neodesk-screens-off";
+    let (mut guard, control, _) = spawn_headless_with(
+        &runtime,
+        &tmp.path().join("config"),
+        &tmp.path().join("state"),
+        name,
+        "1",
+        &["--width", "1280", "--height", "800", "--output", "1920x1080"],
+    )?;
+    let client = NeoDeskComp::new(&control);
+    let mut app = MenuApp::open(&runtime.join(name), "App", (600, 780), [240, 40, 20, 255])?;
+    let (x, y, ..) = frame_of(&client, "App")?;
+    let powers = app.follow_power()?;
+    assert_eq!(app.state.powered, [Some(true), Some(true)]);
+    app.click((x + 50, y + 300))?;
+    assert_eq!(std::mem::take(&mut app.state.buttons), [(LEFT, true), (LEFT, false)]);
+
+    // One screen is still lit: the PC is used there, and the other one stays off.
+    powers[1].set_mode(zwlr_output_power_v1::Mode::Off);
+    assert_eq!(app.button(true)?, [(LEFT, true)]);
+    assert_eq!(app.button(false)?, [(LEFT, false)]);
+    assert_eq!(app.state.powered, [Some(true), Some(false)]);
+
+    // None is lit: the press lights them, and the app hears neither of it nor of its end.
+    powers[0].set_mode(zwlr_output_power_v1::Mode::Off);
+    app.queue.roundtrip(&mut app.state)?;
+    assert_eq!(app.state.powered, [Some(false), Some(false)]);
+    assert_eq!(app.button(true)?, []);
+    assert_eq!(app.state.powered, [Some(true), Some(true)]);
+    assert_eq!(app.button(false)?, []);
+    assert_eq!(app.button(true)?, [(LEFT, true)], "the next press is the app's");
+    // Turned off while it is held: its end is the app's too, and lights nothing.
+    for power in &powers {
+        power.set_mode(zwlr_output_power_v1::Mode::Off);
+    }
+    assert_eq!(app.button(false)?, [(LEFT, false)]);
+    assert_eq!(app.state.powered, [Some(false), Some(false)]);
+
+    // A program that ends is nobody at the PC; the mouse that moves is.
+    let other = MenuApp::open(&runtime.join(name), "Other", (600, 780), [30, 40, 240, 255])?;
+    other.pointer.destroy();
+    drop(other);
+    app.queue.roundtrip(&mut app.state)?;
+    assert_eq!(app.state.powered, [Some(false), Some(false)]);
+    app.pointer.motion(10, 3.0, 0.0);
+    app.pointer.frame();
+    app.queue.roundtrip(&mut app.state)?;
+    assert_eq!(app.state.powered, [Some(true), Some(true)]);
+
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}
+
+/// The pointer kept the shape of a window that was gone, and a new window's button under it didn't light up (#440).
+#[test]
+fn a_window_under_a_still_pointer_is_told_of_it() -> TestResult {
+    const WHITE: [u8; 4] = [255, 255, 255, 255];
+    let tmp = tempfile::tempdir()?;
+    let runtime = tmp.path().join("run");
+    let name = "wayland-neodesk-hover";
+    let (mut guard, control, _) = spawn_headless_with(
+        &runtime,
+        &tmp.path().join("config"),
+        &tmp.path().join("state"),
+        name,
+        "1",
+        &["--width", "1280", "--height", "800"],
+    )?;
+    let client = NeoDeskComp::new(&control);
+    let mut app = MenuApp::open(&runtime.join(name), "App", (600, 780), [240, 40, 20, 255])?;
+    let mut other = MenuApp::open(&runtime.join(name), "Other", (600, 780), [30, 40, 240, 255])?;
+    app.click((300, 700))?;
+    app.state.buttons.clear();
+    let window = app.state.last_pointer_surface.clone();
+    assert!(window.is_some(), "the pointer is on the window");
+
+    // Another workspace is shown, and this one again.
+    client.switch_workspace("5")?;
+    app.pointed_at(None)?;
+    client.switch_workspace("1")?;
+    app.pointed_at(window.as_ref())?;
+
+    // A panel of another app opens under the pointer.
+    let corner = zwlr_layer_surface_v1::Anchor::Bottom | zwlr_layer_surface_v1::Anchor::Left;
+    let open =
+        |other: &mut MenuApp| other.panel((zwlr_layer_shell_v1::Layer::Top, "panel"), corner, ((600, 700), 0), WHITE);
+    let (panel, layer) = open(&mut other)?;
+    other.pointed_at(Some(&panel.id()))?;
+    app.pointed_at(None)?;
+    assert_eq!(other.state.last_pointer_coords, Some((300.0, 600.0)));
+
+    // It moves: another place of it is under the pointer, which it hears once and not with every frame.
+    other.state.motions = 0;
+    layer.set_margin(0, 0, 30, 20);
+    panel.commit();
+    for _ in 0..10 {
+        other.show(&panel, (600, 700), WHITE)?;
+        thread::sleep(Duration::from_millis(30));
+    }
+    other.queue.roundtrip(&mut other.state)?;
+    assert_eq!(other.state.last_pointer_coords, Some((280.0, 630.0)));
+    assert_eq!(other.state.motions, 1);
+
+    // It closes, and what was below it has the pointer again.
+    layer.destroy();
+    panel.destroy();
+    other.queue.roundtrip(&mut other.state)?;
+    other.state.last_pointer_surface = None; // a surface that is gone is not left
+    app.pointed_at(window.as_ref())?;
+
+    // While a mouse button is held, the app where it went down keeps the pointer.
+    assert_eq!(app.button(true)?.len(), 1);
+    let (panel, _layer) = open(&mut other)?;
+    thread::sleep(Duration::from_millis(200));
+    other.queue.roundtrip(&mut other.state)?;
+    assert_eq!(other.state.last_pointer_surface, None);
+    app.pointed_at(window.as_ref())?;
+    assert_eq!(app.button(false)?.len(), 1);
+    other.pointed_at(Some(&panel.id()))?;
 
     client.exit_session()?;
     assert!(guard.child.wait()?.success());

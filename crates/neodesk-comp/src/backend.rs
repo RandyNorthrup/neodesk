@@ -271,7 +271,7 @@ fn send_headless_frames(state: &mut NeoDeskComp) {
     let now: smithay::wayland::commit_timing::Timestamp = Clock::<Monotonic>::new().now().into();
     let no_throttle = Some(Duration::ZERO);
     let mut barrier_released = false;
-    for output in &state.outputs {
+    for output in state.outputs.iter().filter(|o| !state.protocols.is_output_powered_off(&o.name())) {
         for window in state.space.elements() {
             if let Some(surf) = window.wl_surface()
                 && NeoDeskComp::release_surface_frame_barriers(&surf, now)
@@ -417,6 +417,7 @@ pub fn run_headless(config: &CompConfig) -> Result<(), String> {
         if state.needs_redraw || state.has_active_window_transitions() {
             let elapsed = last_frame.elapsed();
             if elapsed >= crate::FRAME_INTERVAL {
+                state.look_under_pointer();
                 state.needs_redraw = false;
                 last_frame = std::time::Instant::now();
                 send_headless_frames(&mut state);
@@ -578,6 +579,7 @@ pub fn run_nested(config: &CompConfig) -> Result<(), String> {
             || !state.pending_file_captures.is_empty()
             || !state.protocols.pending_screencopies.is_empty()
         {
+            state.look_under_pointer();
             render_nested_frame(&mut backend, &mut state, &output, &mut damage_tracker, &mut cursor_cache);
             state.needs_redraw = false;
         }
@@ -926,7 +928,9 @@ pub(crate) fn dispatch_input<B: InputBackend>(
     event: InputEvent<B>,
     on_vt_switch: impl FnMut(i32),
 ) {
-    state.notify_user_activity();
+    if state.only_wakes(&event) {
+        return;
+    }
     match event {
         InputEvent::Keyboard { event } => handle_keyboard_input::<B>(state, &event, on_vt_switch),
         InputEvent::PointerMotion { event } => {
@@ -1406,6 +1410,7 @@ fn tablet_tool_in<B: InputBackend, E: TabletToolEvent<B>>(
 }
 
 fn handle_tablet_proximity<B: InputBackend>(state: &mut NeoDeskComp, event: &B::TabletToolProximityEvent) {
+    state.pen_is_near = event.state() == ProximityState::In;
     match event.state() {
         ProximityState::In => {
             let pos = tablet_pos::<B, _>(state, event);

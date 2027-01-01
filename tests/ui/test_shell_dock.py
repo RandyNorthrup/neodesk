@@ -402,7 +402,7 @@ def test_the_animations_setting_reaches_the_running_dock(tmp_path: Path) -> None
 
 def test_the_dock_moves_to_the_monitor_its_settings_name(tmp_path: Path) -> None:
     with running(tmp_path, config(PINS, QUIET)) as shell:
-        shell._sway("create_output")
+        shell.sway("create_output")
         assert wait_for(lambda: shell.showing("Wallpaper HEADLESS-2", "frame")), "the new output has its wallpaper"
 
         def orb_on(output: str) -> bool:

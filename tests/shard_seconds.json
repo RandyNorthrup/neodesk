@@ -42,7 +42,7 @@
   "tests/ui/test_glass.py": 7.0,
   "tests/ui/test_gtk_atspi_crash.py": 10.8,
   "tests/ui/test_harness.py": 1.0,
-  "tests/ui/test_idle_screen.py": 0.0,
+  "tests/ui/test_idle.py": 130.0,
   "tests/ui/test_keep_awake.py": 52.2,
   "tests/ui/test_settings_goldens.py": 449.3,
   "tests/ui/test_shell_apps.py": 34.5,

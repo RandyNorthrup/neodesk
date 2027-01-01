@@ -14,6 +14,7 @@ use neodesk_services::notifications::{AnchorPosition, ImageData, Notification, U
 use neodesk_services::theming;
 
 use crate::ui::layer;
+use crate::ui::pointing::Pointing;
 
 /// Layer-shell namespace and CSS root class.
 pub const NAMESPACE: &str = "neodesk-notifications";
@@ -138,6 +139,7 @@ pub struct Callbacks {
 pub struct ToastStack {
     window: gtk::Window,
     container: gtk::Box,
+    pointing: Pointing,
     callbacks: Callbacks,
 }
 
@@ -155,7 +157,8 @@ impl ToastStack {
         window.add_css_class(NAMESPACE);
         layer::init(&window, NAMESPACE, Layer::Overlay, KeyboardMode::None);
         apply_anchor(&window, position);
-        Self { window, container, callbacks }
+        let pointing = Pointing::over(&window);
+        Self { window, container, pointing, callbacks }
     }
 
     /// Re-anchor the toast window to a new screen corner/edge.
@@ -317,12 +320,8 @@ impl ToastStack {
         card.add_controller(click);
 
         // Hover pauses expiry; leave resumes it.
-        let motion = gtk::EventControllerMotion::new();
-        let on_enter = Rc::clone(&self.callbacks.on_hover);
-        motion.connect_enter(move |_, _, _| on_enter(id, true));
-        let on_leave = Rc::clone(&self.callbacks.on_hover);
-        motion.connect_leave(move |_| on_leave(id, false));
-        card.add_controller(motion);
+        let on_hover = Rc::clone(&self.callbacks.on_hover);
+        self.pointing.connect(card, move |inside| on_hover(id, inside));
     }
 }
 

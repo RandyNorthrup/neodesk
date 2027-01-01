@@ -325,9 +325,10 @@ impl PowerMenu {
 
     /// The pointer moved to (x, y) in the surface (logical pixels).
     pub fn move_pointer(&self, x: f64, y: f64) {
-        let before = self.inner.pointer.replace(self.buffer_point(x, y));
+        let now = self.buffer_point(x, y);
+        let before = self.inner.pointer.replace(now);
         let Some(renderer) = self.inner.renderer.borrow().clone() else { return };
-        if before.0 == 0 || before.1 == 0 {
+        if before.0 == 0 || before.1 == 0 || before == now {
             return; // fuzzel only follows the pointer once it has really moved
         }
         let (row, selected) = {

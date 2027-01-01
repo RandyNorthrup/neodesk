@@ -5,14 +5,17 @@
 
 Verifies that ``neodesk-shell`` reads ``$XDG_CONFIG_HOME/neodesk/idle.toml``, acquires a real kernel fd sleep delay
 inhibitor from ``org.freedesktop.login1.Manager.Inhibit``, requests ``LockSession("auto")`` when ``PrepareForSleep``
-fires, and drops the inhibitor fd immediately when ``idle.toml`` is updated to ``lock_on_suspend = false``.
+fires, and drops the inhibitor fd immediately when ``idle.toml`` is updated to ``lock_on_suspend = false``; and that it
+turns the compositor's screen off and locks a full time after a program stopped keeping the PC awake.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import select
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -24,7 +27,7 @@ gi.require_version("GLib", "2.0")
 from gi.repository import Gio, GLib  # noqa: E402
 
 from tests import sandbox  # noqa: E402
-from tests.ui.shell_driver import running, wait_for  # noqa: E402
+from tests.ui.shell_driver import Shell, running, wait_for  # noqa: E402
 from tests.ui.test_shell_dock import QUIET, config  # noqa: E402
 
 pytestmark = [pytest.mark.ui, pytest.mark.usefixtures("native_built")]
@@ -56,8 +59,14 @@ LOGIND_XML = """
       <arg name="start" type="b"/>
     </signal>
   </interface>
+  <interface name="org.freedesktop.login1.Session">
+    <method name="SetLockedHint">
+      <arg name="locked" type="b" direction="in"/>
+    </method>
+  </interface>
 </node>
 """
+MINUTE_S = 60
 
 
 class FakeLogind:
@@ -67,6 +76,8 @@ class FakeLogind:
         self._address = address
         self.inhibits: list[tuple[str, str, str, str]] = []
         self.lock_calls: list[str] = []
+        self.locked_hints: list[bool] = []
+        self.block_inhibited = ""
         self._pipe_reads: list[int] = []
         self._context = GLib.MainContext.new()
         self._loop = GLib.MainLoop.new(self._context, False)
@@ -88,6 +99,7 @@ class FakeLogind:
             self._conn = conn
             node = Gio.DBusNodeInfo.new_for_xml(LOGIND_XML)
             conn.register_object(LOGIND_PATH, node.interfaces[0], self._on_call, self._on_get_prop, None)
+            conn.register_object(SESSION_PATH, node.interfaces[1], self._on_call, None, None)
             conn.call_sync(
                 "org.freedesktop.DBus",
                 "/org/freedesktop/DBus",
@@ -129,6 +141,10 @@ class FakeLogind:
             (session_id,) = params.unpack()
             self.lock_calls.append(session_id)
             invocation.return_value(None)
+        elif method == "SetLockedHint":
+            (locked,) = params.unpack()
+            self.locked_hints.append(locked)
+            invocation.return_value(None)
 
     def _on_get_prop(
         self,
@@ -139,20 +155,24 @@ class FakeLogind:
         prop: str,
     ) -> GLib.Variant:
         assert prop == "BlockInhibited"
-        return GLib.Variant("s", "")
+        return GLib.Variant("s", self.block_inhibited)
 
     def emit_prepare_for_sleep(self, *, starting: bool) -> None:
+        self._emit(LOGIND_MANAGER, "PrepareForSleep", GLib.Variant("(b)", (starting,)))
+
+    def set_block_inhibited(self, what: str) -> None:
+        """Programs hold ``what`` now ("idle", or "" when the last one let go)."""
+        self.block_inhibited = what
+        without_value: list[str] = []
+        changed = (LOGIND_MANAGER, {"BlockInhibited": GLib.Variant("s", what)}, without_value)
+        self._emit("org.freedesktop.DBus.Properties", "PropertiesChanged", GLib.Variant("(sa{sv}as)", changed))
+
+    def _emit(self, interface: str, signal: str, params: GLib.Variant) -> None:
         done = threading.Event()
 
         def emit() -> bool:
             assert self._conn is not None
-            self._conn.emit_signal(
-                None,
-                LOGIND_PATH,
-                LOGIND_MANAGER,
-                "PrepareForSleep",
-                GLib.Variant("(b)", (starting,)),
-            )
+            self._conn.emit_signal(None, LOGIND_PATH, interface, signal, params)
             self._conn.flush_sync(None)
             done.set()
             return False
@@ -194,9 +214,10 @@ def test_idle_manager_inhibits_sleep_locks_on_suspend_and_reloads_config(tmp_pat
         with running(
             tmp_path,
             config(QUIET),
-            extra_env={"DBUS_SYSTEM_BUS_ADDRESS": sys_address},
+            extra_env={"DBUS_SYSTEM_BUS_ADDRESS": sys_address, "XDG_SESSION_ID": "c1"},
             prepare=prepare,
         ) as shell:
+            assert wait_for(lambda: logind.locked_hints == [False]), "logind was not told that nothing is locked"
             ping = shell.request("ping")
             assert isinstance(ping, dict)
             pid = ping.get("pid")
@@ -224,3 +245,42 @@ def test_idle_manager_inhibits_sleep_locks_on_suspend_and_reloads_config(tmp_pat
         logind.stop()
         bus_proc.terminate()
         bus_proc.wait(timeout=5)
+
+
+def test_the_screen_goes_off_and_locks_a_full_time_after_a_film(tmp_path: Path) -> None:
+    """A minute of nobody at the PC passes while a film keeps it awake; the minute counts again when the film ends."""
+    bus_proc, sys_address = sandbox.bus_daemon()
+    logind = FakeLogind(sys_address)
+    logind.block_inhibited = "idle"
+    try:
+
+        def prepare(_session: Any) -> None:  # noqa: ANN401
+            (tmp_path / "home" / ".config" / "neodesk" / "idle.toml").write_text(
+                "lock_minutes = 1\nscreen_off_minutes = 1\nsleep_minutes = 0\nlock_on_suspend = false\n",
+                encoding="utf-8",
+            )
+
+        with running(
+            tmp_path, config(QUIET), extra_env={"DBUS_SYSTEM_BUS_ADDRESS": sys_address}, prepare=prepare
+        ) as shell:
+            assert _screen_is_on(shell)
+            time.sleep(MINUTE_S + 3)
+            assert _screen_is_on(shell), "the screen went off in the film"
+            assert logind.lock_calls == [], "the film was locked away"
+
+            logind.set_block_inhibited("")
+            ended = time.monotonic()
+            assert wait_for(lambda: not _screen_is_on(shell), timeout=MINUTE_S + 10), "the screen stayed on"
+            assert time.monotonic() - ended > MINUTE_S - 5, "the screen went off too soon after the film"
+            assert wait_for(lambda: logind.lock_calls == ["auto"]), f"not locked: {logind.lock_calls}"
+
+            shell.pointer(200, 200)
+            assert wait_for(lambda: _screen_is_on(shell)), "the mouse did not light the screen"
+    finally:
+        logind.stop()
+        bus_proc.terminate()
+        bus_proc.wait(timeout=5)
+
+
+def _screen_is_on(shell: Shell) -> bool:
+    return bool(json.loads(shell.sway("-t", "get_outputs"))[0]["power"])

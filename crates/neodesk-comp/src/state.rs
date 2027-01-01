@@ -1013,8 +1013,16 @@ pub struct NeoDeskComp {
     pub lock_status: SessionLockState,
     /// Lock surfaces mapped per output while locked.
     pub lock_surfaces: HashMap<String, LockSurface>,
+    /// No screen is lit: programs turned them all off. Monitors that come back from their own sleep stay off too.
+    pub(crate) screens_asleep: bool,
+    /// What is held down and only woke the screens: no app is told about it, nor when it is let go.
+    pub(crate) woke_with: HashSet<crate::screens_off::Held>,
     /// Current pointer position in logical output coordinates.
     pub pointer_location: Point<f64, Logical>,
+    /// What was under the pointer at the last frame.
+    pub(crate) hovered: crate::hover::Hovered,
+    /// A pen is close to its tablet, and the pointer follows it.
+    pub(crate) pen_is_near: bool,
     /// Current cursor image requested by the focused client (or default named arrow).
     pub cursor_status: CursorImageStatus,
     /// Compositor cursor override while hovering or dragging a shared tiled window border (`H245`).
@@ -1201,7 +1209,11 @@ impl NeoDeskComp {
             waiting_keys: Vec::new(),
             lock_status: SessionLockState::Unlocked,
             lock_surfaces: HashMap::new(),
+            screens_asleep: false,
+            woke_with: HashSet::new(),
             pointer_location: Point::from((0.0, 0.0)),
+            hovered: None,
+            pen_is_near: false,
             cursor_status: CursorImageStatus::default_named(),
             border_cursor_override: None,
             active_grab: None,
@@ -1337,7 +1349,7 @@ impl NeoDeskComp {
         self.output_meta.insert(name.clone(), meta);
         let global = output.create_global::<Self>(&self.display_handle);
         self.output_globals.insert(name.clone(), global);
-        self.protocols.output_power_on.insert(name.clone(), true);
+        self.protocols.output_power_on.insert(name.clone(), !self.screens_asleep);
         self.outputs.push(output.clone());
         self.relayout_outputs();
         if was_empty && let Some(geo) = self.space.output_geometry(output) {
@@ -2041,6 +2053,7 @@ impl NeoDeskComp {
         if is_disabled {
             let global = output.create_global::<Self>(&self.display_handle);
             self.output_globals.insert(cfg.name.clone(), global);
+            self.wake_screens();
             self.protocols.output_power_on.insert(cfg.name.clone(), true);
             self.outputs.push(output);
             self.relayout_outputs();
@@ -2260,8 +2273,14 @@ impl NeoDeskComp {
         self.relayout_workspace();
     }
 
-    /// Notify `ext-idle-notify-v1` listeners of fresh user input activity.
+    /// Somebody uses the PC: the idle times start again, and screens that are off light up.
     pub fn notify_user_activity(&mut self) {
+        self.restart_idle_times();
+        self.wake_screens();
+    }
+
+    /// Tell `ext-idle-notify-v1` listeners of fresh input.
+    pub(crate) fn restart_idle_times(&mut self) {
         self.idle_notifier_state.notify_activity(&self.seat);
     }
 

@@ -20,11 +20,13 @@ pub mod effects;
 #[cfg(test)]
 mod gpu_test;
 pub mod handlers;
+mod hover;
 pub mod input_prefs;
 pub mod ipc;
 pub mod layout;
 mod menus;
 pub mod protocols;
+mod screens_off;
 pub mod smooth_scroll;
 pub mod state;
 pub mod stop_signals;

@@ -36,7 +36,15 @@ struct SurfaceState {
     pixels: Pixels,
     window: gtk::Window,
     area: gtk::DrawingArea,
-    cursor: Cell<(f64, f64)>,
+    /// Where the pointer is, or the arrow keys moved the crosshair to (`None`: it is on another screen).
+    cursor: Cell<Option<(f64, f64)>>,
+}
+
+impl SurfaceState {
+    /// The crosshair, which starts in the middle when only the keyboard is used.
+    fn crosshair(&self) -> (f64, f64) {
+        self.cursor.get().unwrap_or((self.screen.width * 0.5, self.screen.height * 0.5))
+    }
 }
 
 struct Inner {
@@ -204,8 +212,7 @@ impl ColourPicker {
             area.update_property(&[gtk::accessible::Property::Label("Screen color canvas")]);
             window.set_child(Some(&area));
 
-            let init_cursor = (screen.width * 0.5, screen.height * 0.5);
-            let surf = Rc::new(SurfaceState { screen, pixels, window, area, cursor: Cell::new(init_cursor) });
+            let surf = Rc::new(SurfaceState { screen, pixels, window, area, cursor: Cell::new(None) });
             self.wire_surface(&surf);
             surf.window.present();
             built.push(surf);
@@ -228,10 +235,20 @@ impl ColourPicker {
         let motion = gtk::EventControllerMotion::new();
         let weak_inner = Rc::downgrade(&self.inner);
         let weak_surf = Rc::downgrade(surf);
-        motion.connect_motion(move |_, x, y| {
+        let pointed = move |x: f64, y: f64| {
             if let (Some(inner), Some(surf)) = (weak_inner.upgrade(), weak_surf.upgrade()) {
-                surf.cursor.set((x, y));
+                surf.cursor.set(Some((x, y)));
                 inner.active_surface.replace(Some(Rc::clone(&surf)));
+                surf.area.queue_draw();
+            }
+        };
+        let entered = pointed.clone();
+        motion.connect_enter(move |_, x, y| entered(x, y));
+        motion.connect_motion(move |_, x, y| pointed(x, y));
+        let weak_surf = Rc::downgrade(surf);
+        motion.connect_leave(move |_| {
+            if let Some(surf) = weak_surf.upgrade() {
+                surf.cursor.set(None);
                 surf.area.queue_draw();
             }
         });
@@ -255,7 +272,7 @@ impl ColourPicker {
                 this.commit_colour(swatch);
                 return;
             }
-            surf.cursor.set((x, y));
+            surf.cursor.set(Some((x, y)));
             this.inner.active_surface.replace(Some(surf));
             let _ = this.pick_current();
         });
@@ -264,11 +281,8 @@ impl ColourPicker {
         let keys = gtk::EventControllerKey::new();
         keys.set_propagation_phase(gtk::PropagationPhase::Capture);
         let weak_inner = Rc::downgrade(&self.inner);
-        let weak_surf = Rc::downgrade(surf);
         keys.connect_key_pressed(move |_, key, _, mods| {
-            let (Some(inner), Some(surf)) = (weak_inner.upgrade(), weak_surf.upgrade()) else {
-                return glib::Propagation::Proceed;
-            };
+            let Some(inner) = weak_inner.upgrade() else { return glib::Propagation::Proceed };
             let this = Self { inner };
             let step = if mods.contains(gtk::gdk::ModifierType::SHIFT_MASK) { 10.0 } else { 1.0 };
             match key {
@@ -277,29 +291,28 @@ impl ColourPicker {
                     glib::Propagation::Stop
                 }
                 gtk::gdk::Key::Return | gtk::gdk::Key::KP_Enter => {
-                    this.inner.active_surface.replace(Some(surf));
                     let _ = this.pick_current();
                     glib::Propagation::Stop
                 }
                 gtk::gdk::Key::Tab | gtk::gdk::Key::space => {
                     this.inner.format.set(this.inner.format.get().next());
-                    surf.area.queue_draw();
+                    this.redraw_pointed();
                     glib::Propagation::Stop
                 }
                 gtk::gdk::Key::Left => {
-                    nudge(&surf, -step, 0.0);
+                    this.nudge(-step, 0.0);
                     glib::Propagation::Stop
                 }
                 gtk::gdk::Key::Right => {
-                    nudge(&surf, step, 0.0);
+                    this.nudge(step, 0.0);
                     glib::Propagation::Stop
                 }
                 gtk::gdk::Key::Up => {
-                    nudge(&surf, 0.0, -step);
+                    this.nudge(0.0, -step);
                     glib::Propagation::Stop
                 }
                 gtk::gdk::Key::Down => {
-                    nudge(&surf, 0.0, step);
+                    this.nudge(0.0, step);
                     glib::Propagation::Stop
                 }
                 _ => glib::Propagation::Proceed,
@@ -319,9 +332,25 @@ impl ColourPicker {
 
     fn pick_current(&self) -> Option<String> {
         let surf = self.inner.active_surface.borrow().clone()?;
-        let (x, y) = surf.cursor.get();
+        let (x, y) = surf.crosshair();
         let colour = sample_pixel(&surf.pixels, x, y, &surf.screen)?;
         Some(self.commit_colour(colour))
+    }
+
+    /// Move the crosshair with the keyboard, on the screen where it is.
+    fn nudge(&self, dx: f64, dy: f64) {
+        let Some(surf) = self.inner.active_surface.borrow().clone() else { return };
+        let (x, y) = surf.crosshair();
+        let nx = (x + dx).clamp(0.0, (surf.screen.width - 1.0).max(0.0));
+        let ny = (y + dy).clamp(0.0, (surf.screen.height - 1.0).max(0.0));
+        surf.cursor.set(Some((nx, ny)));
+        surf.area.queue_draw();
+    }
+
+    fn redraw_pointed(&self) {
+        if let Some(surf) = self.inner.active_surface.borrow().as_ref() {
+            surf.area.queue_draw();
+        }
     }
 
     fn commit_colour(&self, colour: Rgb) -> String {
@@ -336,14 +365,6 @@ impl ColourPicker {
     }
 }
 
-fn nudge(surf: &SurfaceState, dx: f64, dy: f64) {
-    let (x, y) = surf.cursor.get();
-    let nx = (x + dx).clamp(0.0, (surf.screen.width - 1.0).max(0.0));
-    let ny = (y + dy).clamp(0.0, (surf.screen.height - 1.0).max(0.0));
-    surf.cursor.set((nx, ny));
-    surf.area.queue_draw();
-}
-
 fn find_monitor(monitors: &gio::ListModel, connector: &str) -> Option<gtk::gdk::Monitor> {
     (0..monitors.n_items())
         .filter_map(|i| monitors.item(i).and_downcast::<gtk::gdk::Monitor>())
@@ -355,11 +376,11 @@ fn draw_surface(cr: &cairo::Context, width: i32, height: i32, surf: &SurfaceStat
     let h = f64::from(height.max(1));
     // Paint frozen screen background via Cairo ImageSurface from pixels.
     let _ = draw_frozen_frame(cr, w, h, surf);
-    let (cx, cy) = surf.cursor.get();
-    let Some(sampled) = sample_pixel(&surf.pixels, cx, cy, &surf.screen) else {
-        return;
-    };
-    draw_loupe(cr, w, h, cx, cy, surf, sampled, inner.format.get());
+    if let Some((cx, cy)) = surf.cursor.get()
+        && let Some(sampled) = sample_pixel(&surf.pixels, cx, cy, &surf.screen)
+    {
+        draw_loupe(cr, w, h, cx, cy, surf, sampled, inner.format.get());
+    }
     draw_recent_bar(cr, w, h, inner.history.borrow().items());
 }
 
