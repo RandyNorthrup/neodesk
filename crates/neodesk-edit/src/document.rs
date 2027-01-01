@@ -5,12 +5,14 @@
 //! are its permissions and the links that lead to it.
 
 use std::fs::{File, Metadata, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, Seek, Write};
 use std::path::Path;
 use std::time::UNIX_EPOCH;
 
 use gtk::glib;
+use neodesk_core::config::strerror;
 use serde::{Deserialize, Serialize};
+use tempfile::NamedTempFile;
 
 const UTF8_BOM: &[u8] = b"\xef\xbb\xbf";
 const UTF16_LE_BOM: &[u8] = b"\xff\xfe";
@@ -172,32 +174,72 @@ pub fn encode(text: &str, encoding: Encoding, line_ending: LineEnding) -> Option
 /// Put `bytes` into the file at `path`, and return its new stamp.
 ///
 /// The file itself is written, not a new one in its place: so it keeps its permissions, its owner, its other names
-/// and the links to it. The room it needs is taken first, so a full disk leaves it as it was.
+/// and the links to it. Until all of it is written, a copy of what was in it is kept beside it, and put back if the
+/// disk is full, for example. (Btrfs needs room for the new text even if it is shorter. The copy needs none there.)
 ///
 /// # Errors
-/// The file cannot be written.
+/// The file cannot be written. Then it is as it was, or the error says where its text is.
 pub fn save(path: &Path, bytes: &[u8]) -> io::Result<Option<Stamp>> {
     if let Some(folder) = path.parent() {
         std::fs::create_dir_all(folder)?;
     }
+    let before = copy_of(path)?;
     let mut file = OpenOptions::new().write(true).create(true).truncate(false).open(path)?;
-    let len = bytes.len() as u64;
-    if len > file.metadata()?.len() {
-        reserve(&file, len)?;
+    if let Err(err) = overwrite(&mut file, bytes) {
+        return Err(put_back(before, path, &mut file, err));
     }
-    file.write_all(bytes)?;
-    file.set_len(len)?;
-    file.sync_all()?;
     Ok(file.metadata().ok().map(|meta| Stamp::new(&meta)))
 }
 
-fn reserve(file: &File, len: u64) -> io::Result<()> {
-    use nix::errno::Errno;
+fn overwrite(file: &mut File, bytes: &[u8]) -> io::Result<()> {
+    file.write_all(bytes)?;
+    file.set_len(bytes.len() as u64)?;
+    file.sync_all()
+}
 
-    let Ok(len) = nix::libc::off_t::try_from(len) else { return Err(Errno::EFBIG.into()) };
-    match nix::fcntl::posix_fallocate(file, 0, len) {
-        Err(full @ (Errno::ENOSPC | Errno::EDQUOT | Errno::EFBIG)) => Err(full.into()),
-        Ok(()) | Err(_) => Ok(()), // a file system that cannot do it tells when writing
+/// A copy of the file at `path`, which goes away with what is returned (`None`: there is no such file).
+fn copy_of(path: &Path) -> io::Result<Option<NamedTempFile>> {
+    let mut file = match File::open(path) {
+        Ok(file) => file,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(err),
+    };
+    let real = std::fs::canonicalize(path)?;
+    let beside = NamedTempFile::with_prefix_in(".saving-", real.parent().unwrap_or(&real));
+    let mut copy = match beside {
+        // Somebody else's folder, with a file in it that may be written
+        Err(err) if matches!(err.kind(), io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem) => {
+            NamedTempFile::with_prefix(".saving-")?
+        }
+        other => other?,
+    };
+    io::copy(&mut file, copy.as_file_mut())?;
+    Ok(Some(copy))
+}
+
+/// `file` at `path` could not be written because of `err`: give it what was in it `before`, and say what went wrong.
+fn put_back(before: Option<NamedTempFile>, path: &Path, file: &mut File, err: io::Error) -> io::Error {
+    let Some(mut copy) = before else {
+        // There was no file, and half a text is none
+        let _ = std::fs::canonicalize(path).and_then(std::fs::remove_file);
+        return err;
+    };
+    let mut again = || {
+        copy.as_file_mut().rewind()?;
+        file.rewind()?;
+        file.set_len(0)?;
+        io::copy(copy.as_file_mut(), file)?;
+        file.sync_all()
+    };
+    if again().is_ok() {
+        return err;
+    }
+    match copy.keep() {
+        Ok((_, kept)) => io::Error::new(
+            err.kind(),
+            format!("{}. What was saved before is in \u{201c}{}\u{201d} now.", strerror(&err), kept.display()),
+        ),
+        Err(_) => err,
     }
 }
 
@@ -390,5 +432,49 @@ mod tests {
         assert_eq!((meta.permissions().mode() & 0o777, meta.nlink()), (0o750, 2));
         assert_eq!(stamp, Stamp::of(&at("script")), "not changed by another program");
         assert_eq!(std::fs::read_dir(dir.path()).expect("listed").count(), 3, "nothing is left behind");
+    }
+
+    #[test]
+    fn a_text_that_cannot_be_written_does_not_cost_the_one_before() {
+        const BEFORE: &[u8] = b"what was saved before\n";
+        const FOLDER: &str = "NEODESK_EDIT_TEST_FOLDER";
+        let Some(folder) = std::env::var_os(FOLDER) else {
+            let dir = tempfile::tempdir().expect("a temporary folder");
+            std::fs::write(dir.path().join("old"), BEFORE).expect("written");
+            std::fs::hard_link(dir.path().join("old"), dir.path().join("second")).expect("second name");
+            // This test again, where no file can have more than 512 bytes (1024 in some shells)
+            let run = std::process::Command::new("/bin/sh")
+                .args(["-c", "trap '' XFSZ; ulimit -f 1; exec \"$0\" --exact \"$1\""])
+                .arg(std::env::current_exe().expect("this program"))
+                .arg("document::tests::a_text_that_cannot_be_written_does_not_cost_the_one_before")
+                .env(FOLDER, dir.path())
+                .output()
+                .expect("run");
+            assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stdout));
+            return;
+        };
+        let at = |name: &str| Path::new(&folder).join(name);
+        for name in ["old", "new"] {
+            let err = save(&at(name), &[b'x'; 4096]).expect_err("no room");
+            assert_eq!(err.raw_os_error(), Some(nix::libc::EFBIG), "{name}: {err}");
+        }
+        assert_eq!(std::fs::read(at("old")).expect("read"), BEFORE);
+        assert_eq!(std::fs::read(at("second")).expect("read"), BEFORE, "its other name too");
+        assert!(!at("new").exists(), "half a text is no file");
+        assert_eq!(std::fs::read_dir(&folder).expect("listed").count(), 2, "nothing is left behind");
+    }
+
+    #[test]
+    fn a_text_that_cannot_be_put_back_is_kept_beside_the_file() {
+        let dir = tempfile::tempdir().expect("a temporary folder");
+        let path = dir.path().join("old");
+        std::fs::write(&path, b"before").expect("written");
+        let copy = copy_of(&path).expect("copied");
+        let mut file = File::open(&path).expect("open, but not for writing");
+        let said = put_back(copy, &path, &mut file, io::Error::from_raw_os_error(nix::libc::ENOSPC)).to_string();
+        let kept = said.split(['\u{201c}', '\u{201d}']).nth(1).expect("it says where");
+        assert!(said.starts_with("No space left on device. "), "{said}");
+        assert_eq!(std::fs::read(kept).expect("read"), b"before");
+        assert_eq!(Path::new(kept).parent(), Some(std::fs::canonicalize(dir.path()).expect("there").as_path()));
     }
 }

@@ -3974,6 +3974,15 @@ DRILLS = [
         r"saving_keeps_permissions_links_and_other_names",
     ),
     Drill(
+        "neodesk-edit-puts-the-text-back",
+        "a text that cannot be written does not cost the one that was saved before (#421)",
+        "crates/neodesk-edit/src/document.rs",
+        "        return Err(put_back(before, path, &mut file, err));\n",
+        "        drop(before);\n        return Err(err);\n",
+        (CARGO, "test", "-p", "neodesk-edit", "--locked", "--bin", "neodesk-edit", "document::tests"),
+        r"a_text_that_cannot_be_written_does_not_cost_the_one_before",
+    ),
+    Drill(
         "neodesk-edit-drafts-lock",
         "a second editor does not take the unsaved text of the one that runs (#416)",
         "crates/neodesk-edit/src/drafts.rs",

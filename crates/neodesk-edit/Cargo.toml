@@ -14,13 +14,13 @@ gtk.workspace = true
 glib.workspace = true
 glib-unix.workspace = true
 gio.workspace = true
-nix = { workspace = true, features = ["fs"] }
 pango.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+tempfile.workspace = true
 
 [dev-dependencies]
-tempfile.workspace = true
+nix.workspace = true
 
 [lints]
 workspace = true
