@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use neodesk_core::pyrepr::strip;
 
-use crate::settings::controls::build::{NOTHING_HERE, action, choice, group, rows, text};
+use crate::settings::controls::build::{NOTHING_HERE, action, choice, group, rows, search};
 use crate::settings::controls::{Control, Options, PageSpec, Res, Row, RowAction, Section, always, get, set};
 use crate::settings::personal::backends::default_apps::{Defaults, ROLES, Role, TERMINAL};
 
@@ -141,7 +141,7 @@ impl DefaultAppsPage {
         vec![Section::new(
             "File types",
             vec![
-                text(
+                search(
                     "Search file types",
                     always(move || reading.query.borrow().clone()),
                     set(move |value: String| {
@@ -149,7 +149,7 @@ impl DefaultAppsPage {
                         Ok(())
                     }),
                     "pdf, image/png, markdown…",
-                    "",
+                    false,
                 ),
                 group(
                     "Matching file types",
@@ -257,7 +257,7 @@ mod tests {
             Ok(Some("Terminal: back to the system default".to_owned()))
         );
         assert!(page.type_controls().is_empty());
-        let Some(Control::Text(search)) = found.get("Search file types") else { panic!("no search") };
+        let Some(Control::Search(search)) = found.get("Search file types") else { panic!("no search") };
         assert_eq!((search.set)("p".into()), Ok(()));
         assert!(page.type_controls().is_empty(), "one letter does not search");
         assert_eq!((search.set)("pdf".into()), Ok(()));

@@ -45,6 +45,7 @@ pub fn describe(control: &Control, indent: &str) -> Vec<String> {
             lines
         }
         Control::Text(c) => vec![format!("{head} placeholder={}", pyrepr::string(&c.placeholder))],
+        Control::Search(c) => vec![format!("{head} placeholder={}", pyrepr::string(&c.placeholder))],
         Control::Items(c) => {
             vec![format!("{head} add={} reorderable={}", pyrepr::string(&c.add_label), python_bool(c.reorderable))]
         }

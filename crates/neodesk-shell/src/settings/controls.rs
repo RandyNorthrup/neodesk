@@ -484,6 +484,21 @@ pub struct Gallery {
     pub description: String,
 }
 
+/// A search field: `set` gets the text while it is typed, and only narrows what its page shows.
+#[derive(Clone)]
+pub struct Search {
+    /// Its label.
+    pub label: String,
+    /// The current text.
+    pub get: Get<String>,
+    /// Narrows the list to the typed text.
+    pub set: Set<String>,
+    /// Shown while empty.
+    pub placeholder: String,
+    /// It stays above the page while the list scrolls.
+    pub pinned: bool,
+}
+
 /// Any control.
 #[derive(Clone)]
 pub enum Control {
@@ -495,6 +510,8 @@ pub enum Control {
     Slider(Slider),
     /// A text field.
     Text(Text),
+    /// A search field.
+    Search(Search),
     /// An editable list.
     Items(Items),
     /// A live list.
@@ -522,6 +539,7 @@ impl Control {
             Self::Choice(c) => &c.label,
             Self::Slider(c) => &c.label,
             Self::Text(c) => &c.label,
+            Self::Search(c) => &c.label,
             Self::Items(c) => &c.label,
             Self::Rows(c) => &c.label,
             Self::Action(c) => &c.label,
@@ -533,7 +551,7 @@ impl Control {
         }
     }
 
-    /// The line under its label ("" for none; a read-only value has none).
+    /// The line under its label ("" for none; a read-only value and a search field have none).
     #[must_use]
     pub fn description(&self) -> &str {
         match self {
@@ -548,7 +566,7 @@ impl Control {
             Self::Group(c) => &c.description,
             Self::Arrangement(c) => &c.description,
             Self::Gallery(c) => &c.description,
-            Self::Info(_) => "",
+            Self::Info(_) | Self::Search(_) => "",
         }
     }
 
@@ -585,6 +603,7 @@ impl Control {
             Self::Choice(_) => "Choice",
             Self::Slider(_) => "Slider",
             Self::Text(_) => "Text",
+            Self::Search(_) => "Search",
             Self::Items(_) => "Items",
             Self::Rows(_) => "Rows",
             Self::Action(_) => "Action",
@@ -601,7 +620,7 @@ impl Control {
 pub mod build {
     use super::{
         Action, Arrangement, Choice, Control, Describe, Gallery, GalleryState, Get, Group, Info, Items, Options, Res,
-        Row, Rows, Screen, Set, Slider, Text, Toggle,
+        Row, Rows, Screen, Search, Set, Slider, Text, Toggle,
     };
     use std::rc::Rc;
 
@@ -666,6 +685,11 @@ pub mod build {
             file_picker: None,
             commit_on_blur: false,
         })
+    }
+
+    /// A [`Search`] field for the list below it; a `pinned` one stays above the page while that scrolls.
+    pub fn search(label: &str, get: Get<String>, set: Set<String>, placeholder: &str, pinned: bool) -> Control {
+        Control::Search(Search { label: label.to_owned(), get, set, placeholder: placeholder.to_owned(), pinned })
     }
 
     /// A [`Text`] field with a native `Browse…` file dialog filtered to `patterns`.

@@ -51,6 +51,13 @@ pub enum Kind {
         /// Save text automatically when the field loses focus.
         commit_on_blur: bool,
     },
+    /// A search field.
+    Search {
+        /// Shown while empty.
+        placeholder: String,
+        /// It stays above the page while the list scrolls.
+        pinned: bool,
+    },
     /// An editable list.
     Items {
         /// Up and down buttons.

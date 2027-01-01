@@ -1201,19 +1201,51 @@ DRILLS = [
         "double-clicking Uninstall does not confirm Really uninstall within gtk-double-click-time (#362)",
         "crates/neodesk-shell/src/settings/page.rs",
         (
-            "            if armed_at.elapsed() < std::time::Duration::from_millis(double_click_ms) {\n"
+            "            if quiet_since.get().elapsed() < Duration::from_millis(double_click_ms) {\n"
+            "                quiet_since.set(Instant::now());\n"
             "                blocked_ptr.set(true);\n"
             "                gesture.set_state(gtk::EventSequenceState::Claimed);\n"
             "            } else {\n"
         ),
         (
-            "            if armed_at.elapsed() < std::time::Duration::from_millis(0) {\n"
+            "            if quiet_since.get().elapsed() < Duration::from_millis(0) {\n"
             "                let _ = (gesture, double_click_ms);\n"
+            "                quiet_since.set(Instant::now());\n"
             "                blocked_ptr.set(true);\n"
             "            } else {\n"
         ),
         _pytest("tests/ui/test_shell_settings.py", "-k", "held_enter_on_uninstall_does_not_confirm_really_uninstall"),
         r"double-click auto-confirmed uninstall",
+    ),
+    Drill(
+        "settings-search-follows-typing",
+        "the app list follows the search while typing, without Enter (#443)",
+        "crates/neodesk-shell/src/settings/page.rs",
+        "        entry.connect_search_changed(look_up.clone());\n",
+        "",
+        _pytest("tests/ui/test_shell_settings.py", "-k", "the_app_list_follows_the_search_while_typing"),
+        r"still lists the others",
+    ),
+    Drill(
+        "settings-quick-clicks-never-confirm-uninstall",
+        "a third quick click on Uninstall does not confirm it either (#391)",
+        "crates/neodesk-shell/src/settings/page.rs",
+        "                quiet_since.set(Instant::now());\n",
+        "",
+        _pytest("tests/ui/test_shell_settings.py", "-k", "really_uninstall_disarms_and_keeps_modify_aligned"),
+        r"three rapid clicks 350 ms apart must leave Really uninstall armed|is not None",
+    ),
+    Drill(
+        "settings-uninstall-question-ends",
+        "Really uninstall goes back to Uninstall when nobody answers (#391)",
+        "crates/neodesk-shell/src/settings/page.rs",
+        (
+            "            cancel_inner_message_timer(&self.inner);\n"
+            "            self.schedule_confirm_disarm();\n"
+        ),
+        "            cancel_inner_message_timer(&self.inner);\n",
+        _pytest("tests/ui/test_shell_settings.py", "-k", "really_uninstall_disarms_and_keeps_modify_aligned"),
+        r"Really uninstall did not disarm automatically after confirmation expiry",
     ),
     # Glass over a light wallpaper (the owner's report of 2026-11-23): tests/ui/test_glass.py on a nested Hyprland.
     Drill(

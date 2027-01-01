@@ -114,6 +114,10 @@ enum Widget {
         file_picker_wrap: Option<gtk::Box>,
         last_sent: Rc<RefCell<String>>,
     },
+    Search {
+        entry: gtk::SearchEntry,
+        last_sent: Rc<RefCell<String>>,
+    },
     Items {
         holder: gtk::Box,
         reorderable: bool,
@@ -356,6 +360,18 @@ impl Page {
             }
         });
         root.add_controller(root_focus);
+        // Whoever takes the mouse is no longer on the "Really uninstall" button that the keyboard left open (`#391`).
+        let root_press =
+            gtk::GestureClick::builder().button(0).propagation_phase(gtk::PropagationPhase::Capture).build();
+        let weak_press = Rc::downgrade(&self.inner);
+        root_press.connect_pressed(move |_, _, _, _| {
+            if let Some(inner) = weak_press.upgrade()
+                && inner.confirm_focused.replace(false)
+            {
+                Self { inner }.schedule_confirm_disarm();
+            }
+        });
+        root.add_controller(root_press);
         // Pause auto-dismiss while the pointer or keyboard focus rests on the status banner (`#363`).
         let banner_motion = gtk::EventControllerMotion::new();
         let weak_enter = Rc::downgrade(&self.inner);
@@ -433,6 +449,10 @@ impl Page {
                     if let Some(wrap) = file_picker_wrap {
                         wrap.set_hexpand(compact);
                     }
+                }
+                Widget::Search { entry, .. } => {
+                    entry.set_width_chars(entry_width_chars(compact, false));
+                    entry.set_hexpand(compact);
                 }
                 Widget::Choice { menu, .. } => {
                     menu.set_hexpand(compact);
@@ -831,6 +851,15 @@ impl Page {
                     last_sent.replace(text);
                 }
             }
+            // What is being typed is never replaced by an older text that has been looked up in the meantime.
+            (Widget::Search { entry, last_sent }, Value::Text(Some(text)))
+                if !changing && !entry.state_flags().contains(gtk::StateFlags::FOCUS_WITHIN) =>
+            {
+                last_sent.replace(text.clone());
+                if entry.text() != text {
+                    entry.set_text(&text);
+                }
+            }
             (Widget::Items { holder, reorderable, all, last_items, live_rows }, Value::Items(items)) => {
                 self.fill_items(id, holder, *reorderable, all, last_items, live_rows, &items);
             }
@@ -915,8 +944,8 @@ impl Page {
                     });
                     scrolling_rows.push(row);
                 }
-                Kind::Text { .. } if control.label.eq_ignore_ascii_case("Search apps") => {
-                    // Keep the Installed apps search bar pinned cleanly above the scrolling app list.
+                Kind::Search { pinned: true, .. } => {
+                    // Its list scrolls below it.
                     let (pinned_row, focus_target) = self.build_row(control);
                     pinned_row.remove_css_class("settings-row");
                     pinned_row.add_css_class("settings-pinned-row");
@@ -976,8 +1005,10 @@ impl Page {
         // stays in view, and the list takes the full width.
         let row = gtk::Box::new(gtk::Orientation::Horizontal, ROW_SPACING);
         let compact = self.inner.compact.get();
-        let stackable =
-            matches!(control.kind, Kind::Text { .. } | Kind::Choice | Kind::Slider { .. } | Kind::Meter { .. });
+        let stackable = matches!(
+            control.kind,
+            Kind::Text { .. } | Kind::Search { .. } | Kind::Choice | Kind::Slider { .. } | Kind::Meter { .. }
+        );
         let full_width =
             matches!(control.kind, Kind::Rows { .. } | Kind::Group { .. } | Kind::Arrangement | Kind::Gallery);
         if full_width || (stackable && compact) {
@@ -1094,6 +1125,7 @@ impl Page {
             Kind::Text { placeholder, secret, file_picker, commit_on_blur } => {
                 self.text_widget(id, placeholder, *secret, file_picker.as_ref(), *commit_on_blur)
             }
+            Kind::Search { placeholder, .. } => self.search_widget(id, placeholder),
             Kind::Items { reorderable, .. } => {
                 let holder = gtk::Box::builder()
                     .orientation(gtk::Orientation::Vertical)
@@ -1202,6 +1234,38 @@ impl Page {
         };
         self.inner.widgets.borrow_mut().insert(id, state);
         widget
+    }
+
+    /// A search field: the page follows while the user types, `Esc` empties it, and a second `Esc` closes Settings.
+    fn search_widget(&self, id: ControlId, placeholder: &str) -> (gtk::Widget, Widget) {
+        let compact = self.inner.compact.get();
+        let entry = gtk::SearchEntry::builder()
+            .placeholder_text(placeholder)
+            .valign(gtk::Align::Center)
+            .width_chars(entry_width_chars(compact, false))
+            .hexpand(compact)
+            .build();
+        let last_sent = Rc::new(RefCell::new(String::new()));
+        let look_up = {
+            let (page, sent) = (self.clone(), Rc::clone(&last_sent));
+            move |entry: &gtk::SearchEntry| {
+                let text = entry.text().to_string();
+                if *sent.borrow() != text {
+                    sent.replace(text.clone());
+                    page.set(id, Input::Text(text));
+                }
+            }
+        };
+        entry.connect_search_changed(look_up.clone());
+        entry.connect_activate(look_up); // Enter does not wait for the pause in typing
+        entry.connect_stop_search(|entry| {
+            if !entry.text().is_empty() {
+                entry.set_text("");
+            } else if let Some(window) = entry.root().and_downcast::<gtk::Window>() {
+                window.close();
+            }
+        });
+        (entry.clone().upcast(), Widget::Search { entry, last_sent })
     }
 
     fn text_widget(
@@ -2239,16 +2303,19 @@ impl Page {
         });
         button.add_controller(motion);
 
-        // Only visible keyboard focus keeps the question open; the focus that a mouse click leaves behind doesn't.
+        // Only the keyboard keeps the question open, not the focus that a mouse click leaves behind. GTK takes the
+        // frame around the focus away after three seconds, but whoever came by keyboard is still on the button.
         let on_state = Rc::downgrade(&self.inner);
         button.connect_state_flags_changed(move |btn, _| {
             let Some(inner) = on_state.upgrade() else { return };
-            let visible_focus = btn.state_flags().contains(gtk::StateFlags::FOCUS_VISIBLE);
-            if visible_focus == inner.confirm_focused.get() {
+            let flags = btn.state_flags();
+            let by_keyboard = flags.contains(gtk::StateFlags::FOCUSED)
+                && (flags.contains(gtk::StateFlags::FOCUS_VISIBLE) || inner.confirm_focused.get());
+            if by_keyboard == inner.confirm_focused.get() {
                 return;
             }
-            inner.confirm_focused.set(visible_focus);
-            if visible_focus {
+            inner.confirm_focused.set(by_keyboard);
+            if by_keyboard {
                 Self { inner }.cancel_confirm_timer();
             } else {
                 Self { inner }.schedule_confirm_disarm();

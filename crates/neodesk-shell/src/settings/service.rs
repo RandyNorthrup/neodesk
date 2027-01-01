@@ -161,6 +161,7 @@ impl Built {
                 file_picker: c.file_picker.clone(),
                 commit_on_blur: c.commit_on_blur,
             },
+            Control::Search(c) => Kind::Search { placeholder: c.placeholder.clone(), pinned: c.pinned },
             Control::Items(c) => Kind::Items { reorderable: c.reorderable },
             Control::Rows(c) => Kind::Rows { empty: c.empty.clone() },
             Control::Action(c) => Kind::Action { destructive: c.destructive },
@@ -427,6 +428,7 @@ impl Registry {
             (Control::Choice(c), Input::Text(value)) => (c.set)(value),
             (Control::Slider(c), Input::Number(value)) => (c.set)(value),
             (Control::Text(c), Input::Text(text)) => (c.set)(text),
+            (Control::Search(c), Input::Text(text)) => (c.set)(text),
             (Control::Items(c), Input::List(items)) => (c.set)(items),
             (Control::Arrangement(c), Input::Move(name, x, y)) => (c.r#move)(name, x, y),
             (Control::Arrangement(c), Input::Select(name)) => {
@@ -518,6 +520,7 @@ impl Registry {
             Control::Text(c) => {
                 Value::Text(if editing.contains(&id) { None } else { Some((c.get)().map_err(failed)?) })
             }
+            Control::Search(c) => Value::Text(Some((c.get)().map_err(failed)?)),
             Control::Items(c) => {
                 let items = (c.get)().map_err(failed)?;
                 let mut described = Vec::with_capacity(items.len());
@@ -726,6 +729,7 @@ fn same_control_shape(old: &Control, new: &Control) -> bool {
                 && a.file_picker == b.file_picker
                 && a.commit_on_blur == b.commit_on_blur
         }
+        (Control::Search(a), Control::Search(b)) => a.placeholder == b.placeholder && a.pinned == b.pinned,
         (Control::Items(a), Control::Items(b)) => a.reorderable == b.reorderable,
         (Control::Rows(a), Control::Rows(b)) => a.empty == b.empty,
         (Control::Action(a), Control::Action(b)) => a.destructive == b.destructive,

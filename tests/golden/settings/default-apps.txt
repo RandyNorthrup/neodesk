@@ -69,6 +69,6 @@ BASIC
     · Terminal | System default |  | Reset
 ADVANCED
  File types
-  Text 'Search file types' placeholder='pdf, image/png, markdown…'
+  Search 'Search file types' placeholder='pdf, image/png, markdown…'
   Group 'Matching file types' empty='Type at least two letters to search'
   Action 'Reset all' — Every role and the file types found above destructive=True

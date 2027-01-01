@@ -15,7 +15,7 @@ use neodesk_core::pyrepr::strip;
 use neodesk_indexer::store::{lower, words};
 
 use crate::packages::{self, PackageInfo, Source, UninstallError};
-use crate::settings::controls::build::{action, choice, info, rows, text, toggle};
+use crate::settings::controls::build::{action, choice, info, rows, search, text, toggle};
 use crate::settings::controls::{
     Control, PageSpec, Res, Row, RowAction, Section, SettingError, always, get, options, set,
 };
@@ -397,12 +397,12 @@ impl InstalledAppsPage {
             Section::new(
                 "Apps",
                 vec![
-                    text(
+                    search(
                         "Search apps",
                         self.state_reader(|s| s.query.clone()),
                         self.state_setter(|s, v| s.query = v),
                         "Name or keyword",
-                        "",
+                        true,
                     ),
                     rows("Installed apps", get(move || listing.rows()), "No app matches", ""),
                 ],
@@ -580,7 +580,7 @@ pub(crate) mod tests {
         let (page, _, _home) = page();
         let found = controls(&page.spec());
         let set_text = |label: &str, value: &str| match found.get(label) {
-            Some(Control::Text(c)) => (c.set)(value.to_owned()),
+            Some(Control::Search(c)) => (c.set)(value.to_owned()),
             Some(Control::Choice(c)) => (c.set)(value.to_owned()),
             _ => panic!("no {label}"),
         };
@@ -641,7 +641,7 @@ pub(crate) mod tests {
         assert!(page.remove("viewer.desktop").is_ok());
         assert_eq!(viewer_label(&page).as_deref(), Some("Really uninstall"));
         let found = controls(&spec);
-        let Some(Control::Text(search)) = found.get("Search apps") else { panic!("no Search apps") };
+        let Some(Control::Search(search)) = found.get("Search apps") else { panic!("no Search apps") };
         assert_eq!((search.set)("view".to_owned()), Ok(()));
         assert_eq!(viewer_label(&page).as_deref(), Some("Uninstall"));
         assert!(removed.borrow().is_empty());

@@ -135,6 +135,7 @@ fn set_choice(spec: &PageSpec, label: &str, value: &str) {
     match control(spec, label) {
         Control::Choice(c) => (c.set)(value.to_owned()).unwrap(),
         Control::Text(c) => (c.set)(value.to_owned()).unwrap(),
+        Control::Search(c) => (c.set)(value.to_owned()).unwrap(),
         _ => panic!("{label} takes no text"),
     }
 }

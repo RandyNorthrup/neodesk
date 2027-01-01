@@ -628,12 +628,13 @@ def test_held_enter_on_uninstall_does_not_confirm_really_uninstall(tmp_path: Pat
         open_page(shell, "installed-apps", "Search apps")
         assert wait_for(lambda: node(shell, "Demo Viewer", ("label",)) is not None)
         assert wait_for(lambda: node(shell, "Second Viewer", ("label",)) is not None)
-        tab_to(shell, "Uninstall", ("button",))
+        # Backward Tab reaches the last row ("Second Viewer") first.
+        tab_to(shell, "Uninstall Second Viewer", ("button",))
 
         # 1. Hold Return down past Sway's 600 ms key-repeat delay: repeat events must NOT confirm Really uninstall.
         shell.key_down("Return")
         try:
-            assert wait_for(lambda: node(shell, "Really uninstall", ("button",)) is not None), (
+            assert wait_for(lambda: node(shell, "Really uninstall Second Viewer", ("button",)) is not None), (
                 "first press armed Really uninstall"
             )
             time.sleep(1.0)
@@ -643,14 +644,16 @@ def test_held_enter_on_uninstall_does_not_confirm_really_uninstall(tmp_path: Pat
         assert not uninstall_log.exists(), f"held Return auto-confirmed uninstall: {uninstall_log.read_text()}"
         cur = focused_node(shell)
         assert cur is not None, "Really uninstall cleared keyboard focus"
-        assert cur["name"] == "Really uninstall", f"Really uninstall lost keyboard focus: {cur!r}"
-        # Success/info banner shows and dismisses itself after ~4.3 s (#363).
-        # Backward Tab reaches the last row ("Second Viewer") first.
-        assert wait_for(lambda: node(shell, "Press Really uninstall to remove Second Viewer", ("label",)) is not None)
-        assert wait_for(
-            lambda: node(shell, "Press Really uninstall to remove Second Viewer", ("label",)) is None,
-            timeout=8.0,
-        ), "informational banner did not auto-dismiss (#363)"
+        assert cur["name"] == "Really uninstall Second Viewer", f"Really uninstall lost keyboard focus: {cur!r}"
+        # The notice belongs to the question, which waits as long as its button has the keyboard (#391): both stay longer
+        # than a notice does on its own.
+        question = "Press Really uninstall to remove Second Viewer"
+        assert wait_for(lambda: node(shell, question, ("label",)) is not None)
+        time.sleep(6.0)
+        assert node(shell, question, ("label",)) is not None, "the notice went while its button still asks"
+        assert node(shell, "Really uninstall Second Viewer", ("button",)) is not None, (
+            "the focused button stopped asking"
+        )
 
         # A fresh Return press after release confirms the uninstall.
         shell.key("Return")
@@ -660,6 +663,12 @@ def test_held_enter_on_uninstall_does_not_confirm_really_uninstall(tmp_path: Pat
         assert wait_for(lambda: node(shell, "Second Viewer", ("label",)) is None), (
             "Second Viewer row left after uninstall"
         )
+        # What was done is said, and the notice dismisses itself after ~4.3 s (#363).
+        assert wait_for(lambda: node(shell, "Second Viewer was removed", ("label",)) is not None)
+        assert wait_for(
+            lambda: node(shell, "Second Viewer was removed", ("label",)) is None,
+            timeout=8.0,
+        ), "informational banner did not auto-dismiss (#363)"
 
         # 2. Double-clicking Uninstall (two follow-up clicks at 80 ms and 180 ms with 1 px pointer jitter so GTK4
         # immediately re-picks the newly inserted Really uninstall button, well within GTK's 400 ms
@@ -686,7 +695,7 @@ def test_held_enter_on_uninstall_does_not_confirm_really_uninstall(tmp_path: Pat
         assert "demo.viewer" not in uninstall_log.read_text(encoding="utf-8"), (
             f"double-click auto-confirmed uninstall: {uninstall_log.read_text(encoding='utf-8')!r}"
         )
-        assert wait_for(lambda: node(shell, "Really uninstall", ("button",)) is not None), (
+        assert wait_for(lambda: node(shell, "Really uninstall Demo Viewer", ("button",)) is not None), (
             "double-click cleared Really uninstall"
         )
         time.sleep(0.45)
@@ -694,6 +703,42 @@ def test_held_enter_on_uninstall_does_not_confirm_really_uninstall(tmp_path: Pat
         assert wait_for(lambda: "demo.viewer" in uninstall_log.read_text(encoding="utf-8")), (
             "deliberate click after double-click window did not confirm Really uninstall"
         )
+
+
+def test_the_app_list_follows_the_search_while_typing(tmp_path: Path) -> None:
+    """The list narrows with every letter, without Enter; Esc empties the search, and once more closes (#443)."""
+    home = tmp_path / "home"
+    prepare_home(home)
+    apps = {
+        f"neodesk-android-{name.split()[0].lower()}.viewer.desktop": (
+            f"[Desktop Entry]\nType=Application\nName={name}\nExec=/bin/true\n"
+        )
+        for name in ("Demo Viewer", "Second Viewer")
+    }
+    with (
+        scenery(tmp_path) as world,
+        running(
+            tmp_path, CONFIG, extra_env=world.env(), apps=apps, programs=programs(), prepare=world.prepare
+        ) as shell,
+    ):
+        open_page(shell, "installed-apps", "Demo Viewer")
+        assert node(shell, "Second Viewer", ("label",)) is not None
+        tab_to(shell, "Search apps", TEXT_ROLES, forward=True)
+        shell.type("s")  # both are found by it: the search looks at the names of their files too ("neodesk-…")
+        for typed in ("se", "sec"):
+            shell.type(typed[-1])
+            assert wait_for(lambda: node(shell, "Demo Viewer", ("label",)) is None), f"{typed!r} still lists the others"
+            found = focused_node(shell)
+            assert found is not None, "the search lost the keyboard"
+            assert (found["name"], found.get("text")) == ("Search apps", typed), f"what was typed changed: {found!r}"
+        assert node(shell, "Second Viewer", ("label",)) is not None, "the app that was searched is gone"
+        shell.type("zz")
+        assert wait_for(lambda: node(shell, "No app matches", ("label",)) is not None), "nothing says that none matches"
+        shell.key("Escape")
+        assert wait_for(lambda: node(shell, "Demo Viewer", ("label",)) is not None), "Esc did not bring the list back"
+        assert node(shell, "Close Settings") is not None, "the first Esc closed Settings"
+        shell.key("Escape")
+        assert wait_for(lambda: node(shell, "Close Settings") is None), "the second Esc did not close Settings"
 
 
 def test_messages_clear_and_saved_text_field_updates_while_focused(tmp_path: Path) -> None:
