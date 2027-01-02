@@ -1,0 +1,102 @@
+From: Randy Northrup <randy.northrup@gmail.com>
+Date: Sat, 2 Jan 2027 06:35:29 -0800
+Subject: [PATCH] ntdll: FreeLibrary doesn't take the references of other
+ modules away.
+
+A module that is linked to another one holds a reference to it. LdrUnloadDll
+took any reference, also such a one, so a program that freed a library more
+often than it had loaded it unloaded the library while the module that is
+linked to it went on calling it.
+
+On Windows a library stays as long as a loaded module is linked to it. The call
+succeeds, and the count of what the program has loaded doesn't go below zero.
+
+Microsoft.UI.Windowing.dll of the Windows App SDK gets the handle of
+Microsoft.UI.Windowing.Core.dll with GetModuleHandle and frees it. Firefox 162
+ended at start because of that.
+
+A module that was loaded for a forwarded export becomes a dependency of the
+importer after its DllMain has succeeded, so that LdrUnloadDll still unloads
+it if DllMain fails.
+
+Tested with packaging/wine/tests/free-library.c, 64 and 32 bits.
+
+Signed-off-by: Randy Northrup <randy.northrup@gmail.com>
+---
+ dlls/ntdll/loader.c | 39 ++++++++++++++++++++++++++++++++++-----
+ 1 file changed, 34 insertions(+), 5 deletions(-)
+
+diff --git a/dlls/ntdll/loader.c b/dlls/ntdll/loader.c
+index 79be688..970920a 100644
+--- a/dlls/ntdll/loader.c
++++ b/dlls/ntdll/loader.c
+@@ -936,6 +936,33 @@ static void remove_module_dependency( LDR_DEPENDENCY *dep )
+     RtlFreeHeap( GetProcessHeap(), 0, dep );
+ }
+ 
++/**********************************************************************
++ *	    count_dependent_modules
++ *
++ * Count the loaded modules that depend on this one. Each of them holds a reference to it.
++ */
++static LONG count_dependent_modules( LDR_DDAG_NODE *node )
++{
++    SINGLE_LIST_ENTRY *entry;
++    LDR_DATA_TABLE_ENTRY *mod;
++    LDR_DEPENDENCY *dep;
++    LONG count = 0;
++
++    if (!(entry = node->IncomingDependencies.Tail)) return 0;
++
++    do
++    {
++        entry = entry->Next;
++        dep = CONTAINING_RECORD( entry, LDR_DEPENDENCY, dependency_from_entry );
++        assert( dep->dependency_to == node );
++        if (dep->dependency_from == node) continue;
++        mod = CONTAINING_RECORD( dep->dependency_from->Modules.Flink, LDR_DATA_TABLE_ENTRY, NodeModuleLink );
++        if (mod->LoadCount) count++;  /* a module that is being unloaded has given its references back */
++    } while (entry != node->IncomingDependencies.Tail);
++
++    return count;
++}
++
+ /**********************************************************************
+  *	    walk_node_dependencies
+  */
+@@ -993,9 +1020,6 @@ static FARPROC find_forwarded_export( HMODULE module, const char *forward, LPCWS
+ 
+     if (wm->ldr.DdagNode != node_ntdll && wm->ldr.DdagNode != node_kernel32)
+     {
+-        /* Prepare for the callee stealing the reference */
+-        if (!wm_loaded && wm->ldr.LoadCount != -1) wm->ldr.LoadCount++;
+-        add_module_dependency( importer->ldr.DdagNode, wm->ldr.DdagNode );
+         if (is_dynamic && wm_loaded && process_attach( wm->ldr.DdagNode, NULL ) != STATUS_SUCCESS)
+         {
+             ERR( "process_attach failed for forward '%s' used by %s\n",
+@@ -1003,6 +1027,9 @@ static FARPROC find_forwarded_export( HMODULE module, const char *forward, LPCWS
+             LdrUnloadDll( wm->ldr.DllBase );
+             return NULL;
+         }
++        /* Prepare for the callee stealing the reference */
++        if (!wm_loaded && wm->ldr.LoadCount != -1) wm->ldr.LoadCount++;
++        add_module_dependency( importer->ldr.DdagNode, wm->ldr.DdagNode );
+     }
+ 
+     if ((exports = RtlImageDirectoryEntryToData( wm->ldr.DllBase, TRUE,
+@@ -4357,8 +4384,10 @@ NTSTATUS WINAPI LdrUnloadDll( HMODULE hModule )
+     {
+         TRACE("(%s) - START\n", debugstr_w(wm->ldr.BaseDllName.Buffer));
+ 
+-        /* Recursively decrement reference counts */
+-        MODULE_DecRefCount( wm->ldr.DdagNode, NULL );
++        /* Recursively decrement reference counts. The references of the modules that depend on this one
++         * are not the caller's to release, even if it frees the module more often than it has loaded it. */
++        if (wm->ldr.LoadCount > count_dependent_modules( wm->ldr.DdagNode ))
++            MODULE_DecRefCount( wm->ldr.DdagNode, NULL );
+ 
+         /* Call process detach notifications */
+         if ( free_lib_count <= 1 )
+-- 
+2.98.0
+

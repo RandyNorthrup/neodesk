@@ -1,0 +1,191 @@
+From: Randy Northrup <randy.northrup@gmail.com>
+Date: Sat, 2 Jan 2027 06:18:49 -0800
+Subject: [PATCH] comctl32: Link controls answer their size and have the colors
+ of Windows 11.
+
+LM_GETIDEALSIZE and LM_GETIDEALHEIGHT are one message: both answer the height
+for the width asked for, and the first one also stores the size. A width of 0
+means that no line has to break, a negative one or a control without text gives
+0x0 and the answer -1.
+
+Here a width of 0 broke the text after every letter. wxWidgets asks with 0, so
+links in Audacity and FileZilla stood as columns. The answer for the height was
+always that of one line. And the control went on drawing with the line breaks of
+the last question instead of those for its own size.
+
+Links had the color of selected things. That can be a light one, which is hard
+to read as text. They have COLOR_HOTLIGHT, also visited ones, COLOR_HIGHLIGHT
+with LIS_HOTTRACK, and the color of the text with LIS_DEFAULTCOLORS.
+
+Tested with packaging/wine/tests/link-control.c, 64 and 32 bits.
+
+Signed-off-by: Randy Northrup <randy.northrup@gmail.com>
+---
+ dlls/comctl32_v6/syslink.c | 88 +++++++++++++++++---------------------
+ 1 file changed, 39 insertions(+), 49 deletions(-)
+
+diff --git a/dlls/comctl32_v6/syslink.c b/dlls/comctl32_v6/syslink.c
+index ecf9b24..f935621 100644
+--- a/dlls/comctl32_v6/syslink.c
++++ b/dlls/comctl32_v6/syslink.c
+@@ -44,7 +44,7 @@ typedef struct
+ } DOC_TEXTBLOCK, *PDOC_TEXTBLOCK;
+ 
+ #define LIF_FLAGSMASK   (LIF_STATE | LIF_ITEMID | LIF_URL)
+-#define LIS_MASK        (LIS_FOCUSED | LIS_ENABLED | LIS_VISITED)
++#define LIS_MASK        (LIS_FOCUSED | LIS_ENABLED | LIS_VISITED | LIS_HOTTRACK | LIS_DEFAULTCOLORS)
+ 
+ typedef enum
+ {
+@@ -95,8 +95,6 @@ struct SYSLINK_INFO
+     HFONT     Font;         /* Handle to the font for text */
+     HFONT     LinkFont;     /* Handle to the font for links */
+     COLORREF  TextColor;    /* Color of the text */
+-    COLORREF  LinkColor;    /* Color of links */
+-    COLORREF  VisitedColor; /* Color of visited links */
+     WCHAR     BreakChar;    /* Break Character for the current font */
+     BOOL      IgnoreReturn; /* (infoPtr->Style & LWS_IGNORERETURN) on creation */
+     SYSLINK_ACC *AccessibleImpl; /* IAccessible implementation */
+@@ -1327,6 +1325,16 @@ static VOID SYSLINK_Render (const SYSLINK_INFO *infoPtr, HDC hdc, PRECT pRect)
+     pRect->bottom = pRect->top + szDoc.cy;
+ }
+ 
++/***********************************************************************
++ *           SYSLINK_GetLinkColor
++ * The color of a link in this state. A visited link has no color of its own.
++ */
++static COLORREF SYSLINK_GetLinkColor (const SYSLINK_INFO *infoPtr, UINT state)
++{
++    if (state & LIS_DEFAULTCOLORS) return infoPtr->TextColor;
++    return GetSysColor(state & LIS_HOTTRACK ? COLOR_HIGHLIGHT : COLOR_HOTLIGHT);
++}
++
+ /***********************************************************************
+  * SYSLINK_Draw
+  * Draws the SysLink control.
+@@ -1382,7 +1390,7 @@ static LRESULT SYSLINK_Draw (const SYSLINK_INFO *infoPtr, HDC hdc)
+             else
+             {
+                  SelectObject(hdc, infoPtr->LinkFont);
+-                 SetTextColor(hdc, (!(Current->u.Link.state & LIS_VISITED) ? infoPtr->LinkColor : infoPtr->VisitedColor));
++                 SetTextColor(hdc, SYSLINK_GetLinkColor(infoPtr, Current->u.Link.state));
+             }
+ 
+             while(n > 0)
+@@ -1770,35 +1778,6 @@ static LRESULT SYSLINK_HitTest (const SYSLINK_INFO *infoPtr, PLHITTESTINFO HitTe
+     return FALSE;
+ }
+ 
+-/***********************************************************************
+- *           SYSLINK_GetIdealHeight
+- * Returns the preferred height of a link at the current control's width.
+- */
+-static LRESULT SYSLINK_GetIdealHeight (const SYSLINK_INFO *infoPtr)
+-{
+-    HDC hdc = GetDC(infoPtr->Self);
+-    if(hdc != NULL)
+-    {
+-        LRESULT height;
+-        TEXTMETRICW tm;
+-        HGDIOBJ hOldFont = SelectObject(hdc, infoPtr->Font);
+-        
+-        if(GetTextMetricsW(hdc, &tm))
+-        {
+-            height = tm.tmHeight;
+-        }
+-        else
+-        {
+-            height = 0;
+-        }
+-        SelectObject(hdc, hOldFont);
+-        ReleaseDC(infoPtr->Self, hdc);
+-        
+-        return height;
+-    }
+-    return 0;
+-}
+-
+ /***********************************************************************
+  *           SYSLINK_SendParentNotify
+  * Sends a WM_NOTIFY message to the parent window.
+@@ -2028,30 +2007,46 @@ static BOOL SYSLINK_NoNextLink (const SYSLINK_INFO *infoPtr, BOOL Prev)
+     return NewFocus == NULL;
+ }
+ 
++/***********************************************************************
++ *           SYSLINK_RenderClient
++ * Lays the text out for the control's own size.
++ */
++static void SYSLINK_RenderClient (const SYSLINK_INFO *infoPtr, HDC hdc)
++{
++    RECT rcClient;
++
++    if (GetClientRect(infoPtr->Self, &rcClient)) SYSLINK_Render(infoPtr, hdc, &rcClient);
++}
++
+ /***********************************************************************
+  *           SYSLINK_GetIdealSize
+- * Calculates the ideal size of a link control at a given maximum width.
++ * Calculates the ideal size of a link control at a given maximum width, 0 for none. Returns the height.
+  */
+ static LONG SYSLINK_GetIdealSize (const SYSLINK_INFO *infoPtr, int cxMaxWidth, SIZE *lpSize)
+ {
+-    RECT rc;
++    RECT rc = {0};
+     HDC hdc;
+ 
+-    rc.left = rc.top = rc.bottom = 0;
+-    rc.right = cxMaxWidth;
++    if (cxMaxWidth < 0 || list_empty(&infoPtr->Items))
++    {
++        if (lpSize) lpSize->cx = lpSize->cy = 0;
++        return -1;
++    }
++
++    rc.right = cxMaxWidth ? cxMaxWidth : MAXLONG;
+ 
+     hdc = GetDC(infoPtr->Self);
+     if (hdc != NULL)
+     {
+-        HGDIOBJ hOldFont = SelectObject(hdc, infoPtr->Font);
+-
+         SYSLINK_Render(infoPtr, hdc, &rc);
+-
+-        SelectObject(hdc, hOldFont);
++        SYSLINK_RenderClient(infoPtr, hdc);
+         ReleaseDC(infoPtr->Self, hdc);
+ 
+-        lpSize->cx = rc.right;
+-        lpSize->cy = rc.bottom;
++        if (lpSize)
++        {
++            lpSize->cx = rc.right;
++            lpSize->cy = rc.bottom;
++        }
+     }
+ 
+     return rc.bottom;
+@@ -2225,10 +2220,7 @@ static LRESULT WINAPI SysLinkWindowProc(HWND hwnd, UINT message,
+         return SYSLINK_GetItem(infoPtr, (PLITEM)lParam);
+ 
+     case LM_GETIDEALHEIGHT:
+-        if (lParam)
+-            return SYSLINK_GetIdealSize(infoPtr, (int)wParam, (SIZE *)lParam);
+-        else
+-            return SYSLINK_GetIdealHeight(infoPtr);
++        return SYSLINK_GetIdealSize(infoPtr, (int)wParam, (SIZE *)lParam);
+ 
+     case WM_SETFOCUS:
+         return SYSLINK_SetFocus(infoPtr);
+@@ -2266,8 +2258,6 @@ static LRESULT WINAPI SysLinkWindowProc(HWND hwnd, UINT message,
+         infoPtr->HasFocus = FALSE;
+         infoPtr->MouseDownID = -1;
+         infoPtr->TextColor = comctl32_color.clrWindowText;
+-        infoPtr->LinkColor = comctl32_color.clrHighlight;
+-        infoPtr->VisitedColor = comctl32_color.clrHighlight;
+         infoPtr->BreakChar = ' ';
+         infoPtr->IgnoreReturn = infoPtr->Style & LWS_IGNORERETURN;
+         TRACE("SysLink Ctrl creation, hwnd=%p\n", hwnd);
+-- 
+2.98.0
+
