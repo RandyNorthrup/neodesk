@@ -1,6 +1,7 @@
 [Unit]
 Description=Periodic Adobe Creative Cloud Background Update Check
 ConditionUser=!@system
+PartOf=neodesk-session.target
 
 [Timer]
 OnBootSec=15min
@@ -9,4 +10,4 @@ RandomizedDelaySec=10min
 Persistent=true
 
 [Install]
-WantedBy=timers.target
+WantedBy=neodesk-session.target

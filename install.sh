@@ -528,11 +528,28 @@ configure_services() {
 
 	if [ -n "${XDG_RUNTIME_DIR:-}" ] && systemctl --user status >/dev/null 2>&1; then
 		systemctl --user daemon-reload || true
+		# Clean legacy graphical-session.target / default.target / timers.target symlinks before re-enabling
+		# under neodesk-session.target (#518).
+		systemctl --user disable \
+			neodesk-warm.service \
+			neodesk-bar.service \
+			neodesk-indexer.service \
+			neodesk-explorer.service \
+			neodesk-office-update.timer \
+			neodesk-adobe-update.timer \
+			neodesk-onedrive.timer \
+			neodesk-usbmux-bridge.service \
+			neodesk-ble-bridge.service \
+			neodesk-android-sync.service \
+			neodesk-vr-bridge.service \
+			neodesk-headless-audio.service \
+			neodesk-update-check.timer >/dev/null 2>&1 || true
 		systemctl --user enable --now \
 			gnome-keyring-daemon.socket \
 			pipewire.socket \
 			pipewire-pulse.socket \
-			wireplumber.service \
+			wireplumber.service || true
+		systemctl --user enable \
 			neodesk-warm.service \
 			neodesk-bar.service \
 			neodesk-indexer.service \

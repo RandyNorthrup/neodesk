@@ -84,23 +84,25 @@ fn every_packaged_service_unit_is_described() {
 #[test]
 fn user_units_define_exact_commands_and_session_lifetimes() {
     let user_cases = [
-        ("neodesk-warm.service", "/usr/bin/neodesk warm", "graphical-session.target", "always"),
-        ("neodesk-bar.service", "/usr/bin/neodesk bar", "graphical-session.target", "on-failure"),
-        ("neodesk-explorer.service", "/usr/bin/neodesk-explorer", "graphical-session.target", "on-failure"),
-        ("neodesk-indexer.service", "/usr/bin/neodesk indexer serve", "default.target", "on-failure"),
+        ("neodesk-warm.service", "/usr/bin/neodesk warm", "neodesk-session.target", "always"),
+        ("neodesk-bar.service", "/usr/bin/neodesk bar", "neodesk-session.target", "on-failure"),
+        ("neodesk-explorer.service", "/usr/bin/neodesk-explorer", "neodesk-session.target", "on-failure"),
+        ("neodesk-indexer.service", "/usr/bin/neodesk indexer serve", "neodesk-session.target", "on-failure"),
     ];
     for (name, exec, wanted_by, restart) in user_cases {
         let unit = parse_unit(&units_dir().join(name));
         assert_eq!(get(&unit, "Service", "ExecStart"), exec, "{name}");
         assert_eq!(get(&unit, "Service", "Restart"), restart, "{name}");
         assert_eq!(get(&unit, "Install", "WantedBy"), wanted_by, "{name}");
-        if wanted_by == "graphical-session.target" {
-            assert_eq!(get(&unit, "Unit", "PartOf"), wanted_by, "{name} stops with session");
-            assert_eq!(get(&unit, "Unit", "After"), wanted_by, "{name} starts after session");
-        }
+        assert_eq!(get(&unit, "Unit", "PartOf"), wanted_by, "{name} stops with NeoDesk session");
+        assert!(
+            get(&unit, "Unit", "After").split_whitespace().any(|t| t == wanted_by),
+            "{name} starts after NeoDesk session"
+        );
     }
 
-    // Every per-user NeoDesk unit & timer must guard against starting under system users such as `greeter` (#134).
+    // Every per-user NeoDesk unit & timer must guard against starting under system users such as `greeter` (#134)
+    // and bind strictly to `neodesk-session.target` so KDE Plasma, GNOME, and COSMIC never auto-start them (#518).
     let system_units = [
         "scx_lavd.service",
         "neodesk-adblock.service",
@@ -129,7 +131,33 @@ fn user_units_define_exact_commands_and_session_lifetimes() {
             "!@system",
             "{name} must include ConditionUser=!@system so greetd/greeter never starts user services (#134)"
         );
+        assert_eq!(
+            get(&unit, "Unit", "PartOf"),
+            "neodesk-session.target",
+            "{name} must be PartOf=neodesk-session.target so it stops cleanly with NeoDesk (#518)"
+        );
+        if let Some(wanted_by) = unit.get(&("Install".to_owned(), "WantedBy".to_owned())) {
+            assert_eq!(
+                wanted_by, "neodesk-session.target",
+                "{name} must be WantedBy=neodesk-session.target, never global graphical-session/default/timers (#518)"
+            );
+        }
     }
+}
+
+#[test]
+fn session_desktop_and_autostart_scope_neodesk_entries() {
+    let data_dir = units_dir().join("..");
+    let autostart = fs::read_to_string(data_dir.join("autostart/neodesk-setup.desktop")).expect("read autostart");
+    assert!(
+        autostart.lines().any(|line| line.trim() == "OnlyShowIn=neodesk;"),
+        "neodesk-setup.desktop must restrict autostart to OnlyShowIn=neodesk; (#518)"
+    );
+    let session = fs::read_to_string(data_dir.join("wayland-sessions/neodesk.desktop")).expect("read session");
+    assert!(
+        session.lines().any(|line| line.trim() == "DesktopNames=neodesk;GNOME"),
+        "neodesk.desktop must declare DesktopNames=neodesk;GNOME (#518)"
+    );
 }
 
 #[test]
@@ -158,7 +186,7 @@ fn systemd_analyze_accepts_every_packaged_unit() {
     for entry in fs::read_dir(units_dir()).expect("read units") {
         let path = entry.expect("entry").path();
         let ext = path.extension().and_then(|e| e.to_str());
-        if !matches!(ext, Some("service" | "socket" | "target")) {
+        if !matches!(ext, Some("service" | "socket" | "target" | "timer")) {
             continue;
         }
         let name = path.file_name().expect("file_name").to_string_lossy().into_owned();
@@ -187,11 +215,13 @@ fn systemd_analyze_accepts_every_packaged_unit() {
                 | "neodesk-adblock.service"
                 | "neodesk-adblock.socket"
                 | "neodesk-adblock-update.service"
+                | "neodesk-adblock-update.timer"
                 | "neodesk-davinci-fix.service"
                 | "neodesk-gpu-driver.service"
                 | "neodesk-guest-reset.service"
                 | "neodesk-restrictions.service"
                 | "neodesk-restrictions-time.service"
+                | "neodesk-restrictions-time.timer"
         );
         if !is_system_unit {
             cmd.arg("--user");

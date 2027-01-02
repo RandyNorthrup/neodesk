@@ -1,7 +1,8 @@
 [Unit]
 Description=NeoDesk Headless Virtual PipeWire Audio Sink Fallback
 ConditionUser=!@system
-After=pipewire-pulse.service wireplumber.service
+PartOf=neodesk-session.target
+After=neodesk-session.target pipewire-pulse.service wireplumber.service
 Wants=pipewire-pulse.service
 
 [Service]
@@ -10,4 +11,4 @@ RemainAfterExit=yes
 ExecStart=/usr/lib/neodesk/neodesk-headless-audio
 
 [Install]
-WantedBy=default.target
+WantedBy=neodesk-session.target

@@ -2,8 +2,8 @@
 Description=NeoDesk File Explorer (resident, as explorer.exe; opens folders and answers "show in folder")
 Documentation=https://github.com/RandyNorthrup/neodesk
 ConditionUser=!@system
-PartOf=graphical-session.target
-After=graphical-session.target
+PartOf=neodesk-session.target
+After=neodesk-session.target
 
 [Service]
 ExecStart=/usr/bin/neodesk-explorer
@@ -17,4 +17,4 @@ MemoryMax=2560M
 TasksMax=256
 
 [Install]
-WantedBy=graphical-session.target
+WantedBy=neodesk-session.target
