@@ -2559,41 +2559,41 @@ mod tests {
         lnk_bytes
     }
 
+    fn make_test_lnk(target: &str, desc: &str, workdir: &str, args: Option<&str>) -> Vec<u8> {
+        let mut flags = 0x02_u32 | 0x04 | 0x10 | 0x80;
+        if args.is_some() {
+            flags |= 0x20;
+        }
+        let mut bytes = vec![0_u8; 76];
+        bytes[0..4].copy_from_slice(&0x4C_u32.to_le_bytes());
+        bytes[4..20].copy_from_slice(&[
+            0x01, 0x14, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46,
+        ]);
+        bytes[20..24].copy_from_slice(&flags.to_le_bytes());
+        let mut local_path = target.as_bytes().to_vec();
+        local_path.push(0);
+        let mut info = vec![0_u8; 28 + local_path.len() + 1];
+        let link_info_size = u32::try_from(info.len()).unwrap();
+        info[0..4].copy_from_slice(&link_info_size.to_le_bytes());
+        info[4..8].copy_from_slice(&28_u32.to_le_bytes());
+        info[8..12].copy_from_slice(&1_u32.to_le_bytes());
+        info[16..20].copy_from_slice(&28_u32.to_le_bytes());
+        let suffix_off = u32::try_from(28 + local_path.len()).unwrap();
+        info[24..28].copy_from_slice(&suffix_off.to_le_bytes());
+        info[28..28 + local_path.len()].copy_from_slice(&local_path);
+        bytes.extend_from_slice(&info);
+        for s in [desc, workdir].into_iter().chain(args) {
+            let units: Vec<u16> = s.encode_utf16().collect();
+            bytes.extend_from_slice(&u16::try_from(units.len()).unwrap().to_le_bytes());
+            for u in units {
+                bytes.extend_from_slice(&u.to_le_bytes());
+            }
+        }
+        bytes
+    }
+
     #[test]
     fn shortcut_discovery_prefers_plain_shortcut_and_preserves_quoted_args() {
-        fn make_lnk(target: &str, desc: &str, workdir: &str, args: Option<&str>) -> Vec<u8> {
-            let mut flags = 0x02_u32 | 0x04 | 0x10 | 0x80;
-            if args.is_some() {
-                flags |= 0x20;
-            }
-            let mut bytes = vec![0_u8; 76];
-            bytes[0..4].copy_from_slice(&0x4C_u32.to_le_bytes());
-            bytes[4..20].copy_from_slice(&[
-                0x01, 0x14, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46,
-            ]);
-            bytes[20..24].copy_from_slice(&flags.to_le_bytes());
-            let mut local_path = target.as_bytes().to_vec();
-            local_path.push(0);
-            let mut info = vec![0_u8; 28 + local_path.len() + 1];
-            let link_info_size = u32::try_from(info.len()).unwrap();
-            info[0..4].copy_from_slice(&link_info_size.to_le_bytes());
-            info[4..8].copy_from_slice(&28_u32.to_le_bytes());
-            info[8..12].copy_from_slice(&1_u32.to_le_bytes());
-            info[16..20].copy_from_slice(&28_u32.to_le_bytes());
-            let suffix_off = u32::try_from(28 + local_path.len()).unwrap();
-            info[24..28].copy_from_slice(&suffix_off.to_le_bytes());
-            info[28..28 + local_path.len()].copy_from_slice(&local_path);
-            bytes.extend_from_slice(&info);
-            for s in [desc, workdir].into_iter().chain(args) {
-                let units: Vec<u16> = s.encode_utf16().collect();
-                bytes.extend_from_slice(&u16::try_from(units.len()).unwrap().to_le_bytes());
-                for u in units {
-                    bytes.extend_from_slice(&u.to_le_bytes());
-                }
-            }
-            bytes
-        }
-
         let td = tempfile::tempdir().unwrap();
         let pfx = td.path().join("pfx-root");
         let vlc_dir = pfx.join("pfx/drive_c/Program Files/VideoLAN/VLC");
@@ -2604,13 +2604,15 @@ mod tests {
         fs::create_dir_all(&sm_dir).unwrap();
         let vlc_exe = vlc_dir.join("vlc.exe");
         let pyw_exe = py_dir.join("pythonw.exe");
+        let prof_exe = py_dir.join("browser.exe");
         fs::write(&vlc_exe, b"MZ").unwrap();
         fs::write(&pyw_exe, b"MZ").unwrap();
+        fs::write(&prof_exe, b"MZ").unwrap();
 
         // Name the reset shortcut so it sorts alphabetically BEFORE the main VLC shortcut.
         fs::write(
             sm_dir.join("00 VLC media player - reset preferences and cache files.lnk"),
-            make_lnk(
+            make_test_lnk(
                 r"C:\Program Files\VideoLAN\VLC\vlc.exe",
                 "VLC media player",
                 r"C:\Program Files\VideoLAN\VLC",
@@ -2620,7 +2622,7 @@ mod tests {
         .unwrap();
         fs::write(
             sm_dir.join("01 VLC media player skinned.lnk"),
-            make_lnk(
+            make_test_lnk(
                 r"C:\Program Files\VideoLAN\VLC\vlc.exe",
                 "VLC media player skinned",
                 r"C:\Program Files\VideoLAN\VLC",
@@ -2630,7 +2632,7 @@ mod tests {
         .unwrap();
         fs::write(
             sm_dir.join("ZZ VLC media player.lnk"),
-            make_lnk(
+            make_test_lnk(
                 r"C:\Program Files\VideoLAN\VLC\vlc.exe",
                 "VLC media player",
                 r"C:\Program Files\VideoLAN\VLC",
@@ -2641,7 +2643,7 @@ mod tests {
         // Python IDLE shortcut passes a quoted script path with spaces.
         fs::write(
             sm_dir.join("IDLE (Python 3.12 64-bit).lnk"),
-            make_lnk(
+            make_test_lnk(
                 r"C:\Program Files\Python312\pythonw.exe",
                 "IDLE (Python 3.12 64-bit)",
                 r"C:\Program Files\Python312",
@@ -2649,13 +2651,26 @@ mod tests {
             ),
         )
         .unwrap();
+        // Shortcut arguments with an unquoted apostrophe keep the apostrophe literally (Windows rules).
+        fs::write(
+            sm_dir.join("Browser Profile.lnk"),
+            make_test_lnk(
+                r"C:\Program Files\Python312\browser.exe",
+                "Browser Profile",
+                r"C:\Program Files\Python312",
+                Some(r"--profile C:\Users\O'Brien\profile --new-window"),
+            ),
+        )
+        .unwrap();
 
         let shortcuts = discover_shortcut_entries(&pfx, SystemTime::now());
-        assert_eq!(shortcuts.len(), 2);
+        assert_eq!(shortcuts.len(), 3);
         let vlc = shortcuts.iter().find(|s| s.executable == vlc_exe).expect("vlc shortcut");
         assert!(vlc.args.is_empty(), "plain VLC shortcut must beat --reset-config, got {:?}", vlc.args);
         let idle = shortcuts.iter().find(|s| s.executable == pyw_exe).expect("idle shortcut");
         assert_eq!(idle.args, vec![r"C:\Program Files\Python312\Lib\idlelib\idle.pyw"]);
+        let prof = shortcuts.iter().find(|s| s.executable == prof_exe).expect("profile shortcut");
+        assert_eq!(prof.args, vec!["--profile", r"C:\Users\O'Brien\profile", "--new-window"]);
     }
 
     #[test]

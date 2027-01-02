@@ -4903,6 +4903,44 @@ DRILLS = [
         ),
         r"shortcut_discovery_prefers_plain_shortcut_and_preserves_quoted_args",
     ),
+    Drill(
+        "compat-windows-args-keep-apostrophes",
+        "split_windows_args follows Windows double-quote rules and keeps apostrophes literal (#515)",
+        "crates/neodesk-compat-core/src/pkgmgr.rs",
+        "            '\"' => {",
+        "            '\"' | '\\'' => {",
+        (
+            CARGO,
+            "test",
+            "-p",
+            "neodesk-compat-core",
+            "--locked",
+            "--lib",
+            "pkgmgr::tests::splits_windows_args_preserving_quotes",
+        ),
+        r"splits_windows_args_preserving_quotes",
+    ),
+    Drill(
+        "compat-command-alias-uses-console-not-gui",
+        "declared CLI command aliases (e.g. python3) fall back to the console binary, not the GUI launcher (#515)",
+        "crates/neodesk-compat/src/pkgmgr.rs",
+        "                .or_else(|| cli_fallback.clone())\n"
+        "                .unwrap_or_else(|| primary_exe.to_path_buf());",
+        "                .unwrap_or_else(|| {\n"
+        "                    let _ = &cli_fallback;\n"
+        "                    primary_exe.to_path_buf()\n"
+        "                });",
+        (
+            CARGO,
+            "test",
+            "-p",
+            "neodesk-compat",
+            "--locked",
+            "--lib",
+            "pkgmgr::primary_launcher_selection_tests",
+        ),
+        r"declared_command_aliases_resolve_to_console_binary_not_gui_launcher",
+    ),
 ]
 
 

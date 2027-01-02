@@ -791,26 +791,64 @@ pub fn infer_installer_type_from_url(url: &str) -> &'static str {
     }
 }
 
-/// Split a Windows command-line switch string (respecting `"..."` and `'...'` quoting) into argv tokens.
+/// Split a Windows command-line string following `CommandLineToArgvW` quoting rules.
+///
+/// Only double quotes (`"`) delimit quoted spans, and backslashes act as escapes only when
+/// immediately preceding `"`; apostrophes (`'`) and other backslashes remain literal characters.
 #[must_use]
 pub fn split_windows_args(raw: &str) -> Vec<String> {
     let mut args = Vec::new();
     let mut cur = String::new();
-    let mut quote: Option<char> = None;
+    let mut in_arg = false;
+    let mut in_quotes = false;
+    let mut chars = raw.chars().peekable();
 
-    for ch in raw.chars() {
-        match quote {
-            Some(q) if ch == q => quote = None,
-            None if ch == '"' || ch == '\'' => quote = Some(ch),
-            None if ch.is_ascii_whitespace() => {
-                if !cur.is_empty() {
-                    args.push(std::mem::take(&mut cur));
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\\' => {
+                let mut slashes = 1_usize;
+                while chars.peek() == Some(&'\\') {
+                    chars.next();
+                    slashes += 1;
+                }
+                if chars.peek() == Some(&'"') {
+                    in_arg = true;
+                    for _ in 0..(slashes / 2) {
+                        cur.push('\\');
+                    }
+                    if slashes % 2 == 1 {
+                        chars.next();
+                        cur.push('"');
+                    }
+                } else {
+                    in_arg = true;
+                    for _ in 0..slashes {
+                        cur.push('\\');
+                    }
                 }
             }
-            Some(_) | None => cur.push(ch),
+            '"' => {
+                in_arg = true;
+                if in_quotes && chars.peek() == Some(&'"') {
+                    chars.next();
+                    cur.push('"');
+                } else {
+                    in_quotes = !in_quotes;
+                }
+            }
+            c if !in_quotes && c.is_ascii_whitespace() => {
+                if in_arg {
+                    args.push(std::mem::take(&mut cur));
+                    in_arg = false;
+                }
+            }
+            c => {
+                in_arg = true;
+                cur.push(c);
+            }
         }
     }
-    if !cur.is_empty() {
+    if in_arg {
         args.push(cur);
     }
     args
@@ -1458,6 +1496,14 @@ Installers:
     fn splits_windows_args_preserving_quotes() {
         let args = split_windows_args(r#"/VERYSILENT /DIR="C:\Program Files\My App" /NORESTART"#);
         assert_eq!(args, vec!["/VERYSILENT", "/DIR=C:\\Program Files\\My App", "/NORESTART"]);
+
+        // Windows CommandLineToArgvW treats apostrophes as literal characters, never quotes.
+        let apostrophe = split_windows_args(r"--profile C:\Users\O'Brien\profile --new-window");
+        assert_eq!(apostrophe, vec!["--profile", r"C:\Users\O'Brien\profile", "--new-window"]);
+
+        // Backslashes escape only immediately before double quotes; doubled quotes inside quotes are literal.
+        let escaped = split_windows_args(r#"/DIR="C:\Users\O'Brien\App\\" /MSG="say \"hi\"" "a""b""#);
+        assert_eq!(escaped, vec![r"/DIR=C:\Users\O'Brien\App\", r#"/MSG=say "hi""#, r#"a"b"#]);
     }
 
     #[test]
