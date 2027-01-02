@@ -48,10 +48,12 @@ use smithay::wayland::seat::WaylandFocus;
 use smithay::wayland::shell::wlr_layer::{KeyboardInteractivity, Layer};
 use smithay::wayland::socket::ListeningSocketSource;
 
+use crate::capture_render::CaptureOutputElement;
 use crate::cursor::CursorThemeCache;
 use crate::drm;
 use crate::handlers::focus_at;
 use crate::ipc;
+use crate::night_light::ScreenTint;
 use crate::smooth_scroll::Turn;
 use crate::state::{ClientState, NeoDeskComp};
 use crate::{BackendKind, CompConfig};
@@ -1481,8 +1483,8 @@ fn handle_tablet_button<B: InputBackend>(state: &mut NeoDeskComp, event: &B::Tab
     state.needs_redraw = true;
 }
 
-/// Draw `output` into the nested desktop's own window: the same picture as a screenshot of it, without the pointer,
-/// which the host's desktop draws.
+/// Draw `output` into the nested desktop's own window: the same picture as a screenshot of it, with Night Light and
+/// without the pointer, which the host's desktop draws.
 fn render_nested_frame(
     backend: &mut winit::WinitGraphicsBackend<GlesRenderer>,
     state: &mut NeoDeskComp,
@@ -1511,9 +1513,10 @@ fn render_nested_frame(
     // an upright output.
     let scale = output.current_scale().fractional_scale();
     let mut tracker = OutputDamageTracker::new(size, scale, Transform::Flipped180);
+    let tint = ScreenTint::default().over(state, output).map(CaptureOutputElement::Tint);
     if state.is_locked() {
         // Atomic lock screen guarantee: nothing but the lock screen is drawn while locked, no window and no panel.
-        let elements: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
+        let locked: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
             state.lock_surfaces.get(&output.name()).map_or_default(|ls| {
                 smithay::backend::renderer::element::surface::render_elements_from_surface_tree(
                     renderer,
@@ -1524,10 +1527,11 @@ fn render_nested_frame(
                     smithay::backend::renderer::element::Kind::Unspecified,
                 )
             });
+        let elements: Vec<_> = tint.into_iter().chain(locked.into_iter().map(CaptureOutputElement::Surface)).collect();
         let _ = tracker.render_output(renderer, &mut framebuffer, 0, &elements, Color32F::from(LOCKED_BLACK_RGBA));
     } else {
         let clear = Color32F::from(state.effects.backdrop_rgba);
-        let (elements, _) = crate::capture_render::build_capture_output_elements(
+        let (mut elements, _) = crate::capture_render::build_capture_output_elements(
             state,
             output,
             renderer,
@@ -1536,6 +1540,7 @@ fn render_nested_frame(
             false,
             None,
         );
+        elements.splice(0..0, tint);
         let _ = tracker.render_output(renderer, &mut framebuffer, 0, &elements, clear);
     }
     drop(framebuffer);
