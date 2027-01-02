@@ -42,3 +42,4 @@ pub mod timers;
 pub mod tray_prefs;
 pub mod udisks;
 pub mod updates;
+pub mod wine_session;
