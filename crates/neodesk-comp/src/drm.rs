@@ -1516,6 +1516,12 @@ enum Signal {
 }
 
 impl ActiveCrtc {
+    /// The screen was given a frame (`true`), or nothing is on its way there anymore.
+    fn set_waiting_vblank(&mut self, waiting: bool) {
+        self.waiting_vblank = waiting;
+        crate::held_pictures::frame_under_way(&self.output, waiting);
+    }
+
     /// Stop the signal to the monitor. The last frame must have arrived (`waiting_vblank`).
     fn turn_off(&mut self) {
         self.pending_redraw = false;
@@ -1941,7 +1947,7 @@ impl DrmRuntime {
                         {
                             let _ = active.drm_output.frame_submitted();
                             active.pending_buffers.clear();
-                            active.waiting_vblank = false;
+                            active.set_waiting_vblank(false);
                             active.vblank_submitted_at = None;
                             active.vblank_timeouts = 0;
                             let vrr = active.vrr_desired.unwrap_or(false);
@@ -1969,7 +1975,7 @@ impl DrmRuntime {
                             for active in gpu.crtcs.values_mut() {
                                 let _ = active.drm_output.frame_submitted();
                                 active.pending_buffers.clear();
-                                active.waiting_vblank = false;
+                                active.set_waiting_vblank(false);
                                 active.vblank_submitted_at = None;
                                 if let Some(mut fb) = active.pending_presentation.take() {
                                     fb.discarded();
@@ -2168,7 +2174,7 @@ impl DrmRuntime {
                 Some(Ok(())) => {
                     if let Some(active) = gpu.crtcs.get_mut(&crtc_handle) {
                         active.pending_buffers.clear();
-                        active.waiting_vblank = false;
+                        active.set_waiting_vblank(false);
                         active.vblank_submitted_at = None;
                         active.vblank_timeouts = 0;
                         if let Some(mut fb) = active.pending_presentation.take() {
@@ -2246,7 +2252,7 @@ impl DrmRuntime {
                     }
                     let _ = active.drm_output.frame_submitted();
                     active.pending_buffers.clear();
-                    active.waiting_vblank = false;
+                    active.set_waiting_vblank(false);
                     active.vblank_submitted_at = None;
                     if let Some(mut fb) = active.pending_presentation.take() {
                         fb.discarded();
@@ -2404,7 +2410,7 @@ impl DrmRuntime {
                                 if let Some(mut old_fb) = active.pending_presentation.replace(feedback) {
                                     old_fb.discarded();
                                 }
-                                active.waiting_vblank = true;
+                                active.set_waiting_vblank(true);
                                 active.vblank_submitted_at = Some(std::time::Instant::now());
                                 active.failed_frames = 0;
                             }
@@ -2513,7 +2519,7 @@ impl DrmRuntime {
             // A connector plugged in while paused was never lit: give it a fresh chance now.
             gpu.failed_connectors.clear();
             for active in gpu.crtcs.values_mut() {
-                active.waiting_vblank = false;
+                active.set_waiting_vblank(false);
                 active.signal = Signal::On;
                 active.gamma_generation = u64::MAX;
                 active.vblank_submitted_at = None;
@@ -3112,6 +3118,7 @@ pub fn run_drm(config: &CompConfig) -> Result<(), String> {
                 export_env_pairs(&[("DISPLAY", disp.clone())]);
             }
         }
+        state.take_held_pictures();
         if !state.windows.is_empty() || !state.lock_surfaces.is_empty() {
             state.space.refresh();
             state.popups.cleanup();
