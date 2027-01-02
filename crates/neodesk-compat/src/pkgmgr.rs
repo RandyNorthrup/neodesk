@@ -4734,6 +4734,14 @@ mod primary_launcher_selection_tests {
 
     #[test]
     fn atomic_msix_update_preserves_settings_and_rolls_back_on_corrupt_archive() {
+        struct KillOnDrop(std::process::Child);
+        impl Drop for KillOnDrop {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+
         let td = tempfile::tempdir().expect("tempdir");
         let pfx = td.path().join("msstore-9testapp00001");
         let settings_file = pfx.join("pfx/drive_c/users/randy/AppData/Local/TestApp/settings.ini");
@@ -4783,16 +4791,26 @@ mod primary_launcher_selection_tests {
         make_msix(&v2_msix, b"VER_2");
 
         // While a process is running in the prefix (`WINEPREFIX=<pfx>/pfx`), updating MUST be refused
-        // with a plain message without touching or moving any installed file.
-        let mut live_proc = Command::new("/usr/bin/sleep")
-            .arg("30")
-            .env("WINEPREFIX", pfx.join("pfx"))
-            .spawn()
-            .expect("spawn dummy prefix process");
+        // with a plain message without touching or moving any installed file. Wait for the child to
+        // print "ready" after `execve` so `/proc/<pid>/environ` is populated before probing.
+        let mut live_proc = KillOnDrop(
+            Command::new("/bin/sh")
+                .args(["-c", "echo ready; exec /usr/bin/sleep 30"])
+                .env("WINEPREFIX", pfx.join("pfx"))
+                .stdout(Stdio::piped())
+                .spawn()
+                .expect("spawn dummy prefix process"),
+        );
+        let mut ready = String::new();
+        std::io::BufRead::read_line(
+            &mut std::io::BufReader::new(live_proc.0.stdout.take().expect("piped stdout")),
+            &mut ready,
+        )
+        .expect("wait for execve");
+        assert_eq!(ready.trim(), "ready");
         let running_err = install_local_msix_into_prefix(&v2_msix, &pfx, "msstore-9testapp00001", "TestApp")
             .expect_err("running app must refuse update");
-        let _ = live_proc.kill();
-        let _ = live_proc.wait();
+        drop(live_proc);
         assert_eq!(running_err, "Close TestApp to update it");
         assert!(fs::read(&s1.executable).expect("v1 untouched while running").ends_with(b"VER_1"));
 
