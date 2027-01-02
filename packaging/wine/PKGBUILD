@@ -318,10 +318,12 @@ PY
 		132-win32u-window-metrics.patch \
 		133-comdlg32-native-file-dialog.patch \
 		134-user32-message-boxes.patch \
+		135-win32-mixed-scale-monitor-mapping.patch \
 		136-win32u-release-follows-press.patch \
 		137-user32-wineboot-end-session-block-reason.patch \
 		138-winewayland-no-older-configure.patch \
-		140-winebus-ends-on-sigterm.patch; do
+		140-winebus-ends-on-sigterm.patch \
+		141-winewayland-tray-icon-waits.patch; do
 		if [ -f "$patch_dir/$p" ]; then
 			msg2 "Applying NeoDesk patch $p"
 			patch --batch -Np1 -i "$patch_dir/$p"

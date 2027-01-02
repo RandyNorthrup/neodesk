@@ -92,6 +92,9 @@ impl XwmHandler for NeoDeskComp {
     fn new_override_redirect_window(&mut self, _xwm: XwmId, _window: X11Surface) {}
 
     fn map_window_request(&mut self, _xwm: XwmId, surface: X11Surface) {
+        if self.x11_tray.as_ref().is_some_and(|tray| tray.owns_window(surface.window_id())) {
+            return;
+        }
         let _ = surface.set_mapped(true);
         let work_area = self.usable_work_area();
         let current = surface.last_configure();
@@ -105,6 +108,9 @@ impl XwmHandler for NeoDeskComp {
     }
 
     fn mapped_override_redirect_window(&mut self, _xwm: XwmId, surface: X11Surface) {
+        if self.x11_tray.as_ref().is_some_and(|tray| tray.owns_window(surface.window_id())) {
+            return;
+        }
         let loc = without_shadow(&surface, surface.last_configure()).loc;
         let window = Window::new_x11_window(surface);
         // A menu stays above the windows, whatever happens to them while it is open, and its app stays active.

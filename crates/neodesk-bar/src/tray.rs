@@ -31,6 +31,7 @@ use zbus::{Connection, OwnedObjectPath, OwnedVariant, Structure, Variant};
 
 use crate::dbus::{self, Subscription};
 use crate::flyouts::frame;
+use crate::icons::{Glyph, StatusIcon};
 use crate::traymenu::{self, Entry, Hooks, Icon, Mark, Toggle, TrayMenu};
 
 const WATCHER: &str = "org.kde.StatusNotifierWatcher";
@@ -1300,6 +1301,12 @@ fn add_search_path(display: &gdk::Display, folder: &str) {
     }
 }
 
+/// The drawer's chevron: where its icons go with the next click. The drawer comes before its button, so that is the
+/// left when it is closed, and the right where the bar runs from right to left.
+fn drawer_chevron(open: bool, direction: gtk4::TextDirection) -> Glyph {
+    Glyph::Chevron { right: open != (direction == gtk4::TextDirection::Rtl) }
+}
+
 /// A bar's row of pinned tray icons plus an inline horizontal sliding chevron drawer (`H251` / `H252` / `H268`).
 ///
 /// Layout inside `tray_box` (left-to-right, sitting just to the left of Bluetooth):
@@ -1311,7 +1318,7 @@ struct TrayView {
     overflow_revealer: gtk4::Revealer,
     overflow_box: gtk4::Box,
     overflow_btn: gtk4::Button,
-    overflow_chevron: gtk4::Image,
+    overflow_chevron: StatusIcon,
     icons: RefCell<IndexMap<String, Rc<TrayIcon>>>,
     hidden_icons: RefCell<IndexMap<String, Rc<TrayIcon>>>,
 }
@@ -1331,13 +1338,13 @@ impl TrayView {
             .reveal_child(false)
             .valign(gtk4::Align::Center)
             .build();
-        let overflow_chevron = gtk4::Image::builder().icon_name("go-previous-symbolic").pixel_size(13).build();
+        let overflow_chevron = StatusIcon::new();
+        overflow_chevron.set_halign(gtk4::Align::Center);
         let overflow_btn = gtk4::Button::builder()
             .child(&overflow_chevron)
             .css_classes(["tray-overflow-btn"])
             .valign(gtk4::Align::Center)
             .focusable(false)
-            .tooltip_text("Show hidden tray icons")
             .build();
         overflow_btn.update_property(&[gtk4::accessible::Property::Label("Hidden background tray icons")]);
 
@@ -1362,6 +1369,7 @@ impl TrayView {
             icons: RefCell::new(IndexMap::new()),
             hidden_icons: RefCell::new(IndexMap::new()),
         });
+        view.set_overflow_open(false);
         let weak = Rc::downgrade(&view);
         overflow_btn.connect_clicked(move |_| {
             if let Some(view) = weak.upgrade() {
@@ -1373,12 +1381,11 @@ impl TrayView {
 
     fn set_overflow_open(&self, open: bool) {
         self.overflow_revealer.set_reveal_child(open);
+        self.overflow_chevron.set_glyph(drawer_chevron(open, self.overflow_btn.direction()));
         if open {
-            self.overflow_chevron.set_icon_name(Some("go-next-symbolic"));
             self.overflow_btn.add_css_class("open");
             self.overflow_btn.set_tooltip_text(Some("Hide tray icons"));
         } else {
-            self.overflow_chevron.set_icon_name(Some("go-previous-symbolic"));
             self.overflow_btn.remove_css_class("open");
             self.overflow_btn.set_tooltip_text(Some("Show hidden tray icons"));
         }
@@ -1837,6 +1844,15 @@ mod tests {
     fn pixmap(size: i32) -> Pixmap {
         let len = usize::try_from(size * size * 4).unwrap();
         Pixmap { width: size, height: size, data: glib::Bytes::from_owned(vec![0_u8; len]) }
+    }
+
+    #[test]
+    fn the_drawers_chevron_points_where_its_icons_go() {
+        use gtk4::TextDirection::{Ltr, Rtl};
+        assert_eq!(drawer_chevron(false, Ltr), Glyph::Chevron { right: false });
+        assert_eq!(drawer_chevron(true, Ltr), Glyph::Chevron { right: true });
+        assert_eq!(drawer_chevron(false, Rtl), Glyph::Chevron { right: true });
+        assert_eq!(drawer_chevron(true, Rtl), Glyph::Chevron { right: false });
     }
 
     #[test]

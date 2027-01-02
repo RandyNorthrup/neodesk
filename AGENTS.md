@@ -2,7 +2,8 @@
 
 Lightweight guidelines for working on this repository. Tool-specific files (`CLAUDE.md`, editor rule files) point here.
 
-Revision: 7 (2026-12-28).
+Revision: 8 (2027-01-01).
+- 7 → 8 (2027-01-01): Added "Work in other projects" per owner ("I want credit for every upstream contribute", "make sure that it never happens again").
 - 6 → 7 (2026-12-28): Added mandatory QA/QC & truthfulness rules per owner: (1) only claim `done`/`verified`/`fixed` for behavior actually run and observed working with linked proof; (2) independent two-agent QA/QC sign-off before ticking `[x]` in `TRACKER.md` or closing an issue; (3) an error message (`unknown flag`, D-Bus error, usage exit) is never a pass; (4) one app = one entry (deduplicate language/locale variants); (5) scope every check honestly (`opens a window` != `works`); (6) replacing a runtime immediately expires results from the replaced runtime; (7) never write sweeping absolutes (`100%`, `zero`, `all`, `every`) without the exact enumerated list/scope; (8) derive public counts in `README.md`/wiki/site from data files via CI-enforced scripts and never inflate public numbers.
 - 5 → 6 (2026-12-28): Added permanent standing owner rule: zero fakes, zero fake/hardcoded stand-in data, zero trick workarounds, zero TODOs/FIXMEs, and zero partially completed features anywhere in the OS (UI input placeholder text like search hints is fine; everything else must be genuinely implemented, certified, and fully finished with no exceptions).
 - 4 → 5 (2026-12-12): Added mandatory owner rules: immediately log every user request into `TRACKER.md` with zero exceptions, build every feature completely into NeoDesk OS (including packaging/ISO/installers/runtime provisioning — never half-built stubs or "go install X yourself"), and never mark any item done without real end-to-end verification.
@@ -22,6 +23,29 @@ Revision: 7 (2026-12-28).
   6. **Runtime replacement expires old results:** When a runtime is replaced (e.g., Waydroid → Android Translation Layer), all compatibility entries recorded under the replaced runtime expire and must be retired until re-tested on the new runtime.
   7. **No unbacked absolutes:** Never write `"100%"`, `"zero"`, `"all"`, or `"every"` in docs, tracker entries, or reports without stating the exact enumerated list or scope measured.
   8. **Script-derived public numbers:** Counts in `README.md`, `docs/wiki/`, and the compatibility site must match the underlying data files via a CI-checked script; never manually raise or inflate any public number.
+
+## Work in other projects
+
+NeoDesk gives fixes to the projects it is built on, and the owner gets the credit for each of them.
+
+- **Never invent an address.** NeoDesk has no domain: `neodesk.dev` and `neodesk.org` belong to strangers. `From:`, `Signed-off-by:` and `Co-authored-by:` lines use the address in `git config user.email`, which GitHub connects to the owner's account; no other one counts as theirs. Make patch files with `git format-patch`, don't type their header. `tests/unit/test_upstreams.py` checks the patches.
+- **A fix goes out as a pull request** with the owner as the author of its commit, not as a diff in an issue: GitHub's contributor list counts commit authors and `Co-authored-by:` lines, and nothing else. Follow the project's own rules.
+- **Read what a project says about AI before the first post there, every time.** What the rules said on 2027-01-01:
+
+  | Project | Code written with AI | Text written by AI (issues, pull requests, comments, commit messages) |
+  |---|---|---|
+  | Neutron, LinDobe | allowed, tested in the real app | allowed; say so |
+  | zbus | nothing said | nothing said |
+  | GTK, gtk-rs | allowed: small, understood, disclosed, no trailer that names a tool | no answers to reviewers |
+  | Darling | allowed, the author can explain it | no answers to a maintainer's question |
+  | Smithay | advised against, marked in the commit message | none |
+  | Mesa | allowed: `Generated-by: LLM` or `Assisted-by: LLM`, no model names | none, code comments included |
+  | DXVK, vkd3d-proton | disclosed in the description | none: an agent may not open issues or pull requests |
+  | WineHQ | not accepted | not accepted |
+
+  Where AI text isn't wanted, an agent prepares and tests the code and explains it to the owner. The owner writes the text and submits it. An agent does not write it in the owner's name.
+- **When a project takes a fix into a commit of its own,** ask for `Co-authored-by: Randy Northrup <122551425+RandyNorthrup@users.noreply.github.com>` in the same conversation, before it is merged. Look afterwards whether the owner is in the project's contributor list.
+- **Answer whoever answers us.** The issue "Upstream projects: versions, changes and answers" (`.github/workflows/upstreams.yml`) shows every day who waits, which versions are new and which changes are worth taking early.
 
 ## Resource limits (keep the machine alive)
 

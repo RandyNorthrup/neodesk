@@ -2008,7 +2008,7 @@ def run_appimage_recipe(
     ok, err = download_file(url, ai_path, max_mb=max_mb, timeout=45)
     if not ok:
         return False, err, recipe
-    os.chmod(ai_path, 0o755)
+    os.chmod(ai_path, 0o700)
     jtmp = job_dir / "tmp"
     jtmp.mkdir(parents=True, exist_ok=True)
     env = comp.env(allow_x11=True)
@@ -2027,7 +2027,7 @@ def run_appimage_recipe(
     apprun = job_dir / "squashfs-root" / "AppRun"
     if ext_r.returncode != 0 or not apprun.is_file():
         return False, "appimage_extract_failed", recipe
-    os.chmod(apprun, 0o755)
+    os.chmod(apprun, 0o700)
     shot = job_dir / "shot.png"
     ok, code, proof = verify_gui_process(
         comp, [str(apprun), "--no-sandbox"], env, apprun.parent, shot, timeout_secs=12.0

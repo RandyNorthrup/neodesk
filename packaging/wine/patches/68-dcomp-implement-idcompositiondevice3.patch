@@ -1,4 +1,4 @@
-From: NeoDesk OS <dev@neodesk.local>
+From: Randy Northrup <randy.northrup@gmail.com>
 Subject: [PATCH] dcomp: expose IDCompositionDevice3 on composition_device for Chromium/Electron
 
 Modern Chromium (>= 120) and Electron (>= 28) GPU processes gate their

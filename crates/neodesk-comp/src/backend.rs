@@ -41,7 +41,7 @@ use smithay::reexports::calloop::generic::Generic;
 use smithay::reexports::calloop::{EventLoop, Interest, Mode, PostAction};
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::reexports::wayland_server::{Display, Resource};
-use smithay::utils::{Clock, Logical, Monotonic, Point, Rectangle, SERIAL_COUNTER, Transform};
+use smithay::utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Transform};
 use smithay::wayland::compositor::with_states;
 use smithay::wayland::pointer_constraints::{PointerConstraint, with_pointer_constraint};
 use smithay::wayland::seat::WaylandFocus;
@@ -266,40 +266,10 @@ pub(crate) fn software_renderer() -> Option<GlesRenderer> {
 }
 
 fn send_headless_frames(state: &mut NeoDeskComp) {
-    let time = state.start_time.elapsed();
-    let now: smithay::wayland::commit_timing::Timestamp = Clock::<Monotonic>::new().now().into();
-    let no_throttle = Some(Duration::ZERO);
-    let mut barrier_released = false;
-    for output in state.outputs.iter().filter(|o| !state.protocols.is_output_powered_off(&o.name())) {
-        for window in state.space.elements() {
-            if let Some(surf) = window.wl_surface()
-                && NeoDeskComp::release_surface_frame_barriers(&surf, now)
-            {
-                barrier_released = true;
-            }
-            window.send_frame(output, time, no_throttle, |_, _| Some(output.clone()));
-        }
-        if state.send_background_frames(output, time) | state.send_drag_picture_frame(output, time) {
-            barrier_released = true;
-        }
-        let layer_map = layer_map_for_output(output);
-        for layer in layer_map.layers() {
-            if NeoDeskComp::release_surface_frame_barriers(layer.wl_surface(), now) {
-                barrier_released = true;
-            }
-            layer.send_frame(output, time, no_throttle, |_, _| Some(output.clone()));
-        }
-        if let Some(ls) = state.lock_surfaces.get(&output.name()) {
-            if NeoDeskComp::release_surface_frame_barriers(ls.wl_surface(), now) {
-                barrier_released = true;
-            }
-            smithay::desktop::utils::send_frames_surface_tree(ls.wl_surface(), output, time, no_throttle, |_, _| {
-                Some(output.clone())
-            });
-        }
-    }
-    if barrier_released {
-        state.needs_redraw = true;
+    let lit: Vec<Output> =
+        state.outputs.iter().filter(|o| !state.protocols.is_output_powered_off(&o.name())).cloned().collect();
+    for output in lit {
+        state.send_output_frames(&output);
     }
 }
 
@@ -416,6 +386,7 @@ pub fn run_headless(config: &CompConfig) -> Result<(), String> {
             let elapsed = last_frame.elapsed();
             if elapsed >= crate::FRAME_INTERVAL {
                 state.look_under_pointer();
+                state.watch_unseen_windows();
                 state.needs_redraw = false;
                 last_frame = std::time::Instant::now();
                 send_headless_frames(&mut state);
@@ -576,6 +547,7 @@ pub fn run_nested(config: &CompConfig) -> Result<(), String> {
             || !state.protocols.pending_screencopies.is_empty()
         {
             state.look_under_pointer();
+            state.watch_unseen_windows();
             render_nested_frame(&mut backend, &mut state, &output, blur_shaders.as_ref(), &mut cursor_cache);
             state.needs_redraw = false;
         }
@@ -722,6 +694,9 @@ const KEYBOARD_LAYER_NAMESPACE: &str = "neodesk-osk";
 
 /// Return all mapped layer surfaces on `target` ordered strictly front-to-back (topmost first).
 ///
+/// The panel that was opened last is in front, not the one that was created last: the dock exists from the start of
+/// the session (`#471`).
+///
 /// On `Layer::Overlay`, `neodesk-polkit` always precedes every other overlay so an authentication
 /// modal opened from Settings (which is itself a full-screen `Layer::Overlay`) is guaranteed to
 /// render on top, receive clicks, and keep exclusive keyboard focus even while Settings repaints.
@@ -731,8 +706,13 @@ pub(crate) fn ordered_layers_front_to_back(
     target: Layer,
 ) -> Vec<&smithay::desktop::LayerSurface> {
     let mut ordered: Vec<&smithay::desktop::LayerSurface> = map.layers_on(target).rev().collect();
-    ordered.sort_by_key(|layer| layer_rank(target, layer));
+    ordered.sort_by_cached_key(|layer| layer_order(target, layer));
     ordered
+}
+
+/// Where `layer` is among the surfaces on `target`; the lowest is in front.
+fn layer_order(target: Layer, layer: &smithay::desktop::LayerSurface) -> (u8, std::cmp::Reverse<u64>) {
+    (layer_rank(target, layer), std::cmp::Reverse(crate::handlers::panel_opened_at(layer)))
 }
 
 /// The rank of `layer` among the surfaces on `target`; the lowest is in front.
@@ -793,24 +773,42 @@ pub(crate) fn layers_around_windows(
 /// Return the single highest-priority mapped (`has_buffer`) layer surface requesting exclusive
 /// keyboard focus across `Layer::Overlay` (with `neodesk-polkit` highest) and `Layer::Top`.
 pub(crate) fn topmost_exclusive_layer(state: &NeoDeskComp) -> Option<WlSurface> {
-    for target in [Layer::Overlay, Layer::Top] {
-        for output in &state.outputs {
+    front_panel(state, |_, wants| wants == KeyboardInteractivity::Exclusive)
+}
+
+/// The part of the desktop that gets the keyboard: the one in front of all that have it to themselves, `opened`, which
+/// the user opened just now, or the one that has it already, like the open dock.
+pub(crate) fn panel_for_the_keyboard(state: &NeoDeskComp, opened: Option<&WlSurface>) -> Option<WlSurface> {
+    let focus = state.seat.get_keyboard().and_then(|keyboard| keyboard.current_focus());
+    let focused = focus.as_ref().and_then(WaylandFocus::wl_surface);
+    let chosen = opened.or(focused.as_deref());
+    front_panel(state, |panel, wants| match wants {
+        KeyboardInteractivity::Exclusive => true,
+        KeyboardInteractivity::OnDemand => chosen == Some(panel),
+        KeyboardInteractivity::None => false,
+    })
+}
+
+/// The panel in front of all others on every screen that the user sees and that `is_meant` is true for. One that a
+/// fullscreen window covers is not seen.
+fn front_panel(state: &NeoDeskComp, is_meant: impl Fn(&WlSurface, KeyboardInteractivity) -> bool) -> Option<WlSurface> {
+    let is_shown = |surface: &WlSurface| {
+        smithay::backend::renderer::utils::with_renderer_surface_state(surface, |s| s.buffer().is_some())
+            .unwrap_or(false)
+    };
+    [Layer::Overlay, Layer::Top].into_iter().find_map(|target| {
+        let in_front_of_windows = |output: &&Output| layers_around_windows_on(state, output).0.contains(&target);
+        let front_of_each_output = state.outputs.iter().filter(in_front_of_windows).filter_map(|output| {
             let map = layer_map_for_output(output);
-            for layer in ordered_layers_front_to_back(&map, target) {
-                if layer.cached_state().keyboard_interactivity != KeyboardInteractivity::Exclusive {
-                    continue;
-                }
-                let surface = layer.wl_surface();
-                let has_buffer =
-                    smithay::backend::renderer::utils::with_renderer_surface_state(surface, |s| s.buffer().is_some())
-                        .unwrap_or(false);
-                if has_buffer {
-                    return Some(surface.clone());
-                }
-            }
-        }
-    }
-    None
+            let layers = ordered_layers_front_to_back(&map, target);
+            let panel = layers.into_iter().find(|layer| {
+                is_meant(layer.wl_surface(), layer.cached_state().keyboard_interactivity)
+                    && is_shown(layer.wl_surface())
+            })?;
+            Some((layer_order(target, panel), panel.wl_surface().clone()))
+        });
+        front_of_each_output.min_by_key(|(order, _)| *order).map(|(_, surface)| surface)
+    })
 }
 
 /// The surface of this part of `layer` under `pos`, and its global origin.
@@ -1543,42 +1541,7 @@ fn render_nested_frame(
     drop(framebuffer);
     let _ = backend.submit(Some(&[damage]));
 
-    let elapsed = Duration::from_millis(u64::from(state.elapsed_ms()));
-    let now: smithay::wayland::commit_timing::Timestamp = Clock::<Monotonic>::new().now().into();
-    let mut barrier_released = false;
-    for window in state.space.elements() {
-        if let Some(surf) = window.wl_surface()
-            && NeoDeskComp::release_surface_frame_barriers(&surf, now)
-        {
-            barrier_released = true;
-        }
-        window.send_frame(output, elapsed, Some(Duration::ZERO), |_, _| Some(output.clone()));
-    }
-    if state.send_background_frames(output, elapsed) | state.send_drag_picture_frame(output, elapsed) {
-        barrier_released = true;
-    }
-    let layer_map = layer_map_for_output(output);
-    for layer in layer_map.layers() {
-        if NeoDeskComp::release_surface_frame_barriers(layer.wl_surface(), now) {
-            barrier_released = true;
-        }
-        layer.send_frame(output, elapsed, Some(Duration::ZERO), |_, _| Some(output.clone()));
-    }
-    if let Some(lock_surface) = state.lock_surfaces.get(&output.name()) {
-        if NeoDeskComp::release_surface_frame_barriers(lock_surface.wl_surface(), now) {
-            barrier_released = true;
-        }
-        smithay::desktop::utils::send_frames_surface_tree(
-            lock_surface.wl_surface(),
-            output,
-            elapsed,
-            Some(Duration::ZERO),
-            |_, _| Some(output.clone()),
-        );
-    }
-    if barrier_released {
-        state.needs_redraw = true;
-    }
+    state.send_output_frames(output);
 }
 
 #[cfg(test)]

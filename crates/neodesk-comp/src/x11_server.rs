@@ -34,6 +34,7 @@ use smithay::xwayland::{X11Surface, X11Wm, XWayland, XWaylandClientData, XWaylan
 use crate::state::NeoDeskComp;
 use crate::x11_active::ActiveForX11;
 use crate::x11_address::X11Address;
+use crate::x11_tray::X11TrayHost;
 
 /// How often a running server is asked who is connected.
 const LOOK_EVERY: Duration = Duration::from_secs(5);
@@ -210,6 +211,14 @@ fn ready(comp: &mut NeoDeskComp, connection: UnixStream) {
         }
         Err(err) => crate::log_line(&format!("X11 apps are not told of native windows: {err}")),
     }
+    match X11TrayHost::start(&display) {
+        Ok(tray) => {
+            comp.x11_tray = Some(tray);
+            comp.sync_xwayland_client_scale();
+            comp.sync_x11_tray_work_areas();
+        }
+        Err(err) => crate::log_line(&format!("X11 programs have no place for their tray icons: {err}")),
+    }
     comp.tell_x11_apps_who_is_active();
     if let Some(server) = &mut comp.x11.server {
         server.ready = true;
@@ -257,6 +266,7 @@ fn clean_up(comp: &mut NeoDeskComp) {
         comp.loop_handle.remove(unused);
     }
     comp.x11_active = None;
+    comp.x11_tray = None;
     comp.xwayland_client = None;
     comp.x11_cfg_repeat = None;
     comp.close_dead_x11_windows();

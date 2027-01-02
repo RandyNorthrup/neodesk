@@ -80,7 +80,6 @@ popover.neodesk-tray-menu separator { min-height: 1px; margin: 0; background-col
 button.tray-overflow-btn { background: transparent; border: none; box-shadow: none; outline: none;
   color: #2b1a1e; border-radius: 6px; min-width: 20px; min-height: 20px; padding: 1px 4px; margin: 0; }
 button.tray-overflow-btn:hover, button.tray-overflow-btn.open { background: rgba(43, 26, 30, 0.28); color: #ffffff; }
-button.tray-overflow-btn image { color: inherit; }
 .tray-overflow-drawer {
   background: rgba(43, 26, 30, 0.20);
   border: 1px solid rgba(43, 26, 30, 0.28);

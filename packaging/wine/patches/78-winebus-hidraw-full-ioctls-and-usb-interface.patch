@@ -1,4 +1,4 @@
-From: Randy Northrup <randy@neodesk.org>
+From: Randy Northrup <randy.northrup@gmail.com>
 Subject: [PATCH 78] winebus.sys: implement IOCTL_HID_GET_INPUT_REPORT, HIDIOCSOUTPUT, safe feature buffers & USB bInterfaceNumber
 
 Add HIDIOCGINPUT support for IOCTL_HID_GET_INPUT_REPORT, route

@@ -16,7 +16,7 @@ use gtk4::subclass::prelude::*;
 
 use neodesk_services::notifications::StateSnapshot;
 
-use crate::text::{BatteryState, BluetoothState, Link, NetworkState, Power, VolumeState};
+use crate::text::{BatteryKind, BatterySnapshot, BluetoothState, Link, NetworkState, VolumeState};
 
 /// At or below this charge the battery's fill turns red (and it is not charging).
 pub const LOW_PERCENT: i64 = 20;
@@ -30,6 +30,8 @@ const RED: (f64, f64, f64) = (0.773, 0.157, 0.157);
 const HEIGHT: f64 = 12.0;
 /// Strokes.
 const STROKE: f64 = 1.2;
+/// The chevron's stroke: heavier than an icon's, since two short lines are all there is of it.
+const CHEVRON_STROKE: f64 = 1.5;
 /// The clear gap knocked out around a shape drawn over another (a bolt over the fill, a slash over the speaker).
 const HALO: f64 = 1.2;
 const FULL: i64 = 100;
@@ -84,6 +86,12 @@ pub enum Glyph {
         /// Whether Do Not Disturb is active (dimmed bell with a slash).
         dnd: bool,
     },
+    /// The chevron of the button for hidden tray icons. It says where the drawer moves; an icon theme's "back" and
+    /// "forward" mean another thing, and some themes draw them as arrows with a shaft (#480).
+    Chevron {
+        /// Whether it points to the right (else to the left).
+        right: bool,
+    },
 }
 
 impl Glyph {
@@ -97,6 +105,7 @@ impl Glyph {
             Glyph::Wifi { .. } | Glyph::Wired { .. } | Glyph::Offline => 17.0,
             Glyph::Bluetooth { .. } => 11.0,
             Glyph::Notifications { .. } => 13.0,
+            Glyph::Chevron { .. } => 7.0,
         };
         (width, if width > 0.0 { HEIGHT } else { 0.0 })
     }
@@ -135,7 +144,18 @@ pub fn draw(cr: &cairo::Context, glyph: Glyph, color: Rgba) -> Result<(), cairo:
         Glyph::Wired { vpn } => wired(cr, color, vpn),
         Glyph::Bluetooth { on, connected } => draw_bluetooth(cr, color, on, connected),
         Glyph::Notifications { unread, dnd } => draw_notifications(cr, color, unread, dnd),
+        Glyph::Chevron { right } => draw_chevron(cr, color, right),
     }
+}
+
+fn draw_chevron(cr: &cairo::Context, color: Rgba, right: bool) -> Result<(), cairo::Error> {
+    let (tip, ends) = if right { (5.5, 1.5) } else { (1.5, 5.5) };
+    set(cr, color, 1.0);
+    cr.set_line_width(CHEVRON_STROKE);
+    cr.move_to(ends, 2.0);
+    cr.line_to(tip, 6.0);
+    cr.line_to(ends, 10.0);
+    cr.stroke()
 }
 
 fn draw_notifications(cr: &cairo::Context, color: Rgba, unread: bool, dnd: bool) -> Result<(), cairo::Error> {
@@ -503,24 +523,32 @@ pub struct Shown {
 
 /// The battery item: "85%" and the battery (hidden without a battery).
 #[must_use]
-pub fn battery(state: Option<&BatteryState>) -> Shown {
+pub fn battery(state: Option<&BatterySnapshot>) -> Shown {
     let Some(state) = state else { return Shown::default() };
-    let charging = state.power == Power::Charging;
-    let plugged = matches!(state.power, Power::Full | Power::Plugged | Power::NotCharging);
-    let how = if charging {
-        "charging"
-    } else if plugged {
-        "plugged in"
-    } else if state.capacity <= LOW_PERCENT {
-        "on battery, low"
-    } else {
-        "on battery"
+    let capacity = i64::from(state.whole_percent());
+    let charging = state.kind == BatteryKind::Charging;
+    let plugged = !charging
+        && (state.plugged_in == Some(true)
+            || (state.plugged_in.is_none() && matches!(state.kind, BatteryKind::Full | BatteryKind::NotCharging)));
+    let status = state.status_text();
+    let mut chars = status.chars();
+    let mut how = match chars.next() {
+        Some(first) => {
+            let mut out = String::with_capacity(status.len());
+            out.extend(first.to_lowercase());
+            out.push_str(chars.as_str());
+            out
+        }
+        None => String::new(),
     };
+    if !charging && !plugged && capacity <= LOW_PERCENT {
+        how.push_str(", low");
+    }
     Shown {
-        glyph: Glyph::Battery { percent: state.capacity, charging, plugged },
-        percent: format!("{}%", state.capacity),
+        glyph: Glyph::Battery { percent: capacity, charging, plugged },
+        percent: format!("{capacity}%"),
         dim_percent: false,
-        spoken: format!("Battery {} %, {how}", state.capacity),
+        spoken: format!("Battery {capacity} %, {how}"),
     }
 }
 
@@ -620,18 +648,78 @@ pub fn notifications_tooltip(state: Option<&StateSnapshot>) -> String {
 mod tests {
     use super::*;
 
-    fn charge(capacity: i64, power: Power) -> BatteryState {
-        BatteryState { capacity, power, hours: 0.0 }
+    /// The first and last column with ink in each of the glyph's rows.
+    fn rows(glyph: Glyph) -> Vec<Option<(usize, usize)>> {
+        const ALPHA: usize = 3; // a pixel's fourth byte
+        const INKED: u8 = 100;
+        let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 7, 12).unwrap();
+        draw(&cairo::Context::new(&surface).unwrap(), glyph, (0.0, 0.0, 0.0, 1.0)).unwrap();
+        let stride = usize::try_from(surface.stride()).unwrap();
+        let data = surface.data().unwrap();
+        data.chunks(stride)
+            .map(|row| {
+                let inked = |x: &usize| row[x * 4 + ALPHA] >= INKED;
+                Some(((0..7).find(inked)?, (0..7).rfind(inked)?))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_chevron_is_two_lines_that_meet_where_it_points() {
+        let left = rows(Glyph::Chevron { right: false });
+        let right = rows(Glyph::Chevron { right: true });
+        assert!(left[2].unwrap().0 >= 4 && left[9].unwrap().0 >= 4, "its ends are on the right: {left:?}");
+        assert!(
+            left[5].unwrap().1 <= 3 && left[6].unwrap().1 <= 3,
+            "its tip is on the left, without a shaft: {left:?}"
+        );
+        let mirrored: Vec<_> = right.iter().map(|row| row.map(|(first, last)| (6 - last, 6 - first))).collect();
+        assert_eq!(left, mirrored, "both are the same mark");
+    }
+
+    fn charge(
+        capacity: f64,
+        kind: BatteryKind,
+        plugged_in: Option<bool>,
+        seconds_left: Option<f64>,
+    ) -> BatterySnapshot {
+        BatterySnapshot {
+            percentage: capacity,
+            kind,
+            plugged_in,
+            seconds_left,
+            power_watts: None,
+            health_percent: None,
+            charge_cycles: None,
+        }
     }
 
     #[test]
     fn the_battery_shows_its_charge_left_of_the_icon_and_says_its_state() {
-        let shown = battery(Some(&charge(85, Power::Charging)));
+        let shown = battery(Some(&charge(85.0, BatteryKind::Charging, Some(true), None)));
         assert_eq!(shown.percent, "85%");
         assert_eq!(shown.glyph, Glyph::Battery { percent: 85, charging: true, plugged: false });
         assert_eq!(shown.spoken, "Battery 85 %, charging");
-        assert_eq!(battery(Some(&charge(100, Power::Full))).spoken, "Battery 100 %, plugged in");
-        assert_eq!(battery(Some(&charge(20, Power::Discharging))).spoken, "Battery 20 %, on battery, low");
+        assert_eq!(
+            battery(Some(&charge(100.0, BatteryKind::Full, Some(true), None))).spoken,
+            "Battery 100 %, plugged in, fully charged"
+        );
+        assert_eq!(
+            battery(Some(&charge(80.0, BatteryKind::NotCharging, Some(true), None))).spoken,
+            "Battery 80 %, plugged in, not charging"
+        );
+        assert_eq!(
+            battery(Some(&charge(50.0, BatteryKind::Discharging, Some(true), None))).spoken,
+            "Battery 50 %, plugged in, but still using the battery"
+        );
+        assert_eq!(
+            battery(Some(&charge(99.0, BatteryKind::Charging, Some(true), Some(30.0)))).spoken,
+            "Battery 99 %, charging, almost full"
+        );
+        assert_eq!(
+            battery(Some(&charge(20.0, BatteryKind::Discharging, Some(false), None))).spoken,
+            "Battery 20 %, on battery, low"
+        );
         assert_eq!(battery(None).glyph, Glyph::None); // no battery: the item is hidden, as Waybar's
     }
 

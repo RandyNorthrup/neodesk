@@ -55,6 +55,7 @@ use wayland_protocols::ext::session_lock::v1::client::{
     ext_session_lock_manager_v1, ext_session_lock_surface_v1, ext_session_lock_v1,
 };
 use wayland_protocols::wp::alpha_modifier::v1::client::{wp_alpha_modifier_surface_v1, wp_alpha_modifier_v1};
+use wayland_protocols::wp::commit_timing::v1::client::{wp_commit_timer_v1, wp_commit_timing_manager_v1};
 use wayland_protocols::wp::fifo::v1::client::{wp_fifo_manager_v1, wp_fifo_v1};
 use wayland_protocols::wp::fractional_scale::v1::client::{wp_fractional_scale_manager_v1, wp_fractional_scale_v1};
 use wayland_protocols::wp::idle_inhibit::zv1::client::{
@@ -281,6 +282,10 @@ struct ProtoClient {
     dialogs: Option<xdg_wm_dialog_v1::XdgWmDialogV1>,
     lock_mgr: Option<ext_session_lock_manager_v1::ExtSessionLockManagerV1>,
     fifo_mgr: Option<wp_fifo_manager_v1::WpFifoManagerV1>,
+    timing_mgr: Option<wp_commit_timing_manager_v1::WpCommitTimingManagerV1>,
+    power_mgr: Option<ZwlrOutputPowerManagerV1>,
+    /// Frame callbacks that were answered: that many pictures were shown.
+    pictures_shown: usize,
     alpha_mgr: Option<wp_alpha_modifier_v1::WpAlphaModifierV1>,
     security_ctx_mgr: Option<wp_security_context_manager_v1::WpSecurityContextManagerV1>,
     system_bell: Option<xdg_system_bell_v1::XdgSystemBellV1>,
@@ -347,6 +352,8 @@ impl Dispatch<wl_registry::WlRegistry, ()> for ProtoClient {
                 "xdg_wm_dialog_v1" => state.dialogs = Some(registry.bind(name, 1, qh, ())),
                 "ext_session_lock_manager_v1" => state.lock_mgr = Some(registry.bind(name, 1, qh, ())),
                 "wp_fifo_manager_v1" => state.fifo_mgr = Some(registry.bind(name, 1, qh, ())),
+                "wp_commit_timing_manager_v1" => state.timing_mgr = Some(registry.bind(name, 1, qh, ())),
+                "zwlr_output_power_manager_v1" => state.power_mgr = Some(registry.bind(name, 1, qh, ())),
                 "wp_alpha_modifier_v1" => state.alpha_mgr = Some(registry.bind(name, 1, qh, ())),
                 "wp_security_context_manager_v1" => state.security_ctx_mgr = Some(registry.bind(name, 1, qh, ())),
                 "xdg_system_bell_v1" => state.system_bell = Some(registry.bind(name, 1, qh, ())),
@@ -385,6 +392,93 @@ impl Dispatch<wp_fifo_v1::WpFifoV1, ()> for ProtoClient {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
+    }
+}
+
+impl Dispatch<ZwlrOutputPowerManagerV1, ()> for ProtoClient {
+    fn event(
+        _: &mut Self,
+        _: &ZwlrOutputPowerManagerV1,
+        _: <ZwlrOutputPowerManagerV1 as Proxy>::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<ZwlrOutputPowerV1, ()> for ProtoClient {
+    fn event(
+        _: &mut Self,
+        _: &ZwlrOutputPowerV1,
+        _: zwlr_output_power_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<wp_commit_timing_manager_v1::WpCommitTimingManagerV1, ()> for ProtoClient {
+    fn event(
+        _: &mut Self,
+        _: &wp_commit_timing_manager_v1::WpCommitTimingManagerV1,
+        _: wp_commit_timing_manager_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<wp_commit_timer_v1::WpCommitTimerV1, ()> for ProtoClient {
+    fn event(
+        _: &mut Self,
+        _: &wp_commit_timer_v1::WpCommitTimerV1,
+        _: wp_commit_timer_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<xdg_positioner::XdgPositioner, ()> for ProtoClient {
+    fn event(
+        _: &mut Self,
+        _: &xdg_positioner::XdgPositioner,
+        _: xdg_positioner::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<xdg_popup::XdgPopup, ()> for ProtoClient {
+    fn event(
+        _: &mut Self,
+        _: &xdg_popup::XdgPopup,
+        _: xdg_popup::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<wl_callback::WlCallback, ()> for ProtoClient {
+    fn event(
+        state: &mut Self,
+        _: &wl_callback::WlCallback,
+        event: wl_callback::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_callback::Event::Done { .. } = event {
+            state.pictures_shown += 1;
+        }
     }
 }
 
@@ -3802,6 +3896,7 @@ struct MenuApp {
 }
 
 type Menu = (wl_surface::WlSurface, xdg_surface::XdgSurface, xdg_popup::XdgPopup);
+type Panel = (wl_surface::WlSurface, zwlr_layer_surface_v1::ZwlrLayerSurfaceV1);
 
 /// What a menu belongs to.
 #[derive(Clone, Copy)]
@@ -3916,15 +4011,28 @@ impl MenuApp {
     /// Show a panel of one color that covers `anchor`'s edges, and reserves `reserved` pixels there.
     fn panel(
         &mut self,
+        place: (zwlr_layer_shell_v1::Layer, &str),
+        anchor: zwlr_layer_surface_v1::Anchor,
+        size: ((i32, i32), i32),
+        bgra: [u8; 4],
+    ) -> Result<Panel, Box<dyn Error>> {
+        self.panel_on(None, place, anchor, size, bgra)
+    }
+
+    /// [`Self::panel`] on one of the monitors.
+    fn panel_on(
+        &mut self,
+        monitor: Option<usize>,
         (place, namespace): (zwlr_layer_shell_v1::Layer, &str),
         anchor: zwlr_layer_surface_v1::Anchor,
         (size, reserved): ((i32, i32), i32),
         bgra: [u8; 4],
-    ) -> Result<(wl_surface::WlSurface, zwlr_layer_surface_v1::ZwlrLayerSurfaceV1), Box<dyn Error>> {
+    ) -> Result<Panel, Box<dyn Error>> {
         let qh = self.queue.handle();
         let surface = self.state.compositor.as_ref().ok_or("no wl_compositor")?.create_surface(&qh, ());
         let shell = self.state.layer_shell.as_ref().ok_or("no layer shell")?;
-        let layer = shell.get_layer_surface(&surface, None, place, namespace.to_owned(), &qh, ());
+        let output = monitor.map(|number| &self.state.outputs[number]);
+        let layer = shell.get_layer_surface(&surface, output, place, namespace.to_owned(), &qh, ());
         layer.set_size(u32::try_from(size.0)?, u32::try_from(size.1)?);
         layer.set_anchor(anchor);
         layer.set_exclusive_zone(reserved);
@@ -3932,6 +4040,21 @@ impl MenuApp {
         self.queue.roundtrip(&mut self.state)?;
         self.show(&surface, size, bgra)?;
         Ok((surface, layer))
+    }
+
+    /// Move a panel to `layer` and let it ask for the keyboard with `keys`.
+    fn ask_for_keys(
+        &mut self,
+        (surface, panel): &Panel,
+        layer: zwlr_layer_shell_v1::Layer,
+        keys: zwlr_layer_surface_v1::KeyboardInteractivity,
+    ) -> TestResult {
+        panel.set_layer(layer);
+        panel.set_keyboard_interactivity(keys);
+        surface.commit();
+        self.queue.roundtrip(&mut self.state)?;
+        self.queue.roundtrip(&mut self.state)?;
+        Ok(())
     }
 
     fn click(&mut self, (x, y): (i32, i32)) -> TestResult {
@@ -4516,6 +4639,135 @@ fn a_panel_on_the_screen_that_opens_gets_the_keyboard_until_it_closes_or_the_use
     ask(&mut app, overlay, on_demand)?;
     assert_eq!(app.state.keyboard_focus, window, "a panel that stays open doesn't take it again with its next picture");
     client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}
+
+/// The dock is there from the start of the session and Settings is not, so the dock opened behind Settings (#471).
+#[test]
+fn the_panel_that_opens_last_is_in_front_and_has_the_keyboard() -> TestResult {
+    use zwlr_layer_surface_v1::{Anchor, KeyboardInteractivity as Keys};
+
+    const DOCK: [u8; 4] = [255, 255, 255, 255];
+    const SETTINGS: [u8; 4] = [240, 40, 20, 255];
+    const ON_DOCK: (i32, i32) = (640, 750);
+    let tmp = tempfile::tempdir()?;
+    let runtime = tmp.path().join("run");
+    let name = "wayland-neodesk-panel-order";
+    let (mut guard, control, _) = spawn_headless_with(
+        &runtime,
+        &tmp.path().join("config"),
+        &tmp.path().join("state"),
+        name,
+        "1",
+        &["--output", "1280x800@1"],
+    )?;
+    let socket = runtime.join(name);
+    let mut app = MenuApp::open(&socket, "App", (1280, 700), [90, 90, 90, 255])?;
+    let keyboard = app.state.seat.as_ref().ok_or("no wl_seat")?.get_keyboard(&app.queue.handle(), ());
+    app.state.keyboard = Some(keyboard);
+    let color_of_dock = || -> Result<[u8; 4], Box<dyn Error>> {
+        thread::sleep(Duration::from_millis(60));
+        let shot = screencopy_blocking(&socket, "HEADLESS-1", None, false)?;
+        let at = usize::try_from((ON_DOCK.1 * i32::try_from(shot.width)? + ON_DOCK.0) * 4)?;
+        Ok([shot.pixels[at], shot.pixels[at + 1], shot.pixels[at + 2], shot.pixels[at + 3]])
+    };
+    let (top, overlay) = (zwlr_layer_shell_v1::Layer::Top, zwlr_layer_shell_v1::Layer::Overlay);
+    let (small, large) = (((400, 100), 0), ((1280, 800), -1));
+    let docks = [0, 1].map(|monitor| app.panel_on(Some(monitor), (top, "dock"), Anchor::Bottom, small, DOCK));
+    let [dock, other_dock] = docks;
+    let (dock, other_dock) = (dock?, other_dock?);
+    let settings = app.panel_on(Some(0), (overlay, "neodesk-settings"), Anchor::empty(), large, SETTINGS)?;
+    app.ask_for_keys(&settings, overlay, Keys::Exclusive)?;
+    assert_eq!(app.state.keyboard_focus, Some(settings.0.id()));
+    assert_eq!(color_of_dock()?, SETTINGS, "Settings covers the resting dock");
+
+    app.ask_for_keys(&dock, overlay, Keys::OnDemand)?;
+    assert_eq!(app.state.keyboard_focus, Some(dock.0.id()), "the open dock has the keyboard");
+    assert_eq!(color_of_dock()?, DOCK, "and is in front");
+    app.click(ON_DOCK)?;
+    assert_eq!(app.state.last_pointer_surface, Some(dock.0.id()), "where it gets the clicks");
+    app.show(&settings.0, large.0, SETTINGS)?;
+    app.queue.roundtrip(&mut app.state)?;
+    assert_eq!(app.state.keyboard_focus, Some(dock.0.id()), "a picture of Settings doesn't take the keyboard back");
+    assert_eq!(color_of_dock()?, DOCK, "or bring Settings to the front");
+
+    app.ask_for_keys(&dock, top, Keys::None)?;
+    assert_eq!(app.state.keyboard_focus, Some(settings.0.id()), "the dock is closed");
+    assert_eq!(color_of_dock()?, SETTINGS);
+    app.ask_for_keys(&dock, overlay, Keys::Exclusive)?;
+    assert_eq!(app.state.keyboard_focus, Some(dock.0.id()), "all applications, which has the keyboard to itself");
+    app.ask_for_keys(&other_dock, overlay, Keys::Exclusive)?;
+    assert_eq!(app.state.keyboard_focus, Some(other_dock.0.id()), "the one on the other monitor was opened last");
+    app.ask_for_keys(&other_dock, top, Keys::None)?;
+
+    let prompt = app.panel_on(Some(0), (overlay, "neodesk-polkit"), Anchor::Bottom, small, SETTINGS)?;
+    app.ask_for_keys(&prompt, overlay, Keys::Exclusive)?;
+    assert_eq!(app.state.keyboard_focus, Some(prompt.0.id()));
+    app.ask_for_keys(&dock, top, Keys::None)?;
+    app.ask_for_keys(&dock, overlay, Keys::OnDemand)?;
+    assert_eq!(app.state.keyboard_focus, Some(prompt.0.id()), "nothing takes the keyboard from the password prompt");
+    assert_eq!(color_of_dock()?, SETTINGS, "or opens in front of it");
+    prompt.1.destroy();
+    prompt.0.destroy();
+    app.queue.roundtrip(&mut app.state)?;
+    app.queue.roundtrip(&mut app.state)?;
+    assert_eq!(app.state.keyboard_focus, Some(dock.0.id()), "the dock waited for it behind the prompt");
+
+    NeoDeskComp::new(&control).exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}
+
+#[test]
+fn a_panel_under_a_fullscreen_window_does_not_take_its_keyboard() -> TestResult {
+    use zwlr_layer_surface_v1::{Anchor, KeyboardInteractivity as Keys};
+
+    const VIDEO: [u8; 4] = [90, 90, 90, 255];
+    const PANEL: [u8; 4] = [255, 255, 255, 255];
+    let tmp = tempfile::tempdir()?;
+    let runtime = tmp.path().join("run");
+    let name = "wayland-neodesk-covered-panel";
+    let (mut guard, control, _) = spawn_headless_with(
+        &runtime,
+        &tmp.path().join("config"),
+        &tmp.path().join("state"),
+        name,
+        "1",
+        &["--output", "1280x800@1"],
+    )?;
+    let mut app = MenuApp::open(&runtime.join(name), "Video", (600, 700), VIDEO)?;
+    let keyboard = app.state.seat.as_ref().ok_or("no wl_seat")?.get_keyboard(&app.queue.handle(), ());
+    app.state.keyboard = Some(keyboard);
+    let (top, overlay) = (zwlr_layer_shell_v1::Layer::Top, zwlr_layer_shell_v1::Layer::Overlay);
+    let small = ((400, 100), 0);
+    let dock = app.panel_on(Some(0), (top, "dock"), Anchor::Bottom, small, PANEL)?;
+    let surface = app.surface.clone();
+    app.toplevel.set_fullscreen(None);
+    app.show(&surface, (1280, 800), VIDEO)?;
+    app.queue.roundtrip(&mut app.state)?;
+    assert_eq!(app.state.keyboard_focus, Some(surface.id()));
+
+    for keys in [Keys::OnDemand, Keys::None, Keys::Exclusive, Keys::None, Keys::OnDemand] {
+        app.ask_for_keys(&dock, top, keys)?;
+        assert_eq!(app.state.keyboard_focus, Some(surface.id()), "nobody sees the dock that asks with {keys:?}");
+    }
+    app.toplevel.unset_fullscreen();
+    app.show(&surface, (600, 700), VIDEO)?;
+    let launcher = app.panel_on(Some(0), (overlay, "launcher"), Anchor::empty(), small, PANEL)?;
+    app.ask_for_keys(&launcher, overlay, Keys::Exclusive)?;
+    assert_eq!(app.state.keyboard_focus, Some(launcher.0.id()));
+    launcher.1.destroy();
+    launcher.0.destroy();
+    app.queue.roundtrip(&mut app.state)?;
+    app.queue.roundtrip(&mut app.state)?;
+    assert_eq!(app.state.keyboard_focus, Some(surface.id()), "the dock has not waited for the keyboard since then");
+
+    app.ask_for_keys(&dock, top, Keys::None)?;
+    app.ask_for_keys(&dock, top, Keys::OnDemand)?;
+    assert_eq!(app.state.keyboard_focus, Some(dock.0.id()), "the dock is seen again");
+
+    NeoDeskComp::new(&control).exit_session()?;
     assert!(guard.child.wait()?.success());
     Ok(())
 }
@@ -5905,6 +6157,35 @@ impl ProtoClient {
         queue.roundtrip(self)?;
         Ok((surf, xdg, top, f))
     }
+
+    /// Open a menu over the window `parent`.
+    fn open_menu(
+        &mut self,
+        queue: &mut EventQueue<Self>,
+        parent: &xdg_surface::XdgSurface,
+    ) -> Result<(wl_surface::WlSurface, tempfile::NamedTempFile), Box<dyn Error>> {
+        const SIDE: i32 = 40;
+        let qh = queue.handle();
+        let wm = self.xdg_wm_base.as_ref().ok_or("missing xdg_wm_base")?.clone();
+        let place = wm.create_positioner(&qh, ());
+        place.set_size(SIDE, SIDE);
+        place.set_anchor_rect(0, 0, 1, 1);
+        let surface = self.compositor.as_ref().ok_or("missing wl_compositor")?.create_surface(&qh, ());
+        let xdg = wm.get_xdg_surface(&surface, &qh, ());
+        xdg.get_popup(Some(parent), &place, &qh, ());
+        surface.commit();
+        queue.roundtrip(self)?;
+        let file = tempfile::NamedTempFile::new()?;
+        let len = SIDE * SIDE * 4;
+        std::io::Write::write_all(&mut file.as_file(), &vec![0x50; usize::try_from(len)?])?;
+        let shm = self.shm.as_ref().ok_or("missing wl_shm")?;
+        let pool = shm.create_pool(std::os::fd::AsFd::as_fd(file.as_file()), len, &qh, ());
+        let buffer = pool.create_buffer(0, SIDE, SIDE, SIDE * 4, wl_shm::Format::Argb8888, &qh, ());
+        surface.attach(Some(&buffer), 0, 0);
+        surface.commit();
+        queue.roundtrip(self)?;
+        Ok((surface, file))
+    }
 }
 
 #[test]
@@ -6003,6 +6284,139 @@ fn modern_wayland_protocols_advertised_fifo_releases_and_bell_marks_urgent() -> 
     top1.destroy();
     xdg1.destroy();
     surf1.destroy();
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}
+
+/// Wait until `count` pictures were shown, and say how many were. It asks the compositor for nothing but an answer, so
+/// nothing that it sends can set a picture free that waits.
+fn wait_for_pictures(
+    st: &mut ProtoClient,
+    queue: &mut EventQueue<ProtoClient>,
+    count: usize,
+) -> Result<usize, Box<dyn Error>> {
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while st.pictures_shown < count && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(10));
+        queue.roundtrip(st)?;
+    }
+    Ok(st.pictures_shown)
+}
+
+/// Send `count` pictures at once, each one to be shown after the one before, as a Vulkan program with `VSync` does. Say
+/// how many were shown, and how long that took.
+fn send_pictures_ahead(
+    st: &mut ProtoClient,
+    queue: &mut EventQueue<ProtoClient>,
+    surface: &wl_surface::WlSurface,
+    count: usize,
+) -> Result<(usize, Duration), Box<dyn Error>> {
+    let qh = queue.handle();
+    let fifo = st.fifo_mgr.as_ref().ok_or("missing wp_fifo_manager_v1")?.get_fifo(surface, &qh, ());
+    st.pictures_shown = 0;
+    let start = Instant::now();
+    for _ in 0..count {
+        surface.frame(&qh, ());
+        surface.damage_buffer(0, 0, i32::MAX, i32::MAX);
+        fifo.set_barrier();
+        fifo.wait_barrier();
+        surface.commit();
+    }
+    let shown = wait_for_pictures(st, queue, count)?;
+    fifo.destroy();
+    Ok((shown, start.elapsed()))
+}
+
+/// A Vulkan program with `VSync` must go on by itself: in its window and its menus at the pace of the screen, and when
+/// nobody sees it as well, but slowly.
+#[test]
+fn every_picture_that_waits_for_the_one_before_is_shown() -> TestResult {
+    const PICTURES: usize = 6;
+    /// Less than this between two pictures is no pace for a window that nobody sees.
+    const SLOW: Duration = Duration::from_millis(100);
+    let tmp = tempfile::tempdir()?;
+    let (runtime, config_home, state_home) =
+        (tmp.path().join("run"), tmp.path().join("config"), tmp.path().join("state"));
+    let wayland_name = "wayland-neodesk-fifo";
+    let (mut guard, control_sock, _) = spawn_headless(&runtime, &config_home, &state_home, wayland_name, "1")?;
+    let client = NeoDeskComp::new(&control_sock);
+    let conn = Connection::from_socket(UnixStream::connect(runtime.join(wayland_name))?)?;
+    let mut queue = conn.new_event_queue::<ProtoClient>();
+    let qh = queue.handle();
+    let mut st = ProtoClient::default();
+    let _registry = conn.display().get_registry(&qh, ());
+    queue.roundtrip(&mut st)?;
+    let (window, xdg, _toplevel, _file) = st.map_shm_toplevel(&mut queue, "VSync", 0x30)?;
+    let (menu, _menu_file) = st.open_menu(&mut queue, &xdg)?;
+    for (name, surface) in [("window", &window), ("menu", &menu)] {
+        let (shown, _) = send_pictures_ahead(&mut st, &mut queue, surface, PICTURES)?;
+        assert_eq!(shown, PICTURES, "the {name} stopped after {shown} of {PICTURES} pictures");
+    }
+
+    let output = st.output.as_ref().ok_or("missing wl_output")?;
+    let power = st.power_mgr.as_ref().ok_or("missing zwlr_output_power_manager_v1")?.get_output_power(output, &qh, ());
+    let windows = client.windows()?;
+    let on_desktop = windows.first().ok_or("no window")?;
+    for unseen in ["minimized", "on a screen that is off"] {
+        if unseen == "minimized" {
+            client.minimise_window(on_desktop)?;
+        } else {
+            client.restore_window(on_desktop)?;
+            power.set_mode(zwlr_output_power_v1::Mode::Off);
+        }
+        queue.roundtrip(&mut st)?;
+        let (shown, took) = send_pictures_ahead(&mut st, &mut queue, &window, PICTURES)?;
+        assert_eq!(shown, PICTURES, "the window that is {unseen} stopped after {shown} of {PICTURES} pictures");
+        assert!(took > SLOW * u32::try_from(PICTURES - 2)?, "{PICTURES} pictures in {took:?}, and it is {unseen}");
+    }
+
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}
+
+/// A video player can send a picture ahead and say when it is for. It is shown then, not before, and also when nothing
+/// else on the screen changes. A time that makes no sense does no harm.
+#[test]
+fn a_picture_for_a_certain_time_is_shown_at_that_time() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let (runtime, config_home, state_home) =
+        (tmp.path().join("run"), tmp.path().join("config"), tmp.path().join("state"));
+    let wayland_name = "wayland-neodesk-commit-timing";
+    let (mut guard, control_sock, _) = spawn_headless(&runtime, &config_home, &state_home, wayland_name, "1")?;
+    let client = NeoDeskComp::new(&control_sock);
+    let conn = Connection::from_socket(UnixStream::connect(runtime.join(wayland_name))?)?;
+    let mut queue = conn.new_event_queue::<ProtoClient>();
+    let qh = queue.handle();
+    let mut st = ProtoClient::default();
+    let _registry = conn.display().get_registry(&qh, ());
+    queue.roundtrip(&mut st)?;
+    let timing_mgr = st.timing_mgr.as_ref().ok_or("missing wp_commit_timing_manager_v1")?.clone();
+
+    let (window, _xdg, _toplevel, _file) = st.map_shm_toplevel(&mut queue, "Player", 0x30)?;
+    let timer = timing_mgr.get_timer(&window, &qh, ());
+    let clock = smithay::utils::Clock::<smithay::utils::Monotonic>::new();
+    let due = Duration::from(clock.now()) + Duration::from_millis(400);
+    let seconds = due.as_secs();
+    timer.set_timestamp(u32::try_from(seconds >> 32)?, u32::try_from(seconds & 0xffff_ffff)?, due.subsec_nanos());
+    window.frame(&qh, ());
+    window.damage_buffer(0, 0, i32::MAX, i32::MAX);
+    window.commit();
+    let shown = wait_for_pictures(&mut st, &mut queue, 1)?;
+    let at = Duration::from(clock.now());
+    assert_eq!(shown, 1, "the picture for a certain time was never shown");
+    // Without a real screen a picture is shown as soon as it is taken, and that is after the refresh before its time.
+    let refresh = Duration::from_millis(17);
+    assert!(at + refresh >= due, "the picture came {:?} too early", due.saturating_sub(at));
+
+    for (high, nanos) in [(u32::MAX, u32::MAX), (u32::MAX, 0), (i32::MAX.cast_unsigned(), 0), (0, 0)] {
+        timer.set_timestamp(high, u32::MAX, nanos);
+        window.commit();
+        queue.roundtrip(&mut st)?;
+    }
+    assert!(guard.child.try_wait()?.is_none(), "the compositor ended over a time that makes no sense");
+
     client.exit_session()?;
     assert!(guard.child.wait()?.success());
     Ok(())

@@ -1,4 +1,4 @@
-From: Randy Northrup <randy@neodesk.org>
+From: Randy Northrup <randy.northrup@gmail.com>
 Subject: [PATCH 79] hidclass.sys: include &REV_xxxx, &MI_xx, and &Colxx in SPDRP_HARDWAREID
 
 Match real Windows 10/11 hidclass.sys SPDRP_HARDWAREID REG_MULTI_SZ output by

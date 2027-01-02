@@ -24,6 +24,7 @@ certification still proves nothing else changed.
 | Volume | Percentage **left of** the icon ("40%" then a speaker with 0 to 3 waves by level). Muted: the speaker with a slash and the percentage dimmed. |
 | Network | Icon only, the name in the tooltip. Wi-Fi: the macOS fan of arcs filled by signal strength (dim arcs above the strength). Wired: a network icon. VPN connected: a small lock badge. Offline: the empty, dim fan. |
 | Bluetooth | Icon only, device details in the tooltip. On: the Bluetooth rune. A device connected: the rune with a small dot. Off: the rune dimmed. |
+| Hidden tray icons | A chevron that points to where the icons go with the next click: left when they are hidden, right when they are shown (mirrored in right-to-left languages). Never the icon theme's "back" and "forward": some themes draw those as arrows. |
 
 Clicks, flyouts, tooltips and placement stay as they are. Each state is a pixel golden at 1x and 2x in every theme,
 and an accessibility name says the state in words ("Battery 85 %, charging").

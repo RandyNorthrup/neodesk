@@ -2313,14 +2313,14 @@ mod tests {
         assert!(s.mouse_sgr);
         assert_eq!(s.cursor_style, CursorStyle::Bar);
 
-        s.feed(b"\x1b[3;5H\x1b[6n\x1b[38:2::10:20:30m\xE2\x9C\x85 https://neodesk.os/docs");
+        s.feed(b"\x1b[3;5H\x1b[6n\x1b[38:2::10:20:30m\xE2\x9C\x85 https://example.org/docs");
         let replies = s.take_replies();
         assert_eq!(replies, vec![b"\x1b[3;5R".to_vec()]);
         assert_eq!(s.visible_row(2)[4].width, 2);
         assert_eq!(s.visible_row(2)[5].width, 0);
         assert_eq!(s.visible_row(2)[4].attr.fg, Some(Color::new(10, 20, 30)));
-        assert_eq!(s.url_at(2, 10).as_deref(), Some("https://neodesk.os/docs"));
-        assert_eq!(s.search("NEODESK.OS").len(), 1);
+        assert_eq!(s.url_at(2, 10).as_deref(), Some("https://example.org/docs"));
+        assert_eq!(s.search("EXAMPLE.ORG").len(), 1);
     }
 
     #[test]

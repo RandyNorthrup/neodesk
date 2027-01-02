@@ -1017,17 +1017,13 @@ mod tests {
 
     #[test]
     fn unavailable_wineboot_exit_127_or_126_does_not_blame_app_or_wait() {
-        use std::os::unix::fs::PermissionsExt;
-
         let tmp = tempfile::tempdir().expect("tempdir");
         for code in [126, 127] {
             let fake_boot = tmp.path().join(format!("broken-wineboot-{code}"));
-            fs::write(&fake_boot, format!("#!/bin/sh\nexit {code}\n")).unwrap();
-            fs::set_permissions(&fake_boot, fs::Permissions::from_mode(0o755)).unwrap();
+            neodesk_test_program::write_program(&fake_boot, &format!("#!/bin/sh\nexit {code}\n")).unwrap();
 
             let fake_srv = tmp.path().join(format!("ok-srv-{code}"));
-            fs::write(&fake_srv, "#!/bin/sh\nexit 0\n").unwrap();
-            fs::set_permissions(&fake_srv, fs::Permissions::from_mode(0o755)).unwrap();
+            neodesk_test_program::write_program(&fake_srv, "#!/bin/sh\nexit 0\n").unwrap();
 
             let dir = tmp.path().join(format!("pfx-{code}"));
             fs::create_dir_all(&dir).unwrap();
@@ -1054,16 +1050,16 @@ mod tests {
 
     #[test]
     fn drop_does_not_block_caller_thread_while_helper_exits() {
-        use std::os::unix::fs::PermissionsExt;
-
         let tmp = tempfile::tempdir().expect("tempdir");
         let pid_file = tmp.path().join("slow.pid");
         let slow_boot = tmp.path().join("slow-cancel-wineboot");
-        fs::write(&slow_boot, format!("#!/bin/sh\necho $$ > {}\nexec sleep 5\n", pid_file.display())).unwrap();
-        fs::set_permissions(&slow_boot, fs::Permissions::from_mode(0o755)).unwrap();
+        neodesk_test_program::write_program(
+            &slow_boot,
+            &format!("#!/bin/sh\necho $$ > {}\nexec sleep 5\n", pid_file.display()),
+        )
+        .unwrap();
         let fake_srv = tmp.path().join("ok-srv");
-        fs::write(&fake_srv, "#!/bin/sh\nexit 0\n").unwrap();
-        fs::set_permissions(&fake_srv, fs::Permissions::from_mode(0o755)).unwrap();
+        neodesk_test_program::write_program(&fake_srv, "#!/bin/sh\nexit 0\n").unwrap();
 
         let dir = tmp.path().join("pfx-drop");
         fs::create_dir_all(&dir).unwrap();
@@ -1079,11 +1075,14 @@ mod tests {
             Ending::LogOut,
         );
         let wait_start = Instant::now();
-        while !pid_file.exists() {
+        // The file is there, but empty, before the script has written its number.
+        let child_pid: u32 = loop {
+            if let Ok(number) = fs::read_to_string(&pid_file).unwrap_or_default().trim().parse() {
+                break number;
+            }
             assert!(wait_start.elapsed() < Duration::from_secs(3), "slow helper did not start");
             thread::sleep(Duration::from_millis(20));
-        }
-        let child_pid: u32 = fs::read_to_string(&pid_file).unwrap().trim().parse().unwrap();
+        };
         let t0 = Instant::now();
         drop(runner);
         assert!(t0.elapsed() < Duration::from_millis(200), "Drop must not block GTK main thread");
@@ -1100,23 +1099,18 @@ mod tests {
 
     #[test]
     fn runs_multiple_prefixes_in_parallel_and_cancels_hung_wineserver_immediately() {
-        use std::os::unix::fs::PermissionsExt;
-
         let tmp = tempfile::tempdir().expect("tempdir");
         // Fake wineboot that sleeps 0.3s and exits 0; two prefixes in parallel must finish in <0.7s, not 0.6s*2.
         let fake_boot = tmp.path().join("fake-wineboot");
-        fs::write(
-            &fake_boot,
-            "#!/bin/sh\nprintf 'NEODESK_WINE_END:{\"state\":\"waiting\",\"pid\":7,\"name\":\"Sync\",\"reason\":\"Flushing\"}\\n'\nsleep 0.25\nprintf 'NEODESK_WINE_END:{\"state\":\"clear\",\"pid\":7}\\n'\nexit 0\n",
-        )
-        .unwrap();
-        fs::set_permissions(&fake_boot, fs::Permissions::from_mode(0o755)).unwrap();
+        neodesk_test_program::write_program(&fake_boot, "#!/bin/sh\nprintf 'NEODESK_WINE_END:{\"state\":\"waiting\",\"pid\":7,\"name\":\"Sync\",\"reason\":\"Flushing\"}\\n'\nsleep 0.25\nprintf 'NEODESK_WINE_END:{\"state\":\"clear\",\"pid\":7}\\n'\nexit 0\n").unwrap();
 
         let fake_srv = tmp.path().join("fake-wineserver");
         let log_file = tmp.path().join("srv.log");
-        fs::write(&fake_srv, format!("#!/bin/sh\necho \"$WINEPREFIX:$1\" >> {}\nexit 0\n", log_file.display()))
-            .unwrap();
-        fs::set_permissions(&fake_srv, fs::Permissions::from_mode(0o755)).unwrap();
+        neodesk_test_program::write_program(
+            &fake_srv,
+            &format!("#!/bin/sh\necho \"$WINEPREFIX:$1\" >> {}\nexit 0\n", log_file.display()),
+        )
+        .unwrap();
 
         let mk = |name: &str| {
             let dir = tmp.path().join(name);
@@ -1148,8 +1142,11 @@ mod tests {
 
         // A wedged wineserver -w must never block cancel() / Anyway.
         let hung_srv = tmp.path().join("hung-wineserver");
-        fs::write(&hung_srv, "#!/bin/sh\nif [ \"$1\" = \"-w\" ]; then exec sleep 30; fi\nexit 0\n").unwrap();
-        fs::set_permissions(&hung_srv, fs::Permissions::from_mode(0o755)).unwrap();
+        neodesk_test_program::write_program(
+            &hung_srv,
+            "#!/bin/sh\nif [ \"$1\" = \"-w\" ]; then exec sleep 30; fi\nexit 0\n",
+        )
+        .unwrap();
         let hung_pfx = WinePrefix {
             prefix_dir: tmp.path().join("p-hung"),
             wineboot_bin: fake_boot,
@@ -1204,25 +1201,21 @@ mod tests {
 
     #[test]
     fn force_continue_sends_force_command_and_completes_clean_flush() {
-        use std::os::unix::fs::PermissionsExt;
-
         let tmp = tempfile::tempdir().expect("tempdir");
         let cmd_log = tmp.path().join("wineboot.cmd");
         let fake_boot = tmp.path().join("fake-wineboot-blocker");
-        fs::write(
-            &fake_boot,
-            format!(
+        neodesk_test_program::write_program(&fake_boot, &format!(
                 "#!/bin/sh\nprintf 'NEODESK_WINE_END:{{\"state\":\"ready\",\"pid\":0,\"name\":\"\",\"reason\":\"\"}}\\n'\nprintf 'NEODESK_WINE_END:{{\"state\":\"blocked\",\"pid\":9,\"name\":\"Blocker\",\"reason\":\"Hold\"}}\\n'\nread line\necho \"$line\" > {}\nprintf 'NEODESK_WINE_END:{{\"state\":\"clear\",\"pid\":9,\"name\":\"\",\"reason\":\"\"}}\\n'\nexit 0\n",
                 cmd_log.display()
-            ),
-        )
-        .unwrap();
-        fs::set_permissions(&fake_boot, fs::Permissions::from_mode(0o755)).unwrap();
+            )).unwrap();
 
         let fake_srv = tmp.path().join("fake-wineserver");
         let srv_log = tmp.path().join("srv.log");
-        fs::write(&fake_srv, format!("#!/bin/sh\necho \"$1\" >> {}\nexit 0\n", srv_log.display())).unwrap();
-        fs::set_permissions(&fake_srv, fs::Permissions::from_mode(0o755)).unwrap();
+        neodesk_test_program::write_program(
+            &fake_srv,
+            &format!("#!/bin/sh\necho \"$1\" >> {}\nexit 0\n", srv_log.display()),
+        )
+        .unwrap();
 
         let dir = tmp.path().join("p-force");
         fs::create_dir_all(&dir).unwrap();

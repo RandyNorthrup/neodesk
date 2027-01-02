@@ -1,4 +1,4 @@
-From: Randy Northrup <randy@neodesk.org>
+From: Randy Northrup <randy.northrup@gmail.com>
 Subject: [PATCH] server, win32u, wow64win, user32, gdi32: Implement EnableNonClientDpiScaling, InheritWindowMonitor, and D3DKMT process scheduling priority APIs (#349)
 
 Implements the Win32 DPI and D3DKMT process scheduling priority APIs

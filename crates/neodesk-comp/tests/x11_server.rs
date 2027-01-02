@@ -148,6 +148,12 @@ impl Program {
         Ok(self.x11.intern_atom(false, name.as_bytes())?.reply()?.atom)
     }
 
+    /// Whether tray icons have a place to go.
+    fn sees_a_tray(&self) -> bool {
+        let tray = self.atom(&format!("_NET_SYSTEM_TRAY_S{}", self.screen)).unwrap();
+        self.x11.get_selection_owner(tray).unwrap().reply().unwrap().owner != 0
+    }
+
     /// Paste text from the clipboard.
     fn paste(&self) -> Result<String, Box<dyn Error>> {
         let (clipboard, text, place) = (self.atom("CLIPBOARD")?, self.atom("UTF8_STRING")?, self.atom("PASTED")?);
@@ -295,6 +301,7 @@ fn programs_start_again_after_a_crash_of_the_server() -> TestResult {
         let program = session.connect()?;
         program.open_window(round)?;
         until("its window is there", || session.windows() == [round])?;
+        until("there is a place for its tray icon", || program.sees_a_tray())?;
         let [server] = session.servers()[..] else { return Err("there is not one server".into()) };
         kill(Pid::from_raw(server), Signal::SIGKILL)?;
         until("its window is gone", || session.windows().is_empty())?;

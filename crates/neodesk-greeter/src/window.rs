@@ -6,7 +6,6 @@
 //! slide-up on-screen keyboard, understated bottom power pills, and hardware-gated Touch ID / fingerprint detection.
 
 use std::cell::{Cell, RefCell};
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::rc::Rc;
@@ -191,20 +190,7 @@ fn fallback_theme() -> Theme {
 /// Read compact battery percentage & charging state directly from `power_supply` sysfs (matching `neodesk-lock`).
 #[must_use]
 pub fn read_battery_pill(power_supply: &Path) -> Option<String> {
-    let entries = fs::read_dir(power_supply).ok()?;
-    for entry in entries.flatten() {
-        let p = entry.path();
-        let kind = fs::read_to_string(p.join("type")).unwrap_or_default();
-        if kind.trim() != "Battery" {
-            continue;
-        }
-        let cap = fs::read_to_string(p.join("capacity")).ok()?;
-        let pct = cap.trim().parse::<u8>().ok()?;
-        let status = fs::read_to_string(p.join("status")).unwrap_or_default();
-        let bolt = if status.trim() == "Charging" { "\u{26a1} " } else { "" };
-        return Some(format!("{bolt}{pct}%"));
-    }
-    None
+    neodesk_core::battery::read_pill(power_supply)
 }
 
 async fn connect_system_bus() -> zbus::Result<zbus::Connection> {
@@ -1073,6 +1059,8 @@ fn update_clock(clock_lbl: &gtk::Label, date_lbl: &gtk::Label, clock_24h: bool) 
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
 
     #[test]
@@ -1089,6 +1077,15 @@ mod tests {
     #[test]
     fn read_battery_pill_parses_charging_and_discharging() {
         let dir = tempfile::tempdir().expect("tempdir");
+        assert_eq!(read_battery_pill(dir.path()), None);
+
+        // Peripheral mouse battery (scope=Device) must never show as the laptop battery pill.
+        let mouse = dir.path().join("00_mouse");
+        fs::create_dir(&mouse).expect("mkdir");
+        fs::write(mouse.join("type"), "Battery\n").expect("type");
+        fs::write(mouse.join("scope"), "Device\n").expect("scope");
+        fs::write(mouse.join("capacity"), "12\n").expect("cap");
+        fs::write(mouse.join("status"), "Discharging\n").expect("status");
         assert_eq!(read_battery_pill(dir.path()), None);
 
         let bat = dir.path().join("BAT0");

@@ -1,6 +1,8 @@
 # Upstream Mesa Submission Pack (`gitlab.freedesktop.org/mesa/mesa`)
 
-All four Rusticl / Intel `iris` / NIR / `brw` patches in `packaging/mesa/patches/` and the Intel ANV Wayland WSI flicker bug report are verified on bare-metal Intel Gen9.5 (UHD 617) and Gen12 (Iris Xe, RPL-P & TGL GT2) hardware and ready to file upstream on `gitlab.freedesktop.org/mesa/mesa`.
+All four Rusticl / Intel `iris` / NIR / `brw` patches in `packaging/mesa/patches/` and the Intel ANV Wayland WSI flicker bug report are verified on bare-metal Intel Gen9.5 (UHD 617) and Gen12 (Iris Xe, RPL-P & TGL GT2) hardware.
+
+**The owner submits these, not an agent.** [Mesa's rules](https://docs.mesa3d.org/submittingpatches.html) want commit messages, code comments, descriptions and answers in the contributor's own words, allow no submission by an autonomous tool, and require `Generated-by: LLM` on code written with AI. An agent rebases and tests the code and explains it; the texts below are notes, not text to paste. Before that, each patch has to be tested on Mesa's `main`.
 
 ## 1. Four Rusticl / Intel OpenCL Patches (Merge Requests)
 
@@ -9,7 +11,7 @@ Tracked downstream in `le-birnes/LinDobe#164` and `Nico-LaFoucate/neutron-wine#7
 1. **`packaging/mesa/patches/01-iris-tex2d-from-buf-offset.patch`**
    - **Title:** `iris: Honor tex2d_from_buf.offset for sampler views and shader images`
    - **Fix:** Widens `fill_surface_state()` `extra_main_offset` to `uint64_t`, passes `(uint64_t)tex2d_from_buf.offset * cpp` in `iris_create_sampler_view()` and `iris_set_shader_images()`, and records `util_range_add()` on `valid_buffer_range`.
-   - **Proof:** `repro_subbuf_matrix` `0/10` (stock) -> `10/10` PASS on both Intel UHD 617 (Gen9.5, Mesa 26.3.1) and Intel Iris Xe (RPL-P, Gen12, Mesa 26.3.2, independently verified by `@le-birnes`).
+   - **Proof:** `repro_subbuf_matrix` stops at its first case (stock) -> `10/10` PASS on both Intel UHD 617 (Gen9.5, Mesa 26.3.1) and Intel Iris Xe (RPL-P, Gen12, Mesa 26.3.2, independently verified by `@le-birnes`).
 
 2. **`packaging/mesa/patches/02-nir-top-down-constant-pruning-inline.patch`**
    - **Title:** `nir: Inline single-entrypoint non-driver-function shaders top-down with constant pruning`
@@ -48,4 +50,4 @@ Tracked downstream in `Nico-LaFoucate/Neutron#84`.
 - **Root-Cause Isolation:** Setting `vk_wsi_disable_unordered_submits=true` (`drirc` or env) eliminates the flicker 100% (`0/10` frames flickered) with zero measurable regression on Intel Iris Xe:
   - Photoshop 2027 (4K 16-bit GPU filters + 30x WSI presents, interleaved A/B): `2337 ms` (`false`) vs `2297 ms` (`true`).
   - Premiere Pro 2027 `GPUSniffer` + UI map: `4209 ms` / `7298 ms` (`false`) vs `3264 ms` / `7366 ms` (`true`).
-- **Action Once Filed:** Post the `gitlab.freedesktop.org/mesa/mesa/-/issues/<N>` link on `Nico-LaFoucate/Neutron#84` and the MR links on `le-birnes/LinDobe#164`.
+- **Once the owner has filed it:** post the `gitlab.freedesktop.org/mesa/mesa/-/issues/<N>` link on `Nico-LaFoucate/Neutron#84` and the MR links on `le-birnes/LinDobe#164`.

@@ -23,7 +23,7 @@ use neodesk_core::session::Ending;
 use neodesk_core::shortcuts::{Action, Direction, Modifiers, ShortcutSet};
 use smithay::backend::drm::DrmNode;
 use smithay::backend::input::{ButtonState, InputTime, KeyState, TouchSlot};
-use smithay::desktop::utils::{bbox_from_surface_tree, send_frames_surface_tree};
+use smithay::desktop::utils::bbox_from_surface_tree;
 use smithay::desktop::{
     PopupKind, PopupManager, Space, Window, WindowSurfaceType, find_popup_root_surface, get_popup_toplevel_coords,
     layer_map_for_output,
@@ -41,9 +41,9 @@ use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
 use smithay::reexports::wayland_server::backend::{ClientData, ClientId, DisconnectReason, GlobalId};
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::reexports::wayland_server::{DisplayHandle, Resource};
-use smithay::utils::{Clock, IsAlive, Logical, Monotonic, Physical, Point, Rectangle, SERIAL_COUNTER, Size, Transform};
+use smithay::utils::{IsAlive, Logical, Physical, Point, Rectangle, SERIAL_COUNTER, Size, Transform};
 use smithay::wayland::alpha_modifier::{AlphaModifierState, AlphaModifierSurfaceCachedState};
-use smithay::wayland::commit_timing::{CommitTimerBarrierStateUserData, CommitTimingManagerState, Timestamp};
+use smithay::wayland::commit_timing::CommitTimingManagerState;
 use smithay::wayland::compositor::{
     CompositorClientState, CompositorState, TraversalAction, get_parent, get_role, with_states,
     with_surface_tree_downward,
@@ -53,7 +53,7 @@ use smithay::wayland::cursor_shape::CursorShapeManagerState;
 use smithay::wayland::dmabuf::{DmabufGlobal, DmabufState};
 use smithay::wayland::drm_lease::{DrmLease, DrmLeaseBuilder, DrmLeaseRequest, DrmLeaseState, LeaseRejected};
 use smithay::wayland::drm_syncobj::DrmSyncobjState;
-use smithay::wayland::fifo::{FifoBarrierCachedState, FifoManagerState};
+use smithay::wayland::fifo::FifoManagerState;
 use smithay::wayland::fixes::FixesState;
 use smithay::wayland::foreign_toplevel_list::{ForeignToplevelHandle, ForeignToplevelListState};
 use smithay::wayland::fractional_scale::FractionalScaleManagerState;
@@ -933,6 +933,8 @@ pub struct NeoDeskComp {
     pub(crate) x11: crate::x11_server::X11,
     /// Tells X11 apps when a native window is active.
     pub x11_active: Option<crate::x11_active::ActiveForX11>,
+    /// Hosts classic X11 (`_NET_SYSTEM_TRAY_S0` / `XEmbed`) tray icons and publishes them as `StatusNotifierItem`s (`#474`).
+    pub x11_tray: Option<crate::x11_tray::X11TrayHost>,
     /// Tracks repeated identical `HiDPI` `X11` `ConfigureRequest` sizes.
     pub(crate) x11_cfg_repeat: Option<X11CfgRepeat>,
     /// Native compositor Game Mode and hardware VRR state.
@@ -1005,6 +1007,11 @@ pub struct NeoDeskComp {
     pub last_input_was_touch: bool,
     /// When the user last clicked or tapped, or pressed a key outside of the windows. `None` once they type in a window.
     pub asked_at: Option<Instant>,
+    /// How many panels (the dock, Settings, a flyout of the bar) have been opened so far.
+    pub(crate) opened_panels: u64,
+    /// The panel that the user opened behind one that has the keyboard to itself, such as the prompt for a password.
+    /// It gets the keyboard after that one.
+    pub(crate) waiting_panel: Option<WlSurface>,
     /// The user's keymap, while a virtual keyboard types with another one.
     pub own_keymap: Option<crate::virtual_keyboard::OwnKeymap>,
     /// True while `neodesk-comp` automatically raised the On-Screen Keyboard for a touch text-input.
@@ -1045,6 +1052,8 @@ pub struct NeoDeskComp {
     pub dragging: Option<GrabType>,
     /// The picture of what is being dragged, if the app gave one.
     pub drag_picture: Option<DragPicture>,
+    /// What tells the programs about the next frame when no screen does.
+    pub(crate) frame_timers: crate::frames::FrameTimers,
     /// `app_id`s registered as drop-down overlay (scratchpad) windows by a `@scratchpad` shortcut.
     pub scratchpad_apps: HashSet<String>,
     /// Tracks whether any non-modifier key was pressed while Super was held (for lone Super-tap).
@@ -1173,6 +1182,7 @@ impl NeoDeskComp {
             xwayland_display: None,
             x11: crate::x11_server::X11::default(),
             x11_active: None,
+            x11_tray: None,
             x11_cfg_repeat: None,
             game_mode: GameModeStatus { enabled: game_mode_enabled, vrr_active: false },
             gaps,
@@ -1215,6 +1225,8 @@ impl NeoDeskComp {
             touchpad_swipe: None,
             last_input_was_touch: false,
             asked_at: None,
+            opened_panels: 0,
+            waiting_panel: None,
             own_keymap: None,
             osk_auto_shown: false,
             next_window_id: 1,
@@ -1235,6 +1247,7 @@ impl NeoDeskComp {
             active_grab: None,
             dragging: None,
             drag_picture: None,
+            frame_timers: crate::frames::FrameTimers::default(),
             scratchpad_apps: HashSet::new(),
             super_chord_dirty: false,
             shortcuts,
@@ -1655,6 +1668,10 @@ impl NeoDeskComp {
         // Use clean integer client scaling (1.0, 2.0, ...) so X11 geometries round pixel-accurately.
         let x11_scale = max_scale.round().max(1.0);
         let mut scale_changed = false;
+        if let Some(tray) = &self.x11_tray {
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // clamped to 1.0..=4.0
+            tray.set_scale(x11_scale as u32);
+        }
         if let Some(client) = &self.xwayland_client
             && let Some(data) = client.get_data::<smithay::xwayland::XWaylandClientData>()
         {
@@ -1852,19 +1869,6 @@ impl NeoDeskComp {
         let mut bounds = bbox_from_surface_tree(&picture.surface, (0, 0)).to_f64();
         bounds.loc += corner;
         (output.contains(pointer) || output.overlaps(bounds)).then(|| (&picture.surface, corner - output.loc))
-    }
-
-    /// Let the picture of the drag under way draw its next frame, if it is on `output`. True if a barrier it waited
-    /// for (`wp_fifo_v1`, `wp_commit_timing_v1`) was released.
-    #[must_use]
-    pub fn send_drag_picture_frame(&self, output: &Output, time: Duration) -> bool {
-        let shown = self.space.output_geometry(output).and_then(|geo| self.drag_picture_on(geo));
-        let Some((surface, _)) = shown else {
-            return false;
-        };
-        let no_throttle = Some(Duration::ZERO);
-        send_frames_surface_tree(surface, output, time, no_throttle, |_, _| Some(output.clone()));
-        Self::release_surface_frame_barriers(surface, Clock::<Monotonic>::new().now().into())
     }
 
     /// Push each output's fractional scale (and `wl_output` enter for lock surfaces) to every window, layer surface,
@@ -3191,55 +3195,6 @@ impl NeoDeskComp {
         window.send_frame(output, time, Some(Duration::ZERO), |_, _| Some(output.clone()));
     }
 
-    /// Release any queued `wp_fifo_v1` barrier and due `wp_commit_timing_v1` timers on `root`
-    /// and all subsurfaces beneath it. Returns `true` when at least one blocked commit was released
-    /// so the backend schedules a follow-up redraw immediately.
-    #[must_use]
-    pub fn release_surface_frame_barriers(root: &WlSurface, now: Timestamp) -> bool {
-        let mut released = false;
-        with_surface_tree_downward(
-            root,
-            (),
-            |_, _, ()| TraversalAction::DoChildren(()),
-            |_, states, ()| {
-                if let Some(barrier) = states.cached_state.get::<FifoBarrierCachedState>().current().barrier.take() {
-                    barrier.signal();
-                    released = true;
-                }
-                if let Some(timer_cell) = states.data_map.get::<CommitTimerBarrierStateUserData>()
-                    && let Ok(mut timer) = timer_cell.lock()
-                    && timer.signal_until(now)
-                {
-                    released = true;
-                }
-            },
-            |_, _, ()| true,
-        );
-        released
-    }
-
-    /// Gently tick pending `wl_surface.frame` callbacks and release `wp_fifo_v1` / `wp_commit_timing_v1`
-    /// barriers for off-workspace (non-minimised) windows on `output` so background GTK 4 / Wine / Vulkan /
-    /// Electron apps never deadlock waiting on `VSync` while on an inactive workspace (`GE-Proton#1120` class).
-    #[must_use]
-    pub fn send_background_frames(&self, output: &Output, time: Duration) -> bool {
-        let bg_throttle = Some(Duration::from_millis(120));
-        let now: Timestamp = Clock::<Monotonic>::new().now().into();
-        let mut released = false;
-        for managed in &self.windows {
-            if managed.minimised || self.space.elements().any(|w| *w == managed.window) {
-                continue;
-            }
-            if let Some(surface) = managed.window.wl_surface()
-                && Self::release_surface_frame_barriers(&surface, now)
-            {
-                released = true;
-            }
-            managed.window.send_frame(output, time, bg_throttle, |_, _| Some(output.clone()));
-        }
-        released
-    }
-
     /// Deliver a pointer click directly to a window on ANY workspace (active or background) at window-local
     /// logical coordinates `(x, y)` without moving the visible cursor, raising windows, or switching workspaces.
     ///
@@ -4153,8 +4108,11 @@ impl NeoDeskComp {
     /// Whether a part of the desktop, such as the launcher or a prompt for a password, has the keyboard to itself. It
     /// keeps it then: what the user types there must not end up in a window that happens to open.
     fn layer_keeps_keyboard(&mut self) -> bool {
-        let Some(layer) = crate::backend::topmost_exclusive_layer(self) else { return false };
+        if crate::backend::topmost_exclusive_layer(self).is_none() {
+            return false;
+        }
         if !self.is_locked()
+            && let Some(layer) = crate::backend::panel_for_the_keyboard(self, None)
             && let Some(keyboard) = self.seat.get_keyboard()
         {
             keyboard.set_focus(
@@ -4724,8 +4682,30 @@ impl NeoDeskComp {
             self.tile_workspace(&workspace, area, output_rect);
         }
         self.sync_output_scales();
+        self.sync_x11_tray_work_areas();
         self.sync_idle_inhibitors();
         self.needs_redraw = true;
+    }
+
+    /// Push each output's full bounds and usable work area (excluding panels/bars) into the X11
+    /// system tray host so tray menu clicks land flush outside the bar rather than behind it.
+    pub(crate) fn sync_x11_tray_work_areas(&self) {
+        let Some(tray) = &self.x11_tray else {
+            return;
+        };
+        let areas = self
+            .outputs
+            .iter()
+            .filter_map(|output| {
+                let geo = self.space.output_geometry(output)?;
+                let usable = self.usable_area_of(output).unwrap_or(geo);
+                Some(crate::x11_tray::OutputWorkArea {
+                    output: (geo.loc.x, geo.loc.y, geo.size.w, geo.size.h),
+                    usable: (usable.loc.x, usable.loc.y, usable.size.w, usable.size.h),
+                })
+            })
+            .collect();
+        tray.set_work_areas(areas);
     }
 
     /// Clamp `rect` to truly fixed-size client dialog bounds (`min_size == max_size`), letting every

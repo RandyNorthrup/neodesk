@@ -19,8 +19,23 @@ use zbus::{Connection, DynamicType, MatchRule, Message, MessageStream, OwnedVari
 
 use crate::log;
 
+/// What every connection serves from its first moment, so that zbus listens for calls before it reads any message.
+mod listening {
+    // zbus::interface adds undocumented helpers to the interface type.
+    #![allow(missing_docs)] // code the zbus interface macro generates
+
+    pub struct Listening;
+
+    #[zbus::interface(name = "org.neodesk.Listening")]
+    impl Listening {}
+}
+
 /// Connect to the bus at `address` (`zbus::Address::system()` or `session()`), as zbus does, but for a local socket
-/// connected here, from this thread.
+/// connected here, from this thread, and with its object server listening from the start.
+///
+/// zbus starts to listen for calls with the first object that is served, in a task that may have to wait for its
+/// turn behind every signal the program begins to follow. Until then it drops calls without an answer, also those to
+/// a name the program has already taken. With an object served from the start, the connection never has such a gap.
 ///
 /// zbus connects a socket on a `blocking` pool thread, and that pool keeps its thread for good, waking it every
 /// 500 ms to see whether it should end (it never does): the bar would wake twice a second forever. Connecting a local
@@ -44,13 +59,14 @@ pub async fn connect(address: zbus::Result<zbus::Address>) -> zbus::Result<Conne
         },
         _ => None,
     };
-    match stream {
+    let connection = match stream {
         Some(stream) => {
             let stream = stream.map_err(|err| zbus::Error::InputOutput(std::sync::Arc::new(err)))?;
-            zbus::connection::Builder::unix_stream(stream).build().await
+            zbus::connection::Builder::unix_stream(stream)
         }
-        None => zbus::connection::Builder::address(address).build().await,
-    }
+        None => zbus::connection::Builder::address(address),
+    };
+    connection.serve_at("/", listening::Listening).build().await
 }
 
 /// GDBus's prefix of a remote error's message.

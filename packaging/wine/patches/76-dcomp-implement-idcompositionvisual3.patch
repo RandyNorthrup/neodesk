@@ -1,4 +1,4 @@
-From: NeoDesk OS <dev@neodesk.local>
+From: Randy Northrup <randy.northrup@gmail.com>
 Subject: [PATCH] dcomp: implement IDCompositionVisualDebug and IDCompositionVisual3
 
 When a DirectComposition device exposes IDCompositionDevice3, modern

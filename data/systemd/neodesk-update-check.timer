@@ -1,12 +1,12 @@
 [Unit]
 Description=Periodically check for NeoDesk OS, security, and app updates
 ConditionUser=!@system
+PartOf=neodesk-session.target
 
 [Timer]
-OnBootSec=5min
+OnActiveSec=5min
 OnUnitActiveSec=6h
 RandomizedDelaySec=10min
-Persistent=true
 
 [Install]
-WantedBy=timers.target
+WantedBy=neodesk-session.target

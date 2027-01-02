@@ -49,7 +49,8 @@ use wait_timeout::ChildExt as _;
 use crate::cluster::{
     ClusterNodeInfo, ClusterTransport, MAX_CONNS_PER_IP, MAX_RPC_LINE_BYTES, O_NOFOLLOW_FLAG, RpcAuth, RpcRequest,
     RpcResponse, Sha256Hasher, constant_time_eq, hex_hmac_sha256_pub, is_valid_cluster_ip,
-    read_bounded_line_with_deadline, resolve_socket_addr, sha256_hex, try_generate_hex_nonce, write_file_0600_atomic,
+    read_bounded_line_with_deadline, resolve_socket_addr, send_payload, sha256_hex, try_generate_hex_nonce,
+    write_file_0600_atomic,
 };
 
 /// Maximum GGUF size accepted for cluster cache replication (`20 GiB`, aligned with total cache quota).
@@ -2461,11 +2462,8 @@ pub fn rpc_llm_sync_model(endpoint: &str, secret: &str, model_path: &Path, model
             chunk_sha256: chunk_sha,
         };
         write_json_line(&mut stream, &req)?;
-        stream.write_all(chunk).map_err(|err| format!("write model chunk at {offset}: {err}"))?;
-        stream.flush().map_err(|err| format!("flush model chunk at {offset}: {err}"))?;
-
-        let mut reader = BufReader::new(stream);
-        let line = read_bounded_line_with_deadline(&mut reader, MAX_RPC_LINE_BYTES, CACHE_PUT_IO_TIMEOUT)?;
+        let (line, _) = send_payload(stream, chunk, CACHE_PUT_IO_TIMEOUT)
+            .map_err(|err| format!("model chunk at {offset} to {endpoint}: {err}"))?;
         match serde_json::from_str::<RpcResponse>(line.trim()).map_err(|err| format!("parse cache-put ack: {err}"))? {
             RpcResponse::LlmCacheAck { .. } => {}
             RpcResponse::Error { message } => return Err(format!("worker {endpoint} rejected chunk: {message}")),
@@ -4852,18 +4850,35 @@ fn count_sse_data_events(chunk: &[u8]) -> u64 {
     text.lines().filter(|l| l.starts_with("data:") && !l.contains("[DONE]")).count() as u64
 }
 
+#[derive(Deserialize)]
+struct LlamaUsageFields {
+    completion_tokens: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct LlamaTimingsFields {
+    predicted_n: Option<u64>,
+    predicted_per_second: Option<f64>,
+}
+
+#[derive(Deserialize)]
+struct LlamaUsageResponse {
+    usage: Option<LlamaUsageFields>,
+    timings: Option<LlamaTimingsFields>,
+}
+
 /// Extract `(completion_tokens, predicted_per_second)` from a `llama-server` JSON response body.
 #[must_use]
 pub fn extract_usage_and_tok_s(body: &[u8]) -> (u64, Option<f64>) {
-    let Ok(val) = serde_json::from_slice::<serde_json::Value>(body) else {
+    if body.is_empty() || body.len() > MAX_LLM_RESPONSE_BYTES {
+        return (0, None);
+    }
+    let Ok(parsed) = serde_json::from_slice::<LlamaUsageResponse>(body) else {
         return (0, None);
     };
-    let tokens = val
-        .pointer("/usage/completion_tokens")
-        .or_else(|| val.pointer("/timings/predicted_n"))
-        .and_then(serde_json::Value::as_u64)
-        .unwrap_or(0);
-    let tps = val.pointer("/timings/predicted_per_second").and_then(serde_json::Value::as_f64);
+    let timings_n = parsed.timings.as_ref().and_then(|t| t.predicted_n);
+    let tokens = parsed.usage.and_then(|u| u.completion_tokens).or(timings_n).unwrap_or(0);
+    let tps = parsed.timings.and_then(|t| t.predicted_per_second).filter(|v| v.is_finite() && *v >= 0.0);
     (tokens, tps)
 }
 
@@ -6380,5 +6395,21 @@ http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn extract_usage_and_tok_s_validates_typed_fields_and_bounds() {
+        assert_eq!(
+            extract_usage_and_tok_s(br#"{"usage":{"completion_tokens":42},"timings":{"predicted_n":7,"predicted_per_second":18.5},"extra":"ignored"}"#),
+            (42, Some(18.5))
+        );
+        assert_eq!(
+            extract_usage_and_tok_s(br#"{"timings":{"predicted_n":11,"predicted_per_second":9.25}}"#),
+            (11, Some(9.25))
+        );
+        assert_eq!(extract_usage_and_tok_s(br#"{"timings":{"predicted_n":5,"predicted_per_second":-1.0}}"#), (5, None));
+        assert_eq!(extract_usage_and_tok_s(b""), (0, None));
+        assert_eq!(extract_usage_and_tok_s(b"not-json"), (0, None));
+        assert_eq!(extract_usage_and_tok_s(&vec![b' '; MAX_LLM_RESPONSE_BYTES + 1]), (0, None));
     }
 }
