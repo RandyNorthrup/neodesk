@@ -221,7 +221,7 @@ impl NeoDeskComp {
     }
 
     /// The screen that shows `surface`, be it a window, a panel, or a part or a menu of one.
-    fn output_with(&self, surface: &WlSurface) -> Option<&Output> {
+    pub(crate) fn output_with(&self, surface: &WlSurface) -> Option<&Output> {
         let mut root = surface.clone();
         while let Some(parent) = get_parent(&root) {
             root = parent;
