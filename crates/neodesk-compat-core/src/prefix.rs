@@ -8,7 +8,9 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs;
+use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use neodesk_core::paths::{self, XdgDirs};
 use neodesk_core::theme::model as theme_model;
@@ -1623,14 +1625,30 @@ fn collect_files_recursive(root: &Path, ext: &str, max_depth: usize, out: &mut V
     }
 }
 
+/// Whether the file was written, copied, or moved to its place at `since` or later.
+fn arrived_since(path: &Path, since: SystemTime) -> bool {
+    path.metadata().is_ok_and(|meta| {
+        let seconds = u64::try_from(meta.ctime()).unwrap_or_default();
+        let nanos = u32::try_from(meta.ctime_nsec()).unwrap_or_default();
+        SystemTime::UNIX_EPOCH + Duration::new(seconds, nanos) >= since
+    })
+}
+
 /// Scan an isolated prefix's Start Menu & Desktop `.lnk` files (and fall back to `Program Files`
 /// executables) to discover newly installed Windows applications automatically after an installer finishes.
+///
+/// Every app has its own `C:` drive, but the folders of the person in it, such as the desktop, are the real ones and
+/// hold the shortcuts of all other apps as well. From there only a shortcut counts that arrived since `since`, the
+/// start of the installation, and only when its program is on this app's own drive or arrived since then too.
 #[must_use]
-pub fn discover_installed_shortcuts(prefix_path: &Path) -> Vec<DiscoveredShortcut> {
+pub fn discover_installed_shortcuts(prefix_path: &Path, since: SystemTime) -> Vec<DiscoveredShortcut> {
     let drive_c = prefix_path.join("pfx/drive_c");
     if !drive_c.is_dir() {
         return Vec::new();
     }
+
+    let real_drive = drive_c.canonicalize().unwrap_or_else(|_| drive_c.clone());
+    let on_own_drive = |path: &Path| path.canonicalize().is_ok_and(|real| real.starts_with(&real_drive));
 
     let mut lnk_files = Vec::new();
     collect_files_recursive(&drive_c.join("ProgramData/Microsoft/Windows/Start Menu"), "lnk", 5, &mut lnk_files);
@@ -1648,6 +1666,10 @@ pub fn discover_installed_shortcuts(prefix_path: &Path) -> Vec<DiscoveredShortcu
         if stem.is_empty() || is_noise_shortcut_or_exe(&stem.to_ascii_lowercase()) {
             continue;
         }
+        let shared = !on_own_drive(&lnk_path);
+        if shared && !arrived_since(&lnk_path, since) {
+            continue;
+        }
         let Ok(bytes) = fs::read(&lnk_path) else {
             continue;
         };
@@ -1663,6 +1685,9 @@ pub fn discover_installed_shortcuts(prefix_path: &Path) -> Vec<DiscoveredShortcu
         let Some(resolved_exe) = resolve_windows_path_in_drive_c(&drive_c, target) else {
             continue;
         };
+        if shared && !on_own_drive(&resolved_exe) && !arrived_since(&resolved_exe, since) {
+            continue;
+        }
         let exe_name = resolved_exe.file_name().and_then(|n| n.to_str()).unwrap_or("").to_ascii_lowercase();
         if is_noise_shortcut_or_exe(&exe_name) {
             continue;
@@ -2005,7 +2030,7 @@ mod tests {
         let user = std::env::var("USER").unwrap_or_else(|_| "user".to_owned());
         assert!(pfx.join(format!("pfx/drive_c/users/{user}/Documents")).symlink_metadata().is_ok());
 
-        let found = discover_installed_shortcuts(&pfx);
+        let found = discover_installed_shortcuts(&pfx, SystemTime::now());
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].name, "CoolEditor");
         assert!(
@@ -2131,7 +2156,7 @@ mod tests {
         fs::create_dir_all(&ie_dir).unwrap();
         fs::write(ie_dir.join("iexplore.exe"), b"MZ").unwrap();
 
-        let found = discover_installed_shortcuts(&pfx);
+        let found = discover_installed_shortcuts(&pfx, SystemTime::now());
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].name, "Demo Studio");
         assert_eq!(found[0].executable, exe);
@@ -2402,6 +2427,54 @@ mod tests {
         let target_exe = app_dir.join("Tool.exe");
         fs::write(&target_exe, b"MZ").unwrap();
 
+        fs::write(sm_dir.join("Super Tool.lnk"), shortcut_to("C:\\Apps\\Tool.exe")).unwrap();
+        let shortcuts = discover_installed_shortcuts(&pfx, SystemTime::now());
+        assert_eq!(shortcuts.len(), 1);
+        assert_eq!(shortcuts[0].name, "Super Tool");
+        assert_eq!(shortcuts[0].executable, target_exe);
+        assert_eq!(shortcuts[0].args, vec!["--fast"]);
+    }
+
+    #[test]
+    fn shortcuts_of_other_apps_on_the_desktop_are_never_taken_for_the_new_app() {
+        let td = tempfile::tempdir().unwrap();
+        let home = td.path().join("home");
+        let pfx = td.path().join("calculator");
+        let desktop = home.join("Desktop");
+        fs::create_dir_all(desktop.join("Crypt")).unwrap();
+        fs::create_dir_all(home.join("Documents")).unwrap();
+        for folder in ["windows", "Program Files/Calc"] {
+            fs::create_dir_all(pfx.join("pfx/drive_c").join(folder)).unwrap();
+        }
+        sync_user_folder_links(&pfx, &home);
+        let user = std::env::var("USER").unwrap_or_else(|_| "user".to_owned());
+
+        // From days ago: a program in the real desktop folder, and one that every drive has.
+        fs::write(desktop.join("Crypt/cryptsignup.exe"), b"MZ").unwrap();
+        fs::write(pfx.join("pfx/drive_c/windows/notepad.exe"), b"MZ").unwrap();
+        let old = format!("C:\\users\\{user}\\Desktop\\Crypt\\cryptsignup.exe");
+        fs::write(desktop.join("Sign Up.lnk"), shortcut_to(&old)).unwrap();
+        fs::write(desktop.join("Notepad.lnk"), shortcut_to("C:\\windows\\notepad.exe")).unwrap();
+        std::thread::sleep(Duration::from_millis(20)); // file times are a little less precise than the clock
+        let since = SystemTime::now();
+        std::thread::sleep(Duration::from_millis(20));
+        assert_eq!(discover_installed_shortcuts(&pfx, since), []);
+
+        // The installation: one program on the app's drive, one in the documents. Meanwhile another app's shortcut.
+        let calculator = pfx.join("pfx/drive_c/Program Files/Calc/calc.exe");
+        fs::write(&calculator, b"MZ").unwrap();
+        fs::write(home.join("Documents/notes.exe"), b"MZ").unwrap();
+        fs::write(desktop.join("Calculator.lnk"), shortcut_to("C:\\Program Files\\Calc\\calc.exe")).unwrap();
+        let notes = format!("C:\\users\\{user}\\Documents\\notes.exe");
+        fs::write(desktop.join("Notes.lnk"), shortcut_to(&notes)).unwrap();
+        fs::write(desktop.join("Sign Up again.lnk"), shortcut_to(&old)).unwrap();
+        let found: Vec<PathBuf> = discover_installed_shortcuts(&pfx, since).into_iter().map(|s| s.executable).collect();
+        let in_documents = pfx.join(format!("pfx/drive_c/users/{user}/Documents/notes.exe"));
+        assert_eq!(found, [calculator, in_documents]);
+    }
+
+    /// A shortcut file as Windows writes it, with the description "Super Tool" and the argument `--fast`.
+    fn shortcut_to(target: &str) -> Vec<u8> {
         let mut lnk_bytes = vec![0_u8; 76];
         lnk_bytes[0..4].copy_from_slice(&0x4C_u32.to_le_bytes());
         lnk_bytes[4..20].copy_from_slice(&[
@@ -2409,7 +2482,7 @@ mod tests {
         ]);
         // LinkFlags: HasLinkInfo (0x02) | HasName (0x04) | HasWorkingDir (0x10) | HasArguments (0x20) | IsUnicode (0x80)
         lnk_bytes[20..24].copy_from_slice(&(0x02_u32 | 0x04 | 0x10 | 0x20 | 0x80).to_le_bytes());
-        let local_path = b"C:\\Apps\\Tool.exe\0";
+        let local_path = format!("{target}\0");
         let mut info = vec![0_u8; 28 + local_path.len() + 1];
         let link_info_size = u32::try_from(info.len()).unwrap();
         info[0..4].copy_from_slice(&link_info_size.to_le_bytes());
@@ -2418,7 +2491,7 @@ mod tests {
         info[16..20].copy_from_slice(&28_u32.to_le_bytes()); // local base path off
         let suffix_off = u32::try_from(28 + local_path.len()).unwrap();
         info[24..28].copy_from_slice(&suffix_off.to_le_bytes()); // common path suffix off -> "\0"
-        info[28..28 + local_path.len()].copy_from_slice(local_path);
+        info[28..28 + local_path.len()].copy_from_slice(local_path.as_bytes());
         lnk_bytes.extend_from_slice(&info);
         for s in ["Super Tool", "C:\\Apps", "--fast"] {
             let units: Vec<u16> = s.encode_utf16().collect();
@@ -2427,12 +2500,7 @@ mod tests {
                 lnk_bytes.extend_from_slice(&u.to_le_bytes());
             }
         }
-        fs::write(sm_dir.join("Super Tool.lnk"), &lnk_bytes).unwrap();
-        let shortcuts = discover_installed_shortcuts(&pfx);
-        assert_eq!(shortcuts.len(), 1);
-        assert_eq!(shortcuts[0].name, "Super Tool");
-        assert_eq!(shortcuts[0].executable, target_exe);
-        assert_eq!(shortcuts[0].args, vec!["--fast"]);
+        lnk_bytes
     }
 
     #[test]
