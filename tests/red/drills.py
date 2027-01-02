@@ -717,6 +717,23 @@ DRILLS = [
         r"the_answer_of_a_peer_that_reads_nothing_is_heard .*FAILED",
     ),
     Drill(
+        "cluster-worker-says-it-listens-when-it-does",
+        "a cluster worker that says it listens can be reached, also through its control socket (#483)",
+        "crates/neodesk-core/src/cluster.rs",
+        "    let unix_listener = control_sock_path.as_deref().and_then(bind_local_control_socket);\n"
+        "    // Only now: who hears this may use either socket at once (#483).\n"
+        "    if let Some(tx) = on_bound {\n"
+        "        let _ = tx.send(Ok(local_addr));\n"
+        "    }\n",
+        "    if let Some(tx) = on_bound {\n"
+        "        let _ = tx.send(Ok(local_addr));\n"
+        "    }\n"
+        "    std::thread::sleep(Duration::from_millis(50));\n"
+        "    let unix_listener = control_sock_path.as_deref().and_then(bind_local_control_socket);\n",
+        (CARGO, "test", "-p", "neodesk-core", "--locked", "--lib", "cluster::tests::local_control_socket"),
+        r"local_control_socket_revokes_peer_rotates_secret_and_blocks_rejoin .*FAILED",
+    ),
+    Drill(
         "shell-prompt-escape-cancels",
         "AC-NETWORK-1: Escape cancels the native agent prompt's question",
         "crates/neodesk-shell/src/ui/prompt.rs",
