@@ -1,0 +1,67 @@
+From: Randy Northrup <randy.northrup@gmail.com>
+Date: Fri, 1 Jan 2027 12:26:23 -0800
+Subject: [PATCH] winewayland: An older configure is never acknowledged after a
+ newer one.
+
+The first picture of a window can acknowledge the newest configure before the
+message loop has seen it, for windows that draw before they read messages. When
+the compositor sent a second size while the window's own thread still took the
+first one, that picture acknowledged the second, and the thread then
+acknowledged the first. An older serial after a newer one is a protocol error:
+the compositor ends the connection, and the program is gone.
+
+The first picture now waits while an earlier configure is taken. The newest one
+follows through the message loop. An earlier configure that the window has not
+started to take is dropped, as the newer one answers it.
+
+Tested with packaging/wine/tests/windows-answers.py (two-sizes).
+
+diff --git a/dlls/winewayland.drv/wayland_surface.c b/dlls/winewayland.drv/wayland_surface.c
+index 6b2a86a..6524c87 100644
+--- a/dlls/winewayland.drv/wayland_surface.c
++++ b/dlls/winewayland.drv/wayland_surface.c
+@@ -4093,6 +4093,17 @@ static void wayland_surface_reconfigure_client(struct wayland_surface *surface,
+         neutron_client_set_destination(client, 1, 1);
+ }
+ 
++/* The first picture of a window can answer the newest configure before the message loop has seen it, for a window
++ * that draws before it reads messages. Not while the window's own thread still takes an earlier configure: that one
++ * would be acknowledged afterwards, and an older serial after a newer one is a protocol error that ends the program.
++ * The picture then waits for the earlier configure, and the newest follows through the message loop. */
++static BOOL neutron_initial_config_usable(struct wayland_surface *surface, int width, int height)
++{
++    return !surface->current.serial && surface->requested.serial &&
++           !(surface->processing.serial && !surface->processing.processed) &&
++           wayland_surface_config_is_compatible(&surface->requested, width, height, surface->window.state);
++}
++
+ /**********************************************************************
+  *          wayland_surface_reconfigure_xdg
+  *
+@@ -4128,12 +4139,11 @@ static BOOL wayland_surface_reconfigure_xdg(struct wayland_surface *surface,
+     /* If this is the initial configure, and we have a compatible requested
+      * config, use that, in order to draw windows that don't go through the
+      * message loop (e.g., some splash screens). */
+-    else if (!surface->current.serial && surface->requested.serial &&
+-             wayland_surface_config_is_compatible(&surface->requested,
+-                                                  width, height,
+-                                                  window->state))
++    else if (neutron_initial_config_usable(surface, width, height))
+     {
+         surface->current = surface->requested;
++        /* An earlier configure that the window did not take is answered by this newer one. */
++        memset(&surface->processing, 0, sizeof(surface->processing));
+         /* The initial configure is acknowledged here so that the first frame can be shown, but a tile
+          * is a size the window has to take: keep it for wayland_configure_window(), without a second ack. */
+         if ((surface->requested.state & WAYLAND_SURFACE_CONFIG_STATE_TILED) &&
+@@ -4724,9 +4734,7 @@ BOOL wayland_surface_can_reconfigure(struct wayland_surface *surface)
+         if (surface->processing.serial && surface->processing.processed &&
+             wayland_surface_config_is_compatible(&surface->processing, width, height, window->state))
+             return TRUE;
+-        if (!surface->current.serial && surface->requested.serial &&
+-            wayland_surface_config_is_compatible(&surface->requested, width, height, window->state))
+-            return TRUE;
++        if (neutron_initial_config_usable(surface, width, height)) return TRUE;
+         if (!surface->current.serial ||
+             !wayland_surface_config_is_compatible(&surface->current, width, height, window->state))
+             return FALSE;
