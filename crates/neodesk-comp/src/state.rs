@@ -3,7 +3,7 @@
 
 //! Core compositor state, window/workspace management, native shortcuts, and atomic session locking.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::Write;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
@@ -879,6 +879,8 @@ pub struct NeoDeskComp {
     pub xdg_dialog_state: XdgDialogState,
     /// Non-active workspaces currently requesting user attention (flashed in `neodesk-bar`).
     pub urgent_workspaces: HashSet<String>,
+    /// The monitors whose bar and dock a fullscreen window covers, as the desktop was told last.
+    pub(crate) told_covered_panels: BTreeSet<String>,
     /// Whether physical `Shift` is currently held (broadcast to `neodesk-bar` for hover+Shift menu swap).
     pub shift_held: bool,
     /// `wp-presentation-time` frame pacing feedback state.
@@ -1143,6 +1145,7 @@ impl NeoDeskComp {
             xdg_activation_state: XdgActivationState::new::<Self>(&display_handle),
             xdg_dialog_state: XdgDialogState::new::<Self>(&display_handle),
             urgent_workspaces: HashSet::new(),
+            told_covered_panels: BTreeSet::new(),
             shift_held: false,
             presentation_state: PresentationState::new::<Self>(&display_handle, 1),
             dmabuf_state: DmabufState::new(),
@@ -2386,6 +2389,22 @@ impl NeoDeskComp {
             .filter(|m| !m.minimised && m.mapping == SurfaceMappingState::Mapped && m.workspace == *workspace)
             .find(|m| m.fullscreen || !(m.is_auxiliary_tiny() || self.window_is_floating_child(m)))
             .is_some_and(|m| m.fullscreen)
+    }
+
+    /// Tell the desktop of each monitor where that changed ([`Self::panels_are_covered`]). Many things change it: a
+    /// window's first picture, a dialog that closes, a window in front of it, another workspace. So every round of the
+    /// event loop looks.
+    pub(crate) fn tell_covered_panels(&mut self) {
+        let covered: BTreeSet<String> =
+            self.outputs.iter().filter(|output| self.panels_are_covered(output)).map(Output::name).collect();
+        if covered == self.told_covered_panels {
+            return;
+        }
+        let told = std::mem::replace(&mut self.told_covered_panels, covered.clone());
+        for monitor in told.symmetric_difference(&covered) {
+            let covered = covered.contains(monitor);
+            self.emit_event(&Event::PanelsCoveredChanged { monitor: monitor.clone(), covered });
+        }
     }
 
     /// Make the window at `idx` fullscreen or not, and tell its app and the desktop. The caller lays the windows out

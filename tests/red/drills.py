@@ -2774,6 +2774,15 @@ DRILLS = [
         r"a_panel_on_the_screen_that_opens_gets_the_keyboard_until_it_closes_or_the_user_goes_on",
     ),
     Drill(
+        "comp-tells-when-the-panels-are-covered",
+        "the dock's orb stops behind a game that opens fullscreen",
+        "crates/neodesk-comp/src/backend.rs",
+        "            state.flush_expired_pending_tile_locations();\n        }\n        state.tell_covered_panels();\n",
+        "            state.flush_expired_pending_tile_locations();\n        }\n",
+        (CARGO, "test", "-p", "neodesk-comp", "--locked", "--test", "headless_compositor", "the_desktop_hears"),
+        r"the_desktop_hears_when_a_window_that_opens_fullscreen_covers_the_bar",
+    ),
+    Drill(
         "comp-tells-of-a-window-that-goes-fullscreen",
         "the desktop hears at once that a window covers the bar and the dock",
         "crates/neodesk-comp/src/state.rs",

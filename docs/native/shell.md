@@ -424,7 +424,7 @@ before and after 41 captures, which left the anonymous memory within 3.5 MB of w
   a second whenever it can be seen, and draws no frame at all while its output is off (DPMS, idle blanking), the
   session is locked, or a fullscreen window covers the resting dock on its output (the open dock is on the overlay
   layer, over it); it moves on at once when it can be seen again. NeoDesk's compositor says itself which outputs a
-  fullscreen window covers (`panels_covered` in its `monitors` answer, read again after `window_fullscreen_changed`):
+  fullscreen window covers (`panels_covered` in its `monitors` answer, read again after `panels_covered_changed`):
   the same answer that puts the windows of the background, bottom and top layers behind that window. What can be seen is followed from the compositor's
   events, never asked again and again (`neodesk_services::compositor::sight`): each output's power from
   wlr-output-power-management's `mode` events (Hyprland's event socket says nothing of DPMS), the lock from Hyprland's

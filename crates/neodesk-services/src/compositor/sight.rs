@@ -339,7 +339,8 @@ impl Sight {
             | CompEvent::WindowClosed { .. }
             | CompEvent::WorkspaceChanged { .. }
             | CompEvent::ActiveWindowChanged { .. }
-            | CompEvent::WindowFullscreenChanged { .. } => again.poke(),
+            | CompEvent::WindowFullscreenChanged { .. }
+            | CompEvent::PanelsCoveredChanged { .. } => again.poke(),
             CompEvent::GameModeChanged { enabled } => {
                 if let Some(inner) = weak_ev.upgrade()
                     && inner.game_mode.replace(*enabled) != *enabled

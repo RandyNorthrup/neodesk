@@ -2991,6 +2991,7 @@ pub fn run_drm(config: &CompConfig) -> Result<(), String> {
             state.prune_closed_windows();
             state.flush_expired_pending_tile_locations();
         }
+        state.tell_covered_panels();
         let waiting_vblank = {
             let mut rt = runtime.borrow_mut();
             rt.apply_monitor_changes(&mut state);

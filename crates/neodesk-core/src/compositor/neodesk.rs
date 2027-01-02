@@ -565,6 +565,14 @@ pub enum Event {
         /// Whether it is fullscreen now.
         fullscreen: bool,
     },
+    /// A fullscreen window covers the bar and the resting dock of a monitor, or does not anymore
+    /// ([`WireMonitor::panels_covered`]). A window that opens fullscreen covers them from its first picture on.
+    PanelsCoveredChanged {
+        /// Connector name of the monitor.
+        monitor: String,
+        /// Whether they are covered now.
+        covered: bool,
+    },
     /// Keyboard focus moved to another window (or none).
     ActiveWindowChanged {
         /// Focused window handle (`None` when unfocused).

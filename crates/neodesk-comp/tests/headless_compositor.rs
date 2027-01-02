@@ -3813,6 +3813,17 @@ enum MenuOf<'a> {
 
 impl MenuApp {
     fn open(socket: &Path, title: &str, size: (i32, i32), bgra: [u8; 4]) -> Result<Self, Box<dyn Error>> {
+        Self::open_as(socket, title, size, bgra, |_| {})
+    }
+
+    /// Open with what `asks` asks for before the window shows, like a game that starts fullscreen.
+    fn open_as(
+        socket: &Path,
+        title: &str,
+        size: (i32, i32),
+        bgra: [u8; 4],
+        asks: impl FnOnce(&xdg_toplevel::XdgToplevel),
+    ) -> Result<Self, Box<dyn Error>> {
         let conn = Connection::from_socket(UnixStream::connect(socket)?)?;
         let mut queue = conn.new_event_queue::<PointerCoordClient>();
         let qh = queue.handle();
@@ -3825,6 +3836,7 @@ impl MenuApp {
         let toplevel = window.get_toplevel(&qh, ());
         toplevel.set_app_id(format!("org.neodesk.{title}"));
         toplevel.set_title(title.to_owned());
+        asks(&toplevel);
         surface.commit();
         queue.roundtrip(&mut state)?;
         let mut app = Self { state, queue, pointer, surface: surface.clone(), window, toplevel, files: Vec::new() };
@@ -4340,6 +4352,49 @@ fn a_fullscreen_window_covers_the_bar_but_not_what_is_on_the_overlay_layer() -> 
     app.show(&surface, (600, 700), VIDEO)?;
     is_told(false)?;
     assert_eq!((color_at(ON_BAR)?, covered()?), (BAR, false));
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}
+
+/// A game that opens fullscreen covers the bar with its first picture, and nothing told the desktop then: the dock's
+/// orb went on drawing behind it.
+#[test]
+fn the_desktop_hears_when_a_window_that_opens_fullscreen_covers_the_bar() -> TestResult {
+    const GAME: [u8; 4] = [90, 90, 90, 255];
+    let tmp = tempfile::tempdir()?;
+    let runtime = tmp.path().join("run");
+    let name = "wayland-neodesk-game";
+    let (mut guard, control, events) =
+        spawn_headless_with(&runtime, &tmp.path().join("config"), &tmp.path().join("state"), name, "1", &[])?;
+    let socket = runtime.join(name);
+    let client = NeoDeskComp::new(&control);
+    let stream = UnixStream::connect(&events)?;
+    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+    let mut heard = BufReader::new(stream).lines();
+    let mut is_told = |wanted: bool| -> TestResult {
+        loop {
+            let line = heard.next().ok_or("the events ended")??;
+            if let Event::PanelsCoveredChanged { monitor, covered } = serde_json::from_str(&line)? {
+                assert_eq!((monitor.as_str(), covered), ("HEADLESS-1", wanted));
+                break;
+            }
+        }
+        let Reply::Monitors { monitors } = client.send(&Request::Monitors)? else { return Err("no monitors".into()) };
+        assert_eq!(monitors[0].panels_covered, wanted, "the answer says the same as the event");
+        Ok(())
+    };
+    let game = MenuApp::open_as(&socket, "Game", (1280, 800), GAME, |window| window.set_fullscreen(None))?;
+    is_told(true)?;
+    let windows = client.wire_windows()?;
+    let [window] = windows.as_slice() else { return Err("not one window".into()) };
+    for (workspace, covered) in [("2", false), ("1", true)] {
+        let (address, workspace) = (window.address.clone(), workspace.to_owned());
+        assert!(matches!(client.send(&Request::MoveWindowToWorkspace { address, workspace })?, Reply::Ok));
+        is_told(covered)?;
+    }
+    drop(game);
+    is_told(false)?;
     client.exit_session()?;
     assert!(guard.child.wait()?.success());
     Ok(())

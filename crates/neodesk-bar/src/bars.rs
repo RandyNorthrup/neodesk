@@ -365,6 +365,7 @@ impl Bars {
                     | CompEvent::WindowResponding { .. }
                     | CompEvent::WindowSwitching { address: None }
                     | CompEvent::WindowFullscreenChanged { .. }
+                    | CompEvent::PanelsCoveredChanged { .. }
                     | CompEvent::WindowGeometryChanged { .. } => {}
                 }
             }));

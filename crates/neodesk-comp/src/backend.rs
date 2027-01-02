@@ -410,6 +410,7 @@ pub fn run_headless(config: &CompConfig) -> Result<(), String> {
             state.prune_closed_windows();
             state.flush_expired_pending_tile_locations();
         }
+        state.tell_covered_panels();
         let mut frame_wait: Option<Duration> = None;
         if state.needs_redraw || state.has_active_window_transitions() {
             let elapsed = last_frame.elapsed();
@@ -566,6 +567,7 @@ pub fn run_nested(config: &CompConfig) -> Result<(), String> {
         state.space.refresh();
         state.popups.cleanup();
         state.prune_closed_windows();
+        state.tell_covered_panels();
 
         if state.needs_redraw
             || state.has_active_window_transitions()
