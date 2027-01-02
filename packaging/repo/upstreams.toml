@@ -164,13 +164,13 @@ words = []
 [[project]]
 name = "Darling"
 github = "darlinghq/darling"
-loaded = "nothing yet (Mac apps, #185)"
+loaded = "our package, its recipe is not on main yet (#185)"
 versions = '^v(0\.1\.\d{8})$'
 
 [[project]]
 name = "Android Translation Layer"
 gitlab = "gitlab.com/android_translation_layer/android_translation_layer"
-loaded = "nothing yet (Android apps, #204)"
+loaded = "our package, its recipe is not on main yet (#204)"
 words = []
 
 # Where else NeoDesk has reports open: answers there are shown as well as in the GitHub projects above.
