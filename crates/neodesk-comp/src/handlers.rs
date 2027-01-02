@@ -133,6 +133,7 @@ impl CompositorHandler for NeoDeskComp {
 
     fn new_surface(&mut self, surface: &WlSurface) {
         add_pre_commit_hook::<Self, _>(surface, |state, _dh, surface| {
+            state.wake_for_timed_picture(surface);
             let maybe_blocker = with_states(surface, |states| {
                 let has_new_buffer = matches!(
                     states.cached_state.get::<SurfaceAttributes>().pending().buffer,
@@ -153,11 +154,7 @@ impl CompositorHandler for NeoDeskComp {
                     .insert_source(source, move |(), &mut (), comp| {
                         let dh = comp.display_handle.clone();
                         if let Some(client) = surf.client() {
-                            if let Some(data) = client.get_data::<ClientState>() {
-                                data.compositor_state.blocker_cleared(comp, &dh);
-                            } else if let Some(data) = client.get_data::<smithay::xwayland::XWaylandClientData>() {
-                                data.compositor_state.blocker_cleared(comp, &dh);
-                            }
+                            comp.client_compositor_state(&client).blocker_cleared(comp, &dh);
                         }
                         Ok(())
                     })

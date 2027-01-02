@@ -42,7 +42,7 @@ use smithay::reexports::calloop::generic::Generic;
 use smithay::reexports::calloop::{EventLoop, Interest, Mode, PostAction};
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::reexports::wayland_server::{Display, Resource};
-use smithay::utils::{Clock, Logical, Monotonic, Point, Rectangle, SERIAL_COUNTER, Transform};
+use smithay::utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Transform};
 use smithay::wayland::compositor::with_states;
 use smithay::wayland::pointer_constraints::{PointerConstraint, with_pointer_constraint};
 use smithay::wayland::seat::WaylandFocus;
@@ -267,40 +267,10 @@ pub(crate) fn software_renderer() -> Option<GlesRenderer> {
 }
 
 fn send_headless_frames(state: &mut NeoDeskComp) {
-    let time = state.start_time.elapsed();
-    let now: smithay::wayland::commit_timing::Timestamp = Clock::<Monotonic>::new().now().into();
-    let no_throttle = Some(Duration::ZERO);
-    let mut barrier_released = false;
-    for output in state.outputs.iter().filter(|o| !state.protocols.is_output_powered_off(&o.name())) {
-        for window in state.space.elements() {
-            if let Some(surf) = window.wl_surface()
-                && NeoDeskComp::release_surface_frame_barriers(&surf, now)
-            {
-                barrier_released = true;
-            }
-            window.send_frame(output, time, no_throttle, |_, _| Some(output.clone()));
-        }
-        if state.send_background_frames(output, time) | state.send_drag_picture_frame(output, time) {
-            barrier_released = true;
-        }
-        let layer_map = layer_map_for_output(output);
-        for layer in layer_map.layers() {
-            if NeoDeskComp::release_surface_frame_barriers(layer.wl_surface(), now) {
-                barrier_released = true;
-            }
-            layer.send_frame(output, time, no_throttle, |_, _| Some(output.clone()));
-        }
-        if let Some(ls) = state.lock_surfaces.get(&output.name()) {
-            if NeoDeskComp::release_surface_frame_barriers(ls.wl_surface(), now) {
-                barrier_released = true;
-            }
-            smithay::desktop::utils::send_frames_surface_tree(ls.wl_surface(), output, time, no_throttle, |_, _| {
-                Some(output.clone())
-            });
-        }
-    }
-    if barrier_released {
-        state.needs_redraw = true;
+    let lit: Vec<Output> =
+        state.outputs.iter().filter(|o| !state.protocols.is_output_powered_off(&o.name())).cloned().collect();
+    for output in lit {
+        state.send_output_frames(&output);
     }
 }
 
@@ -416,6 +386,7 @@ pub fn run_headless(config: &CompConfig) -> Result<(), String> {
             let elapsed = last_frame.elapsed();
             if elapsed >= crate::FRAME_INTERVAL {
                 state.look_under_pointer();
+                state.watch_unseen_windows();
                 state.needs_redraw = false;
                 last_frame = std::time::Instant::now();
                 send_headless_frames(&mut state);
@@ -575,6 +546,7 @@ pub fn run_nested(config: &CompConfig) -> Result<(), String> {
             || !state.protocols.pending_screencopies.is_empty()
         {
             state.look_under_pointer();
+            state.watch_unseen_windows();
             render_nested_frame(&mut backend, &mut state, &output, &mut damage_tracker, &mut cursor_cache);
             state.needs_redraw = false;
         }
@@ -1548,42 +1520,7 @@ fn render_nested_frame(
     drop(framebuffer);
     let _ = backend.submit(Some(&[damage]));
 
-    let elapsed = Duration::from_millis(u64::from(state.elapsed_ms()));
-    let now: smithay::wayland::commit_timing::Timestamp = Clock::<Monotonic>::new().now().into();
-    let mut barrier_released = false;
-    for window in state.space.elements() {
-        if let Some(surf) = window.wl_surface()
-            && NeoDeskComp::release_surface_frame_barriers(&surf, now)
-        {
-            barrier_released = true;
-        }
-        window.send_frame(output, elapsed, Some(Duration::ZERO), |_, _| Some(output.clone()));
-    }
-    if state.send_background_frames(output, elapsed) | state.send_drag_picture_frame(output, elapsed) {
-        barrier_released = true;
-    }
-    let layer_map = layer_map_for_output(output);
-    for layer in layer_map.layers() {
-        if NeoDeskComp::release_surface_frame_barriers(layer.wl_surface(), now) {
-            barrier_released = true;
-        }
-        layer.send_frame(output, elapsed, Some(Duration::ZERO), |_, _| Some(output.clone()));
-    }
-    if let Some(lock_surface) = state.lock_surfaces.get(&output.name()) {
-        if NeoDeskComp::release_surface_frame_barriers(lock_surface.wl_surface(), now) {
-            barrier_released = true;
-        }
-        smithay::desktop::utils::send_frames_surface_tree(
-            lock_surface.wl_surface(),
-            output,
-            elapsed,
-            Some(Duration::ZERO),
-            |_, _| Some(output.clone()),
-        );
-    }
-    if barrier_released {
-        state.needs_redraw = true;
-    }
+    state.send_output_frames(output);
 }
 
 #[cfg(test)]
