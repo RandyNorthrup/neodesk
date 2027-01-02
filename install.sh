@@ -272,6 +272,7 @@ install_neodesk_keyring() {
 	fi
 	sudo pacman-key --init
 	sudo pacman-key --populate neodesk
+	sudo pacman-key --lsign-key 8BF83094A2916B445502C525C3576DEB0EE55194
 }
 
 configure_neodesk_update_repo() {
