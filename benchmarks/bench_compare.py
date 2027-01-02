@@ -81,12 +81,29 @@ class Compositor:
     argv: tuple[str, ...]
     config: str = ""
     env: dict[str, str] = field(default_factory=dict)
+    # Some enlarge everything on a small screen. Their own tool puts that back, and they remember it in this file.
+    to_scale_1: tuple[str, ...] = ()
+    remembers: str = ""
 
 
 # Tiling compositors would change the size of the small window, so they let it float, as the others do.
 COMPOSITORS = (
-    Compositor("kwin", "KWin (KDE Plasma)", "kwin", ("kwin_wayland", "--drm", "--no-lockscreen")),
-    Compositor("mutter", "Mutter (GNOME)", "mutter", ("mutter", "--wayland", "--display-server", "--no-x11")),
+    Compositor(
+        "kwin",
+        "KWin (KDE Plasma)",
+        "kwin",
+        ("kwin_wayland", "--drm", "--no-lockscreen"),
+        to_scale_1=("/usr/bin/kscreen-doctor", "output.{screen}.scale.1"),
+        remembers="kwinoutputconfig.json",
+    ),
+    Compositor(
+        "mutter",
+        "Mutter (GNOME)",
+        "mutter",
+        ("mutter", "--wayland", "--display-server", "--no-x11"),
+        to_scale_1=("/usr/bin/gdctl", "set", "-P", "-L", "-p", "-s", "1", "-M", "{screen}"),
+        remembers="monitors.xml",
+    ),
     Compositor("cosmic", "COSMIC", "cosmic-comp", ("cosmic-comp", "--no-xwayland")),
     Compositor(
         "hyprland",
@@ -102,7 +119,8 @@ COMPOSITORS = (
         "Niri",
         "niri",
         ("niri", "--config", "{config}"),
-        "hotkey-overlay {\n    skip-at-startup\n}\nwindow-rule {\n    open-floating true\n}\n",
+        "hotkey-overlay {\n    skip-at-startup\n}\nwindow-rule {\n    open-floating true\n}\n"
+        'output "{screen}" {\n    scale 1\n}\n',
     ),
     Compositor("river", "River", "river-classic", ("river", "-no-xwayland", "-c", "true")),
     Compositor(
@@ -285,10 +303,41 @@ def _program(compositor: Compositor, release_dir: Path | None) -> str | None:
     return shutil.which(compositor.argv[0])
 
 
-def _session(compositor: Compositor, program: str, user: str, probe: Path) -> ScreenSession:
+def _screen() -> str:
+    """Name of the screen that is connected, as every compositor calls it."""
+    for status in sorted(Path("/sys/class/drm").glob("card*-*/status")):
+        if status.read_text(encoding="utf-8").strip() == "connected":
+            return status.parent.name.partition("-")[2]
+    msg = "no screen is connected"
+    raise SessionError(msg)
+
+
+def _session(
+    compositor: Compositor, program: str, user: str, probe: Path, files: dict[str, str] | None = None
+) -> ScreenSession:
     return ScreenSession(
-        compositor.key, [program, *compositor.argv[1:]], user, probe, config=compositor.config, env=compositor.env
+        compositor.key,
+        [program, *compositor.argv[1:]],
+        user,
+        probe,
+        config=compositor.config.replace("{screen}", _screen()),
+        env=compositor.env,
+        files=files or {},
     )
+
+
+def _settings_for_scale_1(compositor: Compositor, program: str, user: str, probe: Path) -> dict[str, str]:
+    """Programs must draw the same number of pixels everywhere, so everything runs at scale 1."""
+    with _session(compositor, program, user, probe) as session:
+        shown = session.show_window()
+        if shown.scale == 1.0 or not compositor.to_scale_1:
+            return {}
+        said = session.run_tool([a.replace("{screen}", _screen()) for a in compositor.to_scale_1], shown.display)
+        kept = session.config_file(compositor.remembers)
+        if said.returncode or not kept:
+            msg = f"{compositor.key}: {compositor.to_scale_1[0]} did not set the scale\n{said.stdout}{said.stderr}"
+            raise SessionError(msg)
+        return {compositor.remembers: kept}
 
 
 def _run_inside(
@@ -352,11 +401,12 @@ def _graphics(session: ScreenSession, shown: Shown) -> dict[str, Any]:
 def measure_compositor(compositor: Compositor, program: str, user: str, probe: Path) -> dict[str, Any]:
     """Measure one compositor once."""
     starts, shown = [], None
+    files = _settings_for_scale_1(compositor, program, user, probe)
     for _ in range(STARTS):
-        with _session(compositor, program, user, probe) as session:
+        with _session(compositor, program, user, probe, files) as session:
             shown = session.show_window()
             starts.append(session.start_ms(shown))
-    with _session(compositor, program, user, probe) as session:
+    with _session(compositor, program, user, probe, files) as session:
         shown = session.show_window(ROUNDTRIPS)
         gpu_ns = session.usage().gpu_ns
         time.sleep(SETTLE_S)

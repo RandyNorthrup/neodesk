@@ -53,6 +53,13 @@ def test_frame_times_come_from_what_the_program_recorded(tmp_path: Path) -> None
     assert (found["frame_count"], found["frametime_p50_ms"], found["frametime_p99_ms"]) == (100.0, 1.0, 9.0)
 
 
+def test_settings_name_the_screen_that_is_connected(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(bench_compare, "_screen", lambda: "eDP-1")
+    niri = next(c for c in bench_compare.COMPOSITORS if c.key == "niri")
+    session = bench_compare._session(niri, "/usr/bin/niri", "somebody", tmp_path)
+    assert 'output "eDP-1" {' in session.config
+
+
 def test_the_summary_is_the_middle_of_all_runs() -> None:
     runs = [{"start_ms": middle([start]), "idle": {"cpu_pct": 0.1}, "screen": "x"} for start in (30.0, 10.0, 20.0)]
     found = bench_compare.summary(runs)

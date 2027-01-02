@@ -140,6 +140,8 @@ class ScreenSession:
     config: str = ""
     env: dict[str, str] = field(default_factory=dict)
     private_home: bool = True
+    # Files for the session's own settings folder.
+    files: dict[str, str] = field(default_factory=dict)
     started_ns: int = 0
     _folder: Path = Path()
     _before: str = ""
@@ -163,7 +165,8 @@ class ScreenSession:
         self._folder = Path(tempfile.mkdtemp(prefix=f"nd-bench-{self.name}-", dir="/var/tmp"))
         for part in ("run", "config", "data", "state", "cache"):
             (self._folder / part).mkdir(mode=0o700)
-        (self._folder / "config" / "bench.conf").write_text(self.config, encoding="utf-8")
+        for name, text in {"bench.conf": self.config, **self.files}.items():
+            (self._folder / "config" / name).write_text(text, encoding="utf-8")
         for path in (self._folder, *self._folder.rglob("*")):
             os.chown(path, account.pw_uid, account.pw_gid)
         self._before = _read(Path("/sys/class/tty/tty0/active")).strip()
@@ -229,6 +232,27 @@ class ScreenSession:
             env = self.places() | env
         values = (f"{k}={v}" for k, v in env.items())
         return ["/usr/bin/runuser", "-u", self.user, "--", "/usr/bin/env", "-u", "DISPLAY", *values, *argv]
+
+    def run_tool(self, argv: list[str], display: str) -> subprocess.CompletedProcess[str]:
+        """Run a tool that talks to the session's compositor over Wayland or D-Bus."""
+        bus = {
+            found[1]
+            for pid in self.processes()
+            if (found := re.search(r"(?:^|\0)DBUS_SESSION_BUS_ADDRESS=([^\0]+)", _read(Path(f"/proc/{pid}/environ"))))
+        }
+        env = {"DBUS_SESSION_BUS_ADDRESS": min(bus, default=""), "QT_QPA_PLATFORM": "wayland"}
+        return run(self.as_user(argv, display, env))
+
+    def config_file(self, name: str, seconds: float = 5.0) -> str:
+        """Return what the compositor wrote into its settings folder, which can take a moment."""
+        deadline = time.monotonic() + seconds
+        text = ""
+        while time.monotonic() < deadline:
+            time.sleep(0.5)
+            before, text = text, _read(self._folder / "config" / name)
+            if text and text == before:
+                break
+        return text
 
     def show_window(self, roundtrips: int = 0) -> Shown:
         """Open the small window and wait until its first picture is on the screen."""

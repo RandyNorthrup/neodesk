@@ -270,14 +270,16 @@ static struct wl_buffer *picture(struct wl_shm *shm)
     return buffer;
 }
 
-/* The compositor picks the number in wayland-N itself, so look for its socket. */
+/* The compositor picks the number in wayland-N itself, so look for its socket. Gamescope's is gamescope-N. */
 static struct wl_display *join(const char *directory, int64_t until, char *name, size_t room)
 {
     while (now_on(CLOCK_MONOTONIC) < until) {
         DIR *d = opendir(directory);
         for (struct dirent *e; d && (e = readdir(d));) {
             int number = 0, used = 0;
-            if (sscanf(e->d_name, "wayland-%d%n", &number, &used) != 1 || e->d_name[used] != '\0')
+            bool named = sscanf(e->d_name, "wayland-%d%n", &number, &used) == 1 ||
+                         sscanf(e->d_name, "gamescope-%d%n", &number, &used) == 1;
+            if (!named || e->d_name[used] != '\0')
                 continue;
             snprintf(name, room, "%s/%s", directory, e->d_name);
             struct wl_display *display = wl_display_connect(name);
