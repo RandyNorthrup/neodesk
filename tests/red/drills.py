@@ -4995,6 +4995,46 @@ DRILLS = [
         _pytest("tests/unit/test_public_claims.py", "-k", "test_download_links_and_checksums_match_current_version"),
         r"FAILED .*test_download_links_and_checksums_match_current_version",
     ),
+    Drill(
+        "msstore-paid-app-refuses-install",
+        "install_msstore_product refuses paid and subscription Store-billed (9*) products (#503)",
+        "crates/neodesk-compat/src/msstore.rs",
+        "ensure_product_is_free_for_install(product_id: &str, pricing: &MsStorePricing) -> Result<(), String> {\n"
+        "    if is_publisher_managed_desktop_product(product_id) || pricing.is_free {",
+        "ensure_product_is_free_for_install(product_id: &str, pricing: &MsStorePricing) -> Result<(), String> {\n"
+        "    let _ = (product_id, pricing);\n"
+        "    if true {",
+        (
+            CARGO,
+            "test",
+            "-p",
+            "neodesk-compat",
+            "--locked",
+            "--lib",
+            "msstore::tests::refuses_recorded_paid_store_products_and_accepts_free_win32_and_msix",
+        ),
+        r"refuses_recorded_paid_store_products_and_accepts_free_win32_and_msix",
+    ),
+    Drill(
+        "msstore-paid-app-shows-buy-on-website",
+        "Microsoft Store window shows Buy on Microsoft's website for Store-billed paid apps (#503)",
+        "crates/neodesk-store/src/msstore_app.rs",
+        "    if msstore::requires_store_purchase(card) {\n"
+        "        let url = msstore::msstore_web_url(&card.product_id);",
+        "    if false && msstore::requires_store_purchase(card) {\n"
+        "        let url = msstore::msstore_web_url(&card.product_id);",
+        (
+            CARGO,
+            "test",
+            "-p",
+            "neodesk-store",
+            "--locked",
+            "--bin",
+            "neodesk-store",
+            "msstore_app::tests::paid_product_shows_buy_on_microsoft_website_and_ownership_note",
+        ),
+        r"paid_product_shows_buy_on_microsoft_website_and_ownership_note",
+    ),
 ]
 
 

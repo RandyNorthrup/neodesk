@@ -1804,17 +1804,14 @@ impl MsStoreWindow {
 
         let cta_row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(10).build();
         let installing = self.active_install_for(&spot.product_id);
-        let get_label = if let Some(ref st) = installing {
-            st.detail_button_label()
-        } else if installed {
-            "Open".to_owned()
-        } else {
-            "Get".to_owned()
-        };
-        let get_btn = gtk::Button::with_label(&get_label);
+        let action = primary_action_for_card(spot, installed, installing.as_ref(), false);
+        let get_btn = gtk::Button::with_label(action.label());
         get_btn.add_css_class("ms-get-btn");
-        get_btn.set_sensitive(!self.is_busy() || installed);
-        if installing.is_some() {
+        if let PrimaryStoreAction::BuyOnWeb { ref tooltip, .. } = action {
+            get_btn.set_tooltip_text(Some(tooltip));
+        }
+        get_btn.set_sensitive(!self.is_busy() || installed || matches!(action, PrimaryStoreAction::BuyOnWeb { .. }));
+        if installing.is_some() && matches!(action, PrimaryStoreAction::Install { .. }) {
             self.progress_bindings.borrow_mut().push(ProgressBinding {
                 product_id: spot.product_id.clone(),
                 button: Some(get_btn.clone()),
@@ -1829,6 +1826,8 @@ impl MsStoreWindow {
             if let Some(win) = weak_g.upgrade() {
                 if win.is_installed_live(&card_g.product_id) {
                     win.launch_app(&card_g.product_id, &card_g.title);
+                } else if msstore::requires_store_purchase(&card_g) {
+                    win.open_store_web_page(&card_g.product_id);
                 } else {
                     win.run_install(&card_g);
                 }
@@ -2175,17 +2174,14 @@ impl MsStoreWindow {
         tag.add_css_class(if installed { "ms-installed-tag" } else { "ms-free-tag" });
         footer.append(&tag);
 
-        let btn_label = if let Some(ref st) = installing {
-            st.compact_button_label()
-        } else if installed {
-            "Open".to_owned()
-        } else {
-            "Get".to_owned()
-        };
-        let btn = gtk::Button::with_label(&btn_label);
+        let action = primary_action_for_card(item, installed, installing.as_ref(), true);
+        let btn = gtk::Button::with_label(action.label());
         btn.add_css_class(if installed { "ms-open-sm" } else { "ms-get-sm" });
-        btn.set_sensitive(!self.is_busy() || installed);
-        if installing.is_some() {
+        if let PrimaryStoreAction::BuyOnWeb { ref tooltip, .. } = action {
+            btn.set_tooltip_text(Some(tooltip));
+        }
+        btn.set_sensitive(!self.is_busy() || installed || matches!(action, PrimaryStoreAction::BuyOnWeb { .. }));
+        if installing.is_some() && matches!(action, PrimaryStoreAction::Install { .. }) {
             self.progress_bindings.borrow_mut().push(ProgressBinding {
                 product_id: item.product_id.clone(),
                 button: Some(btn.clone()),
@@ -2200,6 +2196,8 @@ impl MsStoreWindow {
             if let Some(win) = weak_b.upgrade() {
                 if win.is_installed_live(&item_b.product_id) {
                     win.launch_app(&item_b.product_id, &item_b.title);
+                } else if msstore::requires_store_purchase(&item_b) {
+                    win.open_store_web_page(&item_b.product_id);
                 } else {
                     win.run_install(&item_b);
                 }
@@ -2389,46 +2387,74 @@ impl MsStoreWindow {
             actions.append(&open_btn);
             actions.append(&uninst_btn);
         } else {
-            let label = installing.as_ref().map_or_else(
-                || {
-                    if card.display_price.is_empty() || card.display_price.eq_ignore_ascii_case("Free") {
-                        "Install".to_owned()
-                    } else {
-                        format!("Get · {}", card.display_price)
-                    }
-                },
-                ActiveInstall::detail_button_label,
-            );
-            let get_btn = gtk::Button::with_label(&label);
-            get_btn.add_css_class("ms-get-btn");
-            get_btn.set_width_request(210);
-            get_btn.set_sensitive(!self.is_busy());
-            let weak_i = Rc::downgrade(self);
-            let card_i = card.clone();
-            get_btn.connect_clicked(move |_| {
-                if let Some(win) = weak_i.upgrade() {
-                    win.run_install(&card_i);
-                }
-            });
-            actions.append(&get_btn);
+            let action = primary_action_for_card(card, false, installing.as_ref(), false);
+            match action {
+                PrimaryStoreAction::BuyOnWeb { label, tooltip, url } => {
+                    let buy_btn = gtk::Button::with_label(&label);
+                    buy_btn.add_css_class("ms-get-btn");
+                    buy_btn.set_width_request(240);
+                    buy_btn.set_tooltip_text(Some(&tooltip));
+                    buy_btn.connect_clicked(move |_| {
+                        open_external_store_url(&url);
+                    });
+                    actions.append(&buy_btn);
+                    wrap.append(&actions);
 
-            if let Some(ref st) = installing {
-                let bar = gtk::ProgressBar::builder()
-                    .fraction(f64::from(st.pct.min(100)) / 100.0)
-                    .width_request(260)
-                    .halign(gtk::Align::Start)
-                    .build();
-                bar.add_css_class("ms-progress");
-                self.progress_bindings.borrow_mut().push(ProgressBinding {
-                    product_id: card.product_id.clone(),
-                    button: Some(get_btn),
-                    compact_button: false,
-                    bar: Some(bar.clone()),
-                    status_label: None,
-                });
-                wrap.append(&actions);
-                wrap.append(&bar);
-                return wrap;
+                    let account_ref = self.account.borrow();
+                    if let Some(note_text) = ownership_check_note(card, false, account_ref.as_ref()) {
+                        let note = gtk::Label::builder()
+                            .label(&note_text)
+                            .halign(gtk::Align::Start)
+                            .xalign(0.0)
+                            .wrap(true)
+                            .build();
+                        note.add_css_class("ms-app-sub");
+                        wrap.append(&note);
+                    }
+                    return wrap;
+                }
+                PrimaryStoreAction::Install { label } | PrimaryStoreAction::Open { label } => {
+                    let get_btn = gtk::Button::with_label(&label);
+                    get_btn.add_css_class("ms-get-btn");
+                    get_btn.set_width_request(210);
+                    get_btn.set_sensitive(!self.is_busy());
+                    let weak_i = Rc::downgrade(self);
+                    let card_i = card.clone();
+                    get_btn.connect_clicked(move |_| {
+                        if let Some(win) = weak_i.upgrade() {
+                            win.run_install(&card_i);
+                        }
+                    });
+                    actions.append(&get_btn);
+                    wrap.append(&actions);
+                    if let Some(ref st) = installing {
+                        let bar = gtk::ProgressBar::builder()
+                            .fraction(f64::from(st.pct.min(100)) / 100.0)
+                            .width_request(260)
+                            .halign(gtk::Align::Start)
+                            .build();
+                        bar.add_css_class("ms-progress");
+                        self.progress_bindings.borrow_mut().push(ProgressBinding {
+                            product_id: card.product_id.clone(),
+                            button: Some(get_btn),
+                            compact_button: false,
+                            bar: Some(bar.clone()),
+                            status_label: None,
+                        });
+                        wrap.append(&bar);
+                    }
+                    if let Some(pub_note) = msstore::publisher_managed_note(card) {
+                        let note = gtk::Label::builder()
+                            .label(&pub_note)
+                            .halign(gtk::Align::Start)
+                            .xalign(0.0)
+                            .wrap(true)
+                            .build();
+                        note.add_css_class("ms-app-sub");
+                        wrap.append(&note);
+                    }
+                    return wrap;
+                }
             }
         }
         wrap.append(&actions);
@@ -2802,7 +2828,19 @@ impl MsStoreWindow {
         row
     }
 
+    fn open_store_web_page(&self, product_id: &str) {
+        if !msstore::valid_msstore_id(product_id) {
+            self.show_notice("This app's Microsoft Store web page could not be opened.", true);
+            return;
+        }
+        open_external_store_url(&msstore::msstore_web_url(product_id));
+    }
+
     fn run_install(self: &Rc<Self>, card: &StoreProductCard) {
+        if msstore::requires_store_purchase(card) {
+            self.open_store_web_page(&card.product_id);
+            return;
+        }
         if self.is_busy() {
             return;
         }
@@ -3302,6 +3340,79 @@ fn build_additional_info_expander(
     (wrap, rows)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum PrimaryStoreAction {
+    Open { label: String },
+    Install { label: String },
+    BuyOnWeb { label: String, tooltip: String, url: String },
+}
+
+impl PrimaryStoreAction {
+    fn label(&self) -> &str {
+        match self {
+            Self::Open { label } | Self::Install { label } | Self::BuyOnWeb { label, .. } => label,
+        }
+    }
+}
+
+fn primary_action_for_card(
+    card: &StoreProductCard,
+    installed: bool,
+    installing: Option<&ActiveInstall>,
+    compact: bool,
+) -> PrimaryStoreAction {
+    if installed {
+        return PrimaryStoreAction::Open { label: "Open".to_owned() };
+    }
+    if msstore::requires_store_purchase(card) {
+        let url = msstore::msstore_web_url(&card.product_id);
+        let label = if compact { "Buy on web".to_owned() } else { "Buy on Microsoft's website".to_owned() };
+        return PrimaryStoreAction::BuyOnWeb { label, tooltip: format!("Buy on Microsoft's website ({url})"), url };
+    }
+    if let Some(st) = installing {
+        let label = if compact { st.compact_button_label() } else { st.detail_button_label() };
+        return PrimaryStoreAction::Install { label };
+    }
+    PrimaryStoreAction::Install { label: if compact { "Get".to_owned() } else { "Install".to_owned() } }
+}
+
+fn ownership_check_note(
+    card: &StoreProductCard,
+    installed: bool,
+    account: Option<&msstore::MsAccountInfo>,
+) -> Option<String> {
+    if installed || !msstore::requires_store_purchase(card) {
+        return None;
+    }
+    let price_note = if card.display_price.trim().is_empty() || card.display_price.eq_ignore_ascii_case("Paid") {
+        String::new()
+    } else if card.display_price.eq_ignore_ascii_case("Included") {
+        "Requires a purchase or subscription. ".to_owned()
+    } else {
+        format!("Listed at {}. ", card.display_price.trim())
+    };
+    Some(match account {
+        Some(acc) => {
+            let who = if acc.email.trim().is_empty() { acc.display_name.as_str() } else { acc.email.as_str() };
+            format!(
+                "{price_note}Signed in as {who}, but NeoDesk cannot check which paid Microsoft Store apps your account owns. Buy or manage purchases on Microsoft's website."
+            )
+        }
+        None => {
+            format!(
+                "{price_note}Paid apps must be purchased on Microsoft's website. NeoDesk cannot check Microsoft Store purchase ownership."
+            )
+        }
+    })
+}
+
+fn open_external_store_url(url: &str) {
+    let mut run = |argv: &[String]| neodesk_core::launching::spawn_here(argv);
+    if let Err(err) = neodesk_core::launching::open_target(url, &mut run) {
+        neodesk_core::launching::tell_not_opened_in_background(err);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3339,5 +3450,106 @@ mod tests {
         assert_eq!(st.compact_button_label(), "42%");
         assert_eq!(st.detail_button_label(), "Downloading 42% (18.4M / 43.8M)");
         assert_eq!(st.library_status_line(), "Downloading · 42% · 18.4M / 43.8M");
+    }
+
+    #[test]
+    fn paid_product_shows_buy_on_microsoft_website_and_ownership_note() {
+        // Recorded live Microsoft Store v9 response for Crosshair X ($4.99).
+        let paid_json = serde_json::json!({
+            "Payload": {
+                "ProductId": "9P8PRDD1ZM6L",
+                "Title": "Crosshair X",
+                "PublisherName": "CenterPoint Gaming",
+                "DisplayPrice": "$4.99",
+                "Price": 4.99,
+                "Categories": ["Utilities & tools"]
+            }
+        });
+        let detail = msstore::parse_v9_product_detail(&paid_json, "9P8PRDD1ZM6L").expect("detail");
+        assert!(!detail.card.is_free);
+
+        let action = primary_action_for_card(&detail.card, false, None, false);
+        assert_eq!(
+            action,
+            PrimaryStoreAction::BuyOnWeb {
+                label: "Buy on Microsoft's website".to_owned(),
+                tooltip: "Buy on Microsoft's website (https://apps.microsoft.com/detail/9P8PRDD1ZM6L)".to_owned(),
+                url: "https://apps.microsoft.com/detail/9P8PRDD1ZM6L".to_owned(),
+            }
+        );
+
+        let compact = primary_action_for_card(&detail.card, false, None, true);
+        assert!(matches!(compact, PrimaryStoreAction::BuyOnWeb { .. }), "compact card must never offer direct install");
+
+        let acct = msstore::MsAccountInfo {
+            display_name: "Alex Rivera".to_owned(),
+            email: "alex@example.com".to_owned(),
+            initials: "AR".to_owned(),
+        };
+        let signed_in_note = ownership_check_note(&detail.card, false, Some(&acct)).expect("signed-in note");
+        assert!(signed_in_note.contains("cannot check which paid Microsoft Store apps your account owns"));
+        assert!(signed_in_note.contains("$4.99"));
+        let signed_out_note = ownership_check_note(&detail.card, false, None).expect("signed-out note");
+        assert!(signed_out_note.contains("Microsoft's website"));
+
+        // Publisher-managed desktop app tagged "Paid" (Adobe Photoshop XPFD4T9N395QN6): keeps its
+        // "Paid" tag, offers Install, shows the publisher-managed line, and has no Store purchase block.
+        let photoshop_json = serde_json::json!({
+            "Payload": {
+                "ProductId": "XPFD4T9N395QN6",
+                "Title": "Adobe Photoshop",
+                "PublisherName": "ADOBE INC.",
+                "DisplayPrice": "Paid",
+                "Price": 0.0
+            }
+        });
+        let ps_det = msstore::parse_v9_product_detail(&photoshop_json, "XPFD4T9N395QN6").expect("photoshop detail");
+        assert_eq!(ps_det.card.display_price, "Paid");
+        assert_eq!(
+            primary_action_for_card(&ps_det.card, false, None, false),
+            PrimaryStoreAction::Install { label: "Install".to_owned() }
+        );
+        assert_eq!(
+            primary_action_for_card(&ps_det.card, false, None, true),
+            PrimaryStoreAction::Install { label: "Get".to_owned() }
+        );
+        assert_eq!(ownership_check_note(&ps_det.card, false, Some(&acct)), None);
+        assert_eq!(
+            msstore::publisher_managed_note(&ps_det.card).as_deref(),
+            Some("ADOBE INC. provides, updates, and manages install location")
+        );
+
+        // Subscription-included Store game (Minecraft 9NXP44L49SHJ) opens Microsoft's website.
+        let sub_json = serde_json::json!({
+            "Payload": {
+                "ProductId": "9NXP44L49SHJ",
+                "Title": "Minecraft",
+                "PublisherName": "Mojang",
+                "DisplayPrice": "Included",
+                "Price": 0.0
+            }
+        });
+        let sub_det = msstore::parse_v9_product_detail(&sub_json, "9NXP44L49SHJ").expect("sub detail");
+        assert!(matches!(
+            primary_action_for_card(&sub_det.card, false, None, false),
+            PrimaryStoreAction::BuyOnWeb { .. }
+        ));
+        assert!(ownership_check_note(&sub_det.card, false, None).is_some());
+
+        // Free app still shows Install and has no ownership warning.
+        let free_json = serde_json::json!({
+            "Payload": {
+                "ProductId": "XP9KHM4BK9FZ7Q",
+                "Title": "Visual Studio Code",
+                "DisplayPrice": "Free",
+                "Price": 0.0
+            }
+        });
+        let free_det = msstore::parse_v9_product_detail(&free_json, "XP9KHM4BK9FZ7Q").expect("free detail");
+        assert_eq!(
+            primary_action_for_card(&free_det.card, false, None, false),
+            PrimaryStoreAction::Install { label: "Install".to_owned() }
+        );
+        assert_eq!(ownership_check_note(&free_det.card, false, Some(&acct)), None);
     }
 }

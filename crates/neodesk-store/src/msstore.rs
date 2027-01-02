@@ -405,6 +405,60 @@ pub fn valid_msstore_id(id: &str) -> bool {
     (8..=24).contains(&t.len()) && t.bytes().all(|b| b.is_ascii_alphanumeric())
 }
 
+/// Canonical Microsoft Store web product page URL (`https://apps.microsoft.com/detail/<ID>`).
+#[must_use]
+pub fn msstore_web_url(product_id: &str) -> String {
+    format!("https://apps.microsoft.com/detail/{}", product_id.trim().to_ascii_uppercase())
+}
+
+/// Return `true` for desktop (`XP*`) listings provided, updated, and billed directly by their
+/// publisher rather than by the Microsoft Store (`#503`).
+#[must_use]
+pub fn is_publisher_managed_desktop_product(product_id: &str) -> bool {
+    product_id.trim().to_ascii_uppercase().starts_with("XP")
+}
+
+/// Return `true` when the Microsoft Store itself sells the product (non-free `9*` products,
+/// including priced apps and Game Pass `"Included"` titles). Publisher-managed `XP*` desktop apps
+/// are always directly installable like in the real Windows 11 Microsoft Store.
+#[must_use]
+pub fn requires_store_purchase(card: &StoreProductCard) -> bool {
+    !card.is_free && !is_publisher_managed_desktop_product(&card.product_id)
+}
+
+/// Publisher-managed notice shown beneath the **Install** button on `XP*` detail pages, matching
+/// the Windows 11 Microsoft Store.
+#[must_use]
+pub fn publisher_managed_note(card: &StoreProductCard) -> Option<String> {
+    if !is_publisher_managed_desktop_product(&card.product_id) {
+        return None;
+    }
+    let publisher = card.publisher.trim();
+    if publisher.is_empty() {
+        Some("The publisher provides, updates, and manages install location".to_owned())
+    } else {
+        Some(format!("{publisher} provides, updates, and manages install location"))
+    }
+}
+
+/// Return `true` only when Microsoft Store pricing fields positively confirm a free download.
+///
+/// Paid Win32 (`XP*`) listings report `"DisplayPrice": "Paid"` with `"Price": 0.0`, and subscription
+/// titles report `"DisplayPrice": "Included"` with `"Price": 0.0`, so numeric `0.0` alone must never
+/// override a non-free display price label.
+#[must_use]
+pub fn is_store_price_free(display_price: &str, price: Option<f64>) -> bool {
+    if price.is_some_and(|p| !p.is_finite() || p > 0.0) {
+        return false;
+    }
+    let trimmed = display_price.trim();
+    if trimmed.is_empty() {
+        price == Some(0.0)
+    } else {
+        trimmed.eq_ignore_ascii_case("Free") || trimmed.eq_ignore_ascii_case("Free+")
+    }
+}
+
 /// Canonical NeoDesk `app_id` for a Microsoft Store product.
 #[must_use]
 pub fn msstore_app_id(product_id: &str) -> String {
@@ -708,7 +762,7 @@ pub fn parse_reco_chart(val: &Value) -> Vec<StoreProductCard> {
         } else {
             raw_price.to_owned()
         };
-        let is_free = display_price.eq_ignore_ascii_case("Free") || price_num == Some(0.0);
+        let is_free = is_store_price_free(&display_price, price_num);
         let (average_rating, rating_count_label) = parse_rating_pair(
             item.get("averageRating").and_then(Value::as_f64),
             None,
@@ -793,7 +847,7 @@ pub fn parse_v9_search(val: &Value, default_game: bool) -> Vec<StoreProductCard>
         } else {
             raw_price.to_owned()
         };
-        let is_free = display_price.eq_ignore_ascii_case("Free") || price_num == Some(0.0);
+        let is_free = is_store_price_free(&display_price, price_num);
         let count_str = item.get("RatingsCount").and_then(Value::as_str);
         let count_num = item.get("RatingsCount").and_then(Value::as_u64);
         let (average_rating, rating_count_label) =
@@ -857,8 +911,14 @@ pub fn parse_v9_product_detail(val: &Value, product_id: &str) -> Option<StorePro
         .unwrap_or(if is_game { "Games" } else { "Apps" })
         .trim()
         .to_owned();
-    let display_price = p.get("DisplayPrice").and_then(Value::as_str).unwrap_or("Free").trim().to_owned();
-    let is_free = display_price.eq_ignore_ascii_case("Free") || p.get("Price").and_then(Value::as_f64) == Some(0.0);
+    let raw_price = p.get("DisplayPrice").and_then(Value::as_str).unwrap_or("").trim();
+    let price_num = p.get("Price").and_then(Value::as_f64);
+    let display_price = if raw_price.is_empty() {
+        if price_num == Some(0.0) { "Free".to_owned() } else { String::new() }
+    } else {
+        raw_price.to_owned()
+    };
+    let is_free = is_store_price_free(&display_price, price_num);
     let rating_count = p.get("RatingCount").and_then(Value::as_u64).unwrap_or(0);
     let (average_rating, rating_count_label) =
         parse_rating_pair(p.get("AverageRating").and_then(Value::as_f64), Some(rating_count), None);
@@ -1476,5 +1536,67 @@ mod tests {
                 app.product_id
             );
         }
+    }
+
+    #[test]
+    fn paid_and_subscription_store_products_are_never_marked_free() {
+        // Recorded paid MSIX product (Crosshair X, $4.99).
+        let paid_msix = json!({
+            "Payload": {
+                "ProductId": "9P8PRDD1ZM6L",
+                "Title": "Crosshair X",
+                "PublisherName": "CenterPoint Gaming",
+                "DisplayPrice": "$4.99",
+                "Price": 4.99,
+                "Categories": ["Utilities & tools"]
+            }
+        });
+        let det = parse_v9_product_detail(&paid_msix, "9P8PRDD1ZM6L").expect("paid detail");
+        assert!(!det.card.is_free);
+        assert!(requires_store_purchase(&det.card));
+        assert_eq!(publisher_managed_note(&det.card), None);
+        assert_eq!(det.card.display_price, "$4.99");
+        assert_eq!(msstore_web_url(&det.card.product_id), "https://apps.microsoft.com/detail/9P8PRDD1ZM6L");
+
+        // Recorded publisher-managed Win32 XP* product (Adobe Photoshop reports DisplayPrice "Paid"
+        // with Price 0.0): keeps its "Paid" tag, stays directly installable, and shows the
+        // publisher-managed notice like the real Windows 11 Store.
+        let paid_xp = json!({
+            "Payload": {
+                "ProductId": "XPFD4T9N395QN6",
+                "Title": "Adobe Photoshop",
+                "PublisherName": "ADOBE INC.",
+                "DisplayPrice": "Paid",
+                "Price": 0.0,
+                "Categories": ["Photo & video"]
+            }
+        });
+        let det_xp = parse_v9_product_detail(&paid_xp, "XPFD4T9N395QN6").expect("paid xp detail");
+        assert!(!det_xp.card.is_free, "DisplayPrice=Paid with Price=0.0 keeps its Paid label");
+        assert!(!requires_store_purchase(&det_xp.card), "XP* desktop apps install directly");
+        assert_eq!(det_xp.card.display_price, "Paid");
+        assert_eq!(
+            publisher_managed_note(&det_xp.card).as_deref(),
+            Some("ADOBE INC. provides, updates, and manages install location")
+        );
+
+        // Recorded Game Pass subscription game ("Included" with Price 0.0) requires Store purchase.
+        let sub_msix = json!({
+            "Payload": {
+                "ProductId": "9NXP44L49SHJ",
+                "Title": "Minecraft",
+                "PublisherName": "Mojang",
+                "DisplayPrice": "Included",
+                "Price": 0.0,
+                "Categories": ["Action & adventure"]
+            }
+        });
+        let det_sub = parse_v9_product_detail(&sub_msix, "9NXP44L49SHJ").expect("sub detail");
+        assert!(!det_sub.card.is_free);
+        assert!(requires_store_purchase(&det_sub.card));
+        assert!(!is_store_price_free("Included", Some(0.0)));
+        assert!(is_store_price_free("Free", Some(0.0)));
+        assert!(is_store_price_free("Free+", Some(0.0)));
+        assert!(!is_store_price_free("", None));
     }
 }
