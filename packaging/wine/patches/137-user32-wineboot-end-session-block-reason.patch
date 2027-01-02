@@ -1,3 +1,14 @@
+
+From: Randy Northrup <randy.northrup@gmail.com>
+Date: Fri, 1 Jan 2027 01:20:49 -0800
+Subject: [PATCH] user32, win32u, server, wineboot: Implement
+ ShutdownBlockReasonCreate() and end sessions as Windows does.
+
+Programs in the background get WM_QUERYENDSESSION and WM_ENDSESSION, can give a
+reason why the session should not end yet, and hear of it when the user cancels.
+wineboot reports to the desktop which programs block or hang, and why, instead
+of showing windows of its own.
+
 diff --git a/dlls/kernelbase/console.c b/dlls/kernelbase/console.c
 index f980597..ae7c7f6 100644
 --- a/dlls/kernelbase/console.c

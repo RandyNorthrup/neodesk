@@ -94,6 +94,7 @@ use smithay::xwayland::{X11Surface, X11Wm};
 use crate::backend::later;
 use crate::closing::Answer;
 use crate::effects::{EffectsState, WindowTransition};
+use crate::held_pictures::ChosenPicture;
 use crate::protocols::ProtocolState;
 
 /// Compositor protocol revision returned by `Ping`.
@@ -927,8 +928,10 @@ pub struct NeoDeskComp {
     pub xwm: Option<X11Wm>,
     /// Wayland client handle for rootless `XWayland` so we can synchronize its native `HiDPI` `client_scale`.
     pub xwayland_client: Option<smithay::reexports::wayland_server::Client>,
-    /// Active `XWayland` `DISPLAY` string (e.g. `":0"`), exported to spawned clients when running.
+    /// The `DISPLAY` of the session (e.g. `":0"`). A program that connects there starts `Xwayland`.
     pub xwayland_display: Option<String>,
+    /// The address behind it, and the X server while one runs.
+    pub(crate) x11: crate::x11_server::X11,
     /// Tells X11 apps when a native window is active.
     pub x11_active: Option<crate::x11_active::ActiveForX11>,
     /// Hosts classic X11 (`_NET_SYSTEM_TRAY_S0` / `XEmbed`) tray icons and publishes them as `StatusNotifierItem`s (`#474`).
@@ -1052,6 +1055,10 @@ pub struct NeoDeskComp {
     pub drag_picture: Option<DragPicture>,
     /// What tells the programs about the next frame when no screen does.
     pub(crate) frame_timers: crate::frames::FrameTimers,
+    /// The windows whose newest picture waits for a frame, with the screen that the frame is for.
+    pub(crate) held_pictures: Vec<(WlSurface, Option<Output>)>,
+    /// The windows whose next picture is chosen but not finished.
+    pub(crate) chosen_pictures: Vec<ChosenPicture>,
     /// `app_id`s registered as drop-down overlay (scratchpad) windows by a `@scratchpad` shortcut.
     pub scratchpad_apps: HashSet<String>,
     /// Tracks whether any non-modifier key was pressed while Super was held (for lone Super-tap).
@@ -1178,6 +1185,7 @@ impl NeoDeskComp {
             xwm: None,
             xwayland_client: None,
             xwayland_display: None,
+            x11: crate::x11_server::X11::default(),
             x11_active: None,
             x11_tray: None,
             x11_cfg_repeat: None,
@@ -1245,6 +1253,8 @@ impl NeoDeskComp {
             dragging: None,
             drag_picture: None,
             frame_timers: crate::frames::FrameTimers::default(),
+            held_pictures: Vec::new(),
+            chosen_pictures: Vec::new(),
             scratchpad_apps: HashSet::new(),
             super_chord_dirty: false,
             shortcuts,

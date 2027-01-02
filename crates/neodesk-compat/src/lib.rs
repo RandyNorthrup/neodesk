@@ -33,7 +33,7 @@ use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::time::UNIX_EPOCH;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 pub use gtk::gdk_pixbuf::prelude::PixbufLoaderExt as _;
 pub use neodesk_compat_core::ops::{
@@ -1679,6 +1679,7 @@ pub fn run_installer_and_register_with_progress(
     provision::apply_runtime_components(dirs, &pfx, &verbs, &env, progress);
     inject_runtime_env_paths(&pfx, &inspection.source_path.to_string_lossy(), &mut env);
 
+    let started = SystemTime::now();
     let handled_clickonce = clickonce::install_clickonce_if_applicable(&inspection.source_path, &pfx, progress)?;
     let is_msix = matches!(inspection.binary_kind, Some(BinaryKind::Installer(InstallerFramework::Msix)))
         || inspection.source_path.extension().is_some_and(|e| {
@@ -1737,7 +1738,7 @@ pub fn run_installer_and_register_with_progress(
     } else if let Some(msix_shortcut) = handled_msix {
         vec![msix_shortcut]
     } else {
-        discover_installed_shortcuts(&pfx)
+        discover_installed_shortcuts(&pfx, started)
     };
     // Only wait for wineserver if no installed app was found yet (e.g. two-stage Inno Setup /
     // InstallShield bootstrappers that exit immediately after spawning their child setup wizard).
@@ -1745,7 +1746,7 @@ pub fn run_installer_and_register_with_progress(
     // the end of setup ("Launch <App> now"), so the real .desktop entry registers immediately!
     if !handled_apple && shortcuts.is_empty() && !runner.is_umu {
         run_wineserver_wait(&env);
-        shortcuts = discover_installed_shortcuts(&pfx);
+        shortcuts = discover_installed_shortcuts(&pfx, started);
     }
     if !runner.is_umu {
         sync_wow64_com_registrations(&pfx, &env);
