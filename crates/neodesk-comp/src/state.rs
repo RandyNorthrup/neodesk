@@ -171,6 +171,16 @@ pub enum SurfaceMappingState {
 /// before falling back for dead/unresponsive clients (`#120`).
 const PENDING_TILE_SYNC_TIMEOUT: Duration = Duration::from_millis(1000);
 
+/// Per-output DRM `VBlank` phase used to let high-rate mailbox explicit-sync commits release
+/// superseded unrendered buffers immediately while a page flip is already in flight (`#521`).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct OutputVblankPhase {
+    /// True while a DRM page flip is queued on this output awaiting `VBlank`.
+    pub waiting_vblank: bool,
+    /// Monotonic counter incremented each time a new page flip is queued on this output.
+    pub frame_seq: u64,
+}
+
 /// Pending atomic location update awaiting the client's matching `xdg_surface.ack_configure` + buffer commit.
 #[derive(Debug, Clone, Copy)]
 pub struct PendingTileLocation {
@@ -976,6 +986,8 @@ pub struct NeoDeskComp {
     pub monitor_store: MonitorStore,
     /// Hardware display changes queued by IPC for the DRM backend loop.
     pub pending_drm_monitor_changes: Vec<DrmMonitorChange>,
+    /// Per-output DRM `VBlank` phase for lockstep-free mailbox explicit sync (`#521`).
+    pub output_vblank_phase: HashMap<String, OutputVblankPhase>,
     /// Each workspace's dwindle tiling tree (see [`crate::layout`]).
     pub dwindle: HashMap<String, Option<crate::layout::Node>>,
     /// The advertised `wl_output` global of each active output, withdrawn when the output goes away.
@@ -1197,6 +1209,7 @@ impl NeoDeskComp {
             monitors_store_path,
             monitor_store,
             pending_drm_monitor_changes: Vec::new(),
+            output_vblank_phase: HashMap::new(),
             dwindle: HashMap::new(),
             output_globals: HashMap::new(),
             windows: Vec::new(),
@@ -3125,6 +3138,30 @@ impl NeoDeskComp {
 
     fn find_window_by_handle(&self, handle: &str) -> Option<&ManagedWindow> {
         self.windows.iter().find(|w| w.address == handle || w.stable_id == handle)
+    }
+
+    /// Record whether a DRM output currently has a page flip queued awaiting `VBlank` (`#521`).
+    pub fn set_output_waiting_vblank(&mut self, output: &Output, waiting: bool) {
+        let entry = self.output_vblank_phase.entry(output.name()).or_default();
+        if waiting && !entry.waiting_vblank {
+            entry.frame_seq = entry.frame_seq.wrapping_add(1);
+        }
+        entry.waiting_vblank = waiting;
+    }
+
+    /// Return the DRM `VBlank` phase of the output showing `surface`, or `None` when `surface` has an
+    /// active resize transaction/transition or does not belong to a mapped window (`#521`).
+    pub fn output_vblank_phase_for_surface(&self, surface: &WlSurface) -> Option<OutputVblankPhase> {
+        let mut root = surface.clone();
+        while let Some(parent) = get_parent(&root) {
+            root = parent;
+        }
+        let managed = self.windows.iter().find(|m| m.window.wl_surface().is_some_and(|s| s.id() == root.id()))?;
+        if managed.pending_tile_loc.is_some() || managed.transition.is_some() {
+            return None;
+        }
+        let output = self.outputs.iter().find(|o| self.window_belongs_to_output(&managed.window, o))?;
+        self.output_vblank_phase.get(&output.name()).copied()
     }
 
     fn send_frame_to_window(&self, window: &Window) {

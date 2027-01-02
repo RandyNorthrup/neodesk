@@ -2720,6 +2720,15 @@ DRILLS = [
         r"only_a_time_that_came_while_held_starts_again",
     ),
     Drill(
+        "comp-fullscreen-enables-primary-plane-scanout",
+        "unobstructed fullscreen windows enable ALLOW_PRIMARY_PLANE_SCANOUT_ANY for direct scanout (#521)",
+        "crates/neodesk-comp/src/drm.rs",
+        "        FrameFlags::DEFAULT.union(FrameFlags::ALLOW_PRIMARY_PLANE_SCANOUT_ANY)",
+        "        FrameFlags::DEFAULT",
+        (CARGO, "test", "-p", "neodesk-comp", "--locked", "--lib", "drm_frame_flags_allow_any_scanout"),
+        r"drm_frame_flags_allow_any_scanout_for_fullscreen_but_never_display_only_or_sw_gamma",
+    ),
+    Drill(
         "comp-a-press-only-lights-the-screens",
         "the press that lights the screens reaches no app",
         "crates/neodesk-comp/src/screens_off.rs",

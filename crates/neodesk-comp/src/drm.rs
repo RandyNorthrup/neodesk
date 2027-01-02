@@ -24,6 +24,7 @@ use std::rc::Rc;
 use neodesk_core::compositor::monitors::{EdidInfo, parse_edid};
 use neodesk_core::compositor::neodesk::WireMode;
 use neodesk_core::shortcuts::Modifiers;
+use smithay::backend::allocator::format::FormatSet;
 use smithay::backend::allocator::gbm::{GbmAllocator, GbmBufferFlags, GbmDevice};
 use smithay::backend::allocator::{Format, Fourcc, Modifier};
 use smithay::backend::drm::compositor::{DrmCompositor, FrameFlags, PrimaryPlaneElement};
@@ -35,18 +36,19 @@ use smithay::backend::input::InputEvent;
 use smithay::backend::libinput::{LibinputInputBackend, LibinputSessionInterface};
 use smithay::backend::renderer::Bind;
 use smithay::backend::renderer::damage::OutputDamageTracker;
-use smithay::backend::renderer::element::Kind;
 use smithay::backend::renderer::element::memory::MemoryRenderBufferRenderElement;
 use smithay::backend::renderer::element::solid::{SolidColorBuffer, SolidColorRenderElement};
 use smithay::backend::renderer::element::surface::{WaylandSurfaceRenderElement, render_elements_from_surface_tree};
+use smithay::backend::renderer::element::{Kind, RenderElementStates, default_primary_scanout_output_compare};
 use smithay::backend::renderer::multigpu::GpuManager;
+use smithay::backend::renderer::sync::Fence;
 use smithay::backend::renderer::{Color32F, ImportDma, Offscreen};
 use smithay::backend::session::libseat::LibSeatSession;
 use smithay::backend::session::{Event as SessionEvent, Session};
 use smithay::backend::udev::{self, UdevBackend, UdevEvent};
 use smithay::desktop::utils::{
-    OutputPresentationFeedback, surface_presentation_feedback_flags_from_states,
-    take_presentation_feedback_surface_tree,
+    OutputPresentationFeedback, surface_presentation_feedback_flags_from_states, surface_primary_scanout_output,
+    take_presentation_feedback_surface_tree, update_surface_primary_scanout_output,
 };
 use smithay::desktop::{Window, layer_map_for_output};
 use smithay::input::pointer::CursorImageStatus;
@@ -58,10 +60,11 @@ use smithay::reexports::drm::control::connector::{self, Interface, State as Conn
 use smithay::reexports::drm::control::{Device as ControlDevice, Mode as DrmMode, ModeTypeFlags, crtc};
 use smithay::reexports::input::{AccelProfile, ClickMethod, Device as InputDevice, DeviceCapability, Led, Libinput};
 use smithay::reexports::rustix::fs::OFlags;
+use smithay::reexports::wayland_protocols::wp::linux_dmabuf::zv1::server::zwp_linux_dmabuf_feedback_v1::TrancheFlags;
 use smithay::reexports::wayland_protocols::wp::presentation_time::server::wp_presentation_feedback;
 use smithay::reexports::wayland_server::{Display, Resource};
 use smithay::utils::{Clock, DeviceFd, Monotonic, Physical, Rectangle, Scale, Size, Transform};
-use smithay::wayland::dmabuf::DmabufFeedbackBuilder;
+use smithay::wayland::dmabuf::{DmabufFeedback, DmabufFeedbackBuilder};
 use smithay::wayland::drm_lease::{DrmLeaseBuilder, DrmLeaseRequest, DrmLeaseState, LeaseRejected};
 use smithay::wayland::presentation::Refresh;
 use smithay::wayland::seat::WaylandFocus;
@@ -79,7 +82,7 @@ use crate::decor::{
 };
 use crate::ipc;
 use crate::state::{DrmMonitorChange, NeoDeskComp, OutputMeta};
-use smithay::backend::renderer::element::utils::{Relocate, RelocateRenderElement};
+use smithay::backend::renderer::element::utils::{Relocate, RelocateRenderElement, select_dmabuf_feedback};
 use smithay::backend::renderer::element::{Element, Id};
 use smithay::backend::renderer::utils::CommitCounter;
 use smithay::reexports::wayland_server::backend::ObjectId;
@@ -380,6 +383,151 @@ const fn should_draw_window_decorations(fullscreen: bool, undecorated_popup: boo
     !fullscreen && !undecorated_popup && has_address
 }
 
+/// True when a fullscreen window sits unobstructed at native output scale covering the entire
+/// output, making it eligible for zero-copy primary-plane direct scanout (#521).
+fn is_direct_scanout_candidate(
+    fullscreen: bool,
+    unobstructed_native: bool,
+    win_rect: Rectangle<i32, smithay::utils::Logical>,
+    out_geo: Rectangle<i32, smithay::utils::Logical>,
+) -> bool {
+    fullscreen && unobstructed_native && win_rect == out_geo
+}
+
+/// Select Smithay `FrameFlags` for a DRM output frame (#521).
+///
+/// Fullscreen windows on real GPUs opt into `ALLOW_PRIMARY_PLANE_SCANOUT_ANY` so client `XR24`
+/// buffers can scan out directly even when the compositor swapchain uses `AR24`. Display-only
+/// drivers (`DisplayLink` `evdi`, USB `udl`, software fallback) and software-gamma overlays always
+/// stay composited.
+const fn drm_frame_flags(display_only: bool, sw_gamma_overlay: bool, allow_any_scanout: bool) -> FrameFlags {
+    if display_only {
+        FrameFlags::empty()
+    } else if !sw_gamma_overlay && allow_any_scanout {
+        FrameFlags::DEFAULT.union(FrameFlags::ALLOW_PRIMARY_PLANE_SCANOUT_ANY)
+    } else {
+        FrameFlags::DEFAULT
+    }
+}
+
+/// Per-output `zwp_linux_dmabuf_feedback_v1` pair: default sampling feedback for composited
+/// surfaces and a primary-plane scanout-tranche feedback for unobstructed fullscreen windows.
+struct SurfaceDmabufFeedback {
+    render_feedback: DmabufFeedback,
+    scanout_feedback: DmabufFeedback,
+}
+
+fn build_output_dmabuf_feedback(gpu: &GpuDevice, drm_output: &ManagedDrmOutput) -> Option<SurfaceDmabufFeedback> {
+    if gpu.display_only || gpu.render_formats.is_empty() {
+        return None;
+    }
+    let render_set: FormatSet = gpu.render_formats.iter().copied().collect();
+    let scanout_formats: FormatSet = drm_output.with_compositor(|c| {
+        c.surface()
+            .plane_info()
+            .formats
+            .iter()
+            .copied()
+            .collect::<FormatSet>()
+            .intersection(&render_set)
+            .copied()
+            .collect()
+    });
+    scanout_formats.iter().next()?;
+    let builder = DmabufFeedbackBuilder::new(gpu.render_node.dev_id(), gpu.render_formats.clone());
+    let render_feedback = builder.clone().build().ok()?;
+    let scanout_feedback = builder
+        .add_preference_tranche(gpu.primary_node.dev_id(), TrancheFlags::Scanout, scanout_formats, 4u32..=6)
+        .build()
+        .ok()?;
+    Some(SurfaceDmabufFeedback { render_feedback, scanout_feedback })
+}
+
+/// Bounded wait cap for a mailbox-bypassed explicit-sync acquire point right before scanout (`#521`).
+const MAILBOX_ACQUIRE_WAIT_NS: i64 = 2_000_000;
+
+/// Synchronize any mailbox-bypassed `wp_linux_drm_syncobj_v1` acquire points on visible windows
+/// before rendering or scanning out `output` (`#521`).
+fn wait_output_acquire_points(state: &mut NeoDeskComp, output: &Output) {
+    let (render_output, _, _) = state.render_target_for_output(output);
+    let mut surfaces: Vec<WlSurface> = Vec::new();
+    for window in state.space.elements() {
+        if !state.window_belongs_to_output(window, &render_output) {
+            continue;
+        }
+        window.with_surfaces(|surface, _| surfaces.push(surface.clone()));
+    }
+    let now_ns = i64::try_from(std::time::Duration::from(Clock::<Monotonic>::new().now()).as_nanos()).unwrap_or(0);
+    let deadline_ns = now_ns.saturating_add(MAILBOX_ACQUIRE_WAIT_NS);
+    for surface in surfaces {
+        let mut need_fallback: Option<smithay::wayland::drm_syncobj::DrmSyncPoint> = None;
+        smithay::wayland::compositor::with_states(&surface, |states| {
+            let Some(cell) = states.data_map.get::<RefCell<crate::handlers::SurfaceSyncMailbox>>() else {
+                return;
+            };
+            let mut mb = cell.borrow_mut();
+            if mb.fallback_armed {
+                return;
+            }
+            let Some(pt) = mb.unwaited_acquire.take() else {
+                return;
+            };
+            if pt.is_signaled() || pt.wait(deadline_ns).is_ok() {
+                return;
+            }
+            mb.fallback_armed = true;
+            mb.reset_mailbox();
+            need_fallback = Some(pt.clone());
+            mb.unwaited_acquire = Some(pt);
+        });
+        if let Some(pt) = need_fallback
+            && let Ok((_blocker, source)) = pt.generate_blocker()
+        {
+            let surf = surface.clone();
+            let _ = state.loop_handle.insert_source(source, move |(), &mut (), comp| {
+                smithay::wayland::compositor::with_states(&surf, |states| {
+                    if let Some(cell) = states.data_map.get::<RefCell<crate::handlers::SurfaceSyncMailbox>>() {
+                        let mut mb = cell.borrow_mut();
+                        mb.unwaited_acquire = None;
+                        mb.fallback_armed = false;
+                    }
+                });
+                comp.needs_redraw = true;
+                Ok(())
+            });
+        }
+    }
+}
+
+fn update_output_dmabuf_feedback(
+    state: &NeoDeskComp,
+    output: &Output,
+    states: &RenderElementStates,
+    feedback: Option<&SurfaceDmabufFeedback>,
+) {
+    let (render_output, _, _) = state.render_target_for_output(output);
+    for window in state.space.elements() {
+        if !state.window_belongs_to_output(window, &render_output) {
+            continue;
+        }
+        window.with_surfaces(|surface, surface_states| {
+            update_surface_primary_scanout_output(
+                surface,
+                output,
+                surface_states,
+                None,
+                states,
+                default_primary_scanout_output_compare,
+            );
+        });
+        if let Some(fb) = feedback {
+            window.send_dmabuf_feedback(output, surface_primary_scanout_output, |surface, _| {
+                select_dmabuf_feedback(surface, states, &fb.render_feedback, &fb.scanout_feedback)
+            });
+        }
+    }
+}
+
 /// Everything needed to draw one window as it looked under Hyprland: rounded content, border, glow.
 struct WindowLook<'s> {
     shaders: &'s Shaders,
@@ -400,6 +548,7 @@ fn push_window_elements<'a>(
     now: std::time::Instant,
     out_geo: Rectangle<i32, smithay::utils::Logical>,
     scale: f64,
+    surface_kind: Kind,
     look: Option<&WindowLook<'_>>,
     decor_cache: &mut HashMap<String, DecorCacheEntry>,
     resize_snapshots: &mut HashMap<String, ResizeSnapshotEntry>,
@@ -414,7 +563,7 @@ fn push_window_elements<'a>(
     }
     let render_loc: smithay::utils::Point<i32, Physical> =
         (win_loc - geo.loc - out_geo.loc).to_physical_precise_round(scale);
-    let surfaces = render_elements_from_surface_tree(renderer, &surface, render_loc, scale, 1.0, Kind::Unspecified);
+    let surfaces = render_elements_from_surface_tree(renderer, &surface, render_loc, scale, 1.0, surface_kind);
     let Some(look) = look else {
         out.extend(surfaces.into_iter().map(DrmElement::Surface));
         return;
@@ -617,23 +766,28 @@ fn push_window_popups<'a>(
 ///
 /// Each `layer_map_for_output` guard is scoped tightly and dropped before any other call so it can
 /// never self-deadlock on the output's `Mutex<LayerMap>`.
-/// Returns `(elements, cursor_count)` where the first `cursor_count` entries are cursor elements.
+/// Returns `(elements, cursor_count, direct_scanout_window)` where the first `cursor_count` entries
+/// are cursor elements and `direct_scanout_window` is true when an unobstructed fullscreen window
+/// fills the output at native scale.
 fn build_output_elements<'a>(
     state: &NeoDeskComp,
     output: &Output,
     shaders: Option<&Shaders>,
     caches: &mut RenderCaches,
     renderer: &mut DrmRenderer<'a>,
-) -> (Vec<RelocateRenderElement<DrmElement<'a>>>, usize) {
+) -> (Vec<RelocateRenderElement<DrmElement<'a>>>, usize, bool) {
     if caches.cursor_generation != state.cursor_generation {
         caches.cursor = CursorThemeCache::with_preferences(&state.cursor_theme, state.cursor_size);
         caches.cursor_generation = state.cursor_generation;
     }
     let (render_output, out_geo, base_scale) = state.render_target_for_output(output);
     if state.is_locked() {
-        return build_locked_elements(state, &render_output, out_geo, base_scale, &mut caches.cursor, renderer);
+        let (elems, cur) =
+            build_locked_elements(state, &render_output, out_geo, base_scale, &mut caches.cursor, renderer);
+        return (elems, cur, false);
     }
     let (scale, mag_offset) = state.magnifier_transform(out_geo, base_scale);
+    let magnifier_active = (scale - base_scale).abs() > f64::EPSILON || mag_offset != (0, 0).into();
 
     let mut out_elements: Vec<DrmElement<'a>> = Vec::new();
 
@@ -658,59 +812,18 @@ fn build_output_elements<'a>(
     }
 
     // 4. Normal desktop windows, front-to-back, each drawn as under Hyprland (rounded, bordered, focus glow).
-    let focused_id = state
-        .seat
-        .get_keyboard()
-        .and_then(|keyboard| keyboard.current_focus())
-        .and_then(|target| WaylandFocus::wl_surface(&target).map(|s| s.id()));
-    push_window_popups(state, &render_output, out_geo, scale, renderer, &mut out_elements);
-    for window in state.space.elements().rev() {
-        if !state.window_belongs_to_output(window, &render_output) {
-            continue;
-        }
-        let Some(win_loc) = state.space.element_location(window) else {
-            continue;
-        };
-        let mut bbox = window.bbox();
-        let geom_loc = window.geometry().loc;
-        bbox.loc += win_loc - geom_loc;
-        if !out_geo.overlaps(bbox) {
-            continue;
-        }
-        let managed = state.windows.iter().find(|m| m.window == *window);
-        let fullscreen = managed.is_some_and(|m| m.fullscreen);
-        let undecorated_popup = managed.is_some_and(crate::state::ManagedWindow::is_undecorated_popup);
-        let tile_clip = managed.and_then(|m| state.tile_on_screen(m, win_loc));
-        let transition = managed.filter(|m| !m.fullscreen).and_then(|m| m.transition);
-        let address = managed.map_or_else(String::new, |m| m.address.clone());
-        let focused = focused_id.as_ref().zip(window.wl_surface()).is_some_and(|(id, top)| top.id() == *id);
-        // Always draw rounded corners and the crisp theme border ring on non-fullscreen tiled windows
-        // even when Game Mode is active (`H299`); fullscreen games already bypass decorations via
-        // `!fullscreen` and take direct primary-plane scanout with VRR.
-        let look = shaders
-            .filter(|_| should_draw_window_decorations(fullscreen, undecorated_popup, !address.is_empty()))
-            .map(|shaders| WindowLook {
-                shaders,
-                focused,
-                accent: state.effects.accent_rgba,
-                light: state.effects.light_rgba,
-            });
-        push_window_elements(
-            window,
-            &address,
-            win_loc,
-            tile_clip,
-            transition,
-            std::time::Instant::now(),
-            out_geo,
-            scale,
-            look.as_ref(),
-            &mut caches.decor,
-            &mut caches.resize_snapshots,
-            renderer,
-            &mut out_elements,
-        );
-    }
+    let direct_scanout_window = push_output_windows(
+        state,
+        &render_output,
+        out_geo,
+        scale,
+        magnifier_active,
+        cursor_count,
+        shaders,
+        caches,
+        renderer,
+        &mut out_elements,
+    );
 
     // 5 & 6. Bottom and Background (wallpaper) layers beneath windows.
     {
@@ -732,7 +845,85 @@ fn build_output_elements<'a>(
         .into_iter()
         .map(|e| RelocateRenderElement::from_element(e, mag_offset, Relocate::Relative))
         .collect();
-    (relocated, cursor_count)
+    (relocated, cursor_count, direct_scanout_window)
+}
+
+#[allow(clippy::too_many_arguments)] // grouped per-output frame-builder context
+fn push_output_windows<'a>(
+    state: &NeoDeskComp,
+    render_output: &Output,
+    out_geo: Rectangle<i32, smithay::utils::Logical>,
+    scale: f64,
+    magnifier_active: bool,
+    cursor_count: usize,
+    shaders: Option<&Shaders>,
+    caches: &mut RenderCaches,
+    renderer: &mut DrmRenderer<'a>,
+    out_elements: &mut Vec<DrmElement<'a>>,
+) -> bool {
+    let focused_id = state
+        .seat
+        .get_keyboard()
+        .and_then(|keyboard| keyboard.current_focus())
+        .and_then(|target| WaylandFocus::wl_surface(&target).map(|s| s.id()));
+    push_window_popups(state, render_output, out_geo, scale, renderer, out_elements);
+    let mut direct_scanout_window = false;
+    for window in state.space.elements().rev() {
+        if !state.window_belongs_to_output(window, render_output) {
+            continue;
+        }
+        let Some(win_loc) = state.space.element_location(window) else {
+            continue;
+        };
+        let mut bbox = window.bbox();
+        let geom_loc = window.geometry().loc;
+        bbox.loc += win_loc - geom_loc;
+        if !out_geo.overlaps(bbox) {
+            continue;
+        }
+        let managed = state.windows.iter().find(|m| m.window == *window);
+        let fullscreen = managed.is_some_and(|m| m.fullscreen);
+        let undecorated_popup = managed.is_some_and(crate::state::ManagedWindow::is_undecorated_popup);
+        let tile_clip = managed.and_then(|m| state.tile_on_screen(m, win_loc));
+        let transition = managed.filter(|m| !m.fullscreen).and_then(|m| m.transition);
+        let address = managed.map_or_else(String::new, |m| m.address.clone());
+        let focused = focused_id.as_ref().zip(window.wl_surface()).is_some_and(|(id, top)| top.id() == *id);
+        let unobstructed_native = out_elements.len() == cursor_count && transition.is_none() && !magnifier_active;
+        let win_rect = Rectangle::new(win_loc, window.geometry().size);
+        let scanout_candidate = is_direct_scanout_candidate(fullscreen, unobstructed_native, win_rect, out_geo);
+        if scanout_candidate {
+            direct_scanout_window = true;
+        }
+        let surface_kind = if scanout_candidate { Kind::ScanoutCandidate } else { Kind::Unspecified };
+        // Always draw rounded corners and the crisp theme border ring on non-fullscreen tiled windows
+        // even when Game Mode is active (`H299`); fullscreen windows already bypass decorations via
+        // `!fullscreen` and take direct primary-plane scanout.
+        let look = shaders
+            .filter(|_| should_draw_window_decorations(fullscreen, undecorated_popup, !address.is_empty()))
+            .map(|shaders| WindowLook {
+                shaders,
+                focused,
+                accent: state.effects.accent_rgba,
+                light: state.effects.light_rgba,
+            });
+        push_window_elements(
+            window,
+            &address,
+            win_loc,
+            tile_clip,
+            transition,
+            std::time::Instant::now(),
+            out_geo,
+            scale,
+            surface_kind,
+            look.as_ref(),
+            &mut caches.decor,
+            &mut caches.resize_snapshots,
+            renderer,
+            out_elements,
+        );
+    }
+    direct_scanout_window
 }
 
 /// Per-runtime render caches kept across frames.
@@ -969,7 +1160,7 @@ fn light_connector(
         let refresh_mhz = i32::try_from(drm_mode.vrefresh().saturating_mul(1000)).unwrap_or(60_000);
         let scale = choose_output_scale(width, height, info.size());
         let output = NeoDeskComp::new_output_object(name, &description, width, height, refresh_mhz, scale, phys_mm);
-        match gpu.output_manager.lock().initialize_output(
+        let init_res = gpu.output_manager.lock().initialize_output(
             crtc_handle,
             drm_mode,
             &[conn_handle],
@@ -977,7 +1168,8 @@ fn light_connector(
             None,
             renderer,
             &empty_elements,
-        ) {
+        );
+        match init_res {
             Ok(drm_output) => {
                 log_drm(&format!("enabled {name} at {width}x{height}@{}Hz (scale {scale})", drm_mode.vrefresh()));
                 let meta = OutputMeta {
@@ -990,6 +1182,7 @@ fn light_connector(
                     independent_scale: None,
                     preferred_primary: false,
                 };
+                let dmabuf_feedback = build_output_dmabuf_feedback(gpu, &drm_output);
                 state.register_output_with_meta(&output, meta);
                 gpu.crtcs.insert(
                     crtc_handle,
@@ -998,6 +1191,7 @@ fn light_connector(
                         connector_name: name.to_owned(),
                         output,
                         drm_output,
+                        dmabuf_feedback,
                         waiting_vblank: false,
                         vblank_submitted_at: None,
                         vblank_timeouts: 0,
@@ -1264,7 +1458,7 @@ fn collect_output_buffers(state: &NeoDeskComp, output: &Output) -> Vec<smithay::
 fn collect_output_presentation_feedback(
     state: &NeoDeskComp,
     output: &Output,
-    render_states: &smithay::backend::renderer::element::RenderElementStates,
+    render_states: &RenderElementStates,
 ) -> OutputPresentationFeedback {
     let mut feedback = OutputPresentationFeedback::new(output);
     let (render_output, _, _) = state.render_target_for_output(output);
@@ -1342,6 +1536,8 @@ struct ActiveCrtc {
     connector_name: String,
     output: Output,
     drm_output: ManagedDrmOutput,
+    /// Per-output `zwp_linux_dmabuf_feedback_v1` default/scanout pair (`None` on display-only nodes).
+    dmabuf_feedback: Option<SurfaceDmabufFeedback>,
     waiting_vblank: bool,
     /// Monotonic instant when the in-flight page flip was queued (watchdog for USB/DisplayLink/DP-MST stalls).
     vblank_submitted_at: Option<std::time::Instant>,
@@ -1470,6 +1666,8 @@ struct GpuDevice {
     /// scanout framebuffers linearly on the CPU over cross-GPU PRIME: forces linear-only formats,
     /// software-composited cursor (`FrameFlags::empty()`), and explicit GPU fence sync before flip.
     display_only: bool,
+    /// Renderer-importable `(fourcc, modifier)` pairs used to intersect primary-plane scanout tranches.
+    render_formats: Vec<Format>,
     output_manager: DrmOutMgr,
     crtcs: HashMap<crtc::Handle, ActiveCrtc>,
     /// Connected `non-desktop` VR HMD connectors advertised on `wp_drm_lease_device_v1`.
@@ -1671,14 +1869,21 @@ impl DrmRuntime {
         };
 
         let cursor_gbm = if display_only { None } else { Some(gbm) };
-        let output_manager =
-            DrmOutputManager::new(drm_device, allocator, exporter, cursor_gbm, SUPPORTED_FORMATS, render_formats);
+        let output_manager = DrmOutputManager::new(
+            drm_device,
+            allocator,
+            exporter,
+            cursor_gbm,
+            SUPPORTED_FORMATS,
+            render_formats.clone(),
+        );
 
         let gpu = GpuDevice {
             primary_node: node,
             render_node,
             target_node,
             display_only,
+            render_formats,
             output_manager,
             crtcs: HashMap::new(),
             leasable_connectors: HashSet::new(),
@@ -1773,6 +1978,7 @@ impl DrmRuntime {
                         }
                         drop(rt);
                         if let Some(output) = finished_output {
+                            comp.set_output_waiting_vblank(&output, false);
                             if let Some((feedback, vrr)) = finished_feedback {
                                 deliver_presentation_feedback(feedback, &output, *meta, vrr);
                             }
@@ -1785,6 +1991,7 @@ impl DrmRuntime {
                         }
                     }
                     DrmEvent::Error(_) => {
+                        let mut cleared_outputs: Vec<Output> = Vec::new();
                         if let Some(gpu) = rt.devices.get_mut(&dev_id) {
                             for active in gpu.crtcs.values_mut() {
                                 let _ = active.drm_output.frame_submitted();
@@ -1795,7 +2002,12 @@ impl DrmRuntime {
                                     fb.discarded();
                                 }
                                 active.pending_redraw = true;
+                                cleared_outputs.push(active.output.clone());
                             }
+                        }
+                        drop(rt);
+                        for output in cleared_outputs {
+                            comp.set_output_waiting_vblank(&output, false);
                         }
                         comp.needs_redraw = true;
                     }
@@ -1981,7 +2193,7 @@ impl DrmRuntime {
             let mut render_elements: DrmOutputRenderElements<DrmRenderer<'_>, RelocateRenderElement<DrmElement<'_>>> =
                 DrmOutputRenderElements::with_capacity(gpu.crtcs.len());
             for (&h, other) in &gpu.crtcs {
-                let (elems, _cursor_count) =
+                let (elems, _cursor_count, _scanout) =
                     build_output_elements(state, &other.output, gpu.shaders.as_ref(), &mut self.caches, &mut renderer);
                 render_elements.add_output(&h, clear, elems);
             }
@@ -2001,6 +2213,7 @@ impl DrmRuntime {
                         }
                         active.pending_redraw = true;
                         active.failed_frames = 0;
+                        state.set_output_waiting_vblank(&active.output, false);
                     }
                     log_drm(&format!(
                         "switched {name} to {}x{}@{}Hz",
@@ -2073,6 +2286,7 @@ impl DrmRuntime {
                     active.pending_buffers.clear();
                     active.waiting_vblank = false;
                     active.vblank_submitted_at = None;
+                    state.set_output_waiting_vblank(&active.output, false);
                     if let Some(mut fb) = active.pending_presentation.take() {
                         fb.discarded();
                     }
@@ -2156,8 +2370,10 @@ impl DrmRuntime {
                     continue;
                 }
                 active.pending_redraw = false;
-                let (mut elements, mut cursor_count) =
+                wait_output_acquire_points(state, &active.output);
+                let (mut elements, mut cursor_count, direct_scanout_window) =
                     build_output_elements(state, &active.output, gpu.shaders.as_ref(), &mut self.caches, &mut renderer);
+                let mut sw_gamma_overlay = false;
                 // DisplayLink / virtual CRTCs without hardware gamma LUTs receive a warm software tint overlay.
                 if !active.hw_gamma_supported
                     && !state.is_locked()
@@ -2181,6 +2397,7 @@ impl DrmRuntime {
                         RelocateRenderElement::from_element(DrmElement::Solid(tint), (0, 0), Relocate::Relative),
                     );
                     cursor_count += 1;
+                    sw_gamma_overlay = true;
                 }
 
                 let clear =
@@ -2203,17 +2420,9 @@ impl DrmRuntime {
                 if vrr_ok {
                     state.game_mode.vrr_active = true;
                 }
-                let frame_flags = if gpu.display_only {
-                    // DisplayLink `evdi` / USB `udl`: composite everything (including the cursor and tiled
-                    // client DMA-BUFs) cleanly in GLES into the linear primary framebuffer so `evdi`'s
-                    // cursor plane (`stride = 4 * width`) and direct tiled scanout can never cause
-                    // artifacts, ghosting, or digital noise.
-                    FrameFlags::empty()
-                } else if state.game_mode.enabled || state.protocols.any_tearing_hint() {
-                    FrameFlags::DEFAULT | FrameFlags::ALLOW_PRIMARY_PLANE_SCANOUT_ANY
-                } else {
-                    FrameFlags::DEFAULT
-                };
+                let allow_any_scanout =
+                    direct_scanout_window || state.game_mode.enabled || state.protocols.any_tearing_hint();
+                let frame_flags = drm_frame_flags(gpu.display_only, sw_gamma_overlay, allow_any_scanout);
                 match active.drm_output.render_frame(&mut renderer, &elements, clear, frame_flags) {
                     Ok(res) if !res.is_empty => {
                         if (gpu.display_only || res.needs_sync())
@@ -2221,6 +2430,12 @@ impl DrmRuntime {
                         {
                             let _ = element.sync.wait();
                         }
+                        update_output_dmabuf_feedback(
+                            state,
+                            &active.output,
+                            &res.states,
+                            active.dmabuf_feedback.as_ref(),
+                        );
                         let feedback = collect_output_presentation_feedback(state, &active.output, &res.states);
                         let frame_buffers = collect_output_buffers(state, &active.output);
                         match active.drm_output.queue_frame(()) {
@@ -2232,6 +2447,7 @@ impl DrmRuntime {
                                 active.waiting_vblank = true;
                                 active.vblank_submitted_at = Some(std::time::Instant::now());
                                 active.failed_frames = 0;
+                                state.set_output_waiting_vblank(&active.output, true);
                             }
                             Err(err) => {
                                 let mut fb = feedback;
@@ -2382,6 +2598,7 @@ impl DrmRuntime {
             gpu.failed_connectors.clear();
             for active in gpu.crtcs.values_mut() {
                 active.waiting_vblank = false;
+                state.set_output_waiting_vblank(&active.output, false);
                 active.signal = Signal::On;
                 active.gamma_generation = u64::MAX;
                 active.vblank_submitted_at = None;
@@ -3203,5 +3420,50 @@ mod tests {
         assert!(!should_draw_window_decorations(true, false, true));
         assert!(!should_draw_window_decorations(false, true, true));
         assert!(!should_draw_window_decorations(false, false, false));
+    }
+
+    #[test]
+    fn direct_scanout_candidate_requires_unobstructed_native_fullscreen() {
+        let out = Rectangle::new((0, 0).into(), (1920, 1080).into());
+        let smaller = Rectangle::new((0, 0).into(), (1280, 720).into());
+        assert!(is_direct_scanout_candidate(true, true, out, out));
+        assert!(!is_direct_scanout_candidate(false, true, out, out));
+        assert!(!is_direct_scanout_candidate(true, false, out, out));
+        assert!(!is_direct_scanout_candidate(true, true, smaller, out));
+    }
+
+    #[test]
+    fn drm_frame_flags_allow_any_scanout_for_fullscreen_but_never_display_only_or_sw_gamma() {
+        assert_eq!(drm_frame_flags(true, false, true), FrameFlags::empty());
+        assert_eq!(drm_frame_flags(false, true, true), FrameFlags::DEFAULT);
+        assert_eq!(drm_frame_flags(false, false, false), FrameFlags::DEFAULT);
+        assert!(drm_frame_flags(false, false, true).contains(FrameFlags::ALLOW_PRIMARY_PLANE_SCANOUT_ANY));
+    }
+
+    #[test]
+    fn mailbox_acquire_blocker_bypass_only_triggers_on_subsequent_vblank_commits() {
+        use crate::handlers::should_bypass_acquire_blocker;
+        use crate::state::OutputVblankPhase;
+        let in_vblank = Some(OutputVblankPhase { waiting_vblank: true, frame_seq: 7 });
+        let idle = Some(OutputVblankPhase { waiting_vblank: false, frame_seq: 7 });
+        // First commit during VBlank after idle never bypasses.
+        assert_eq!(should_bypass_acquire_blocker(in_vblank, false, false, 5, 0, false), (false, 7, 1, false));
+        // Second+ commits during the same VBlank bypass so superseded mailbox buffers release immediately.
+        assert_eq!(should_bypass_acquire_blocker(in_vblank, false, false, 7, 1, false), (true, 7, 2, false));
+        assert_eq!(should_bypass_acquire_blocker(in_vblank, false, false, 7, 2, false), (true, 7, 3, false));
+        // Consecutive VBlank carries active mailbox mode cleanly without a 60 Hz re-block spike.
+        let next = Some(OutputVblankPhase { waiting_vblank: true, frame_seq: 8 });
+        assert_eq!(should_bypass_acquire_blocker(next, false, false, 7, 50, false), (true, 8, 1, true));
+        // Slowing down to 1 commit in seq 8 exits mailbox mode cleanly on seq 9.
+        let seq9 = Some(OutputVblankPhase { waiting_vblank: true, frame_seq: 9 });
+        assert_eq!(should_bypass_acquire_blocker(seq9, false, false, 8, 1, true), (false, 9, 1, false));
+        // FIFO barrier, commit timer, non-mailbox idle output, or active resize (None) never bypass.
+        assert_eq!(should_bypass_acquire_blocker(in_vblank, true, false, 7, 2, true), (false, 7, 0, false));
+        assert_eq!(should_bypass_acquire_blocker(in_vblank, false, true, 7, 2, true), (false, 7, 0, false));
+        assert_eq!(should_bypass_acquire_blocker(idle, false, false, 7, 1, false), (false, 7, 0, false));
+        assert_eq!(should_bypass_acquire_blocker(None, false, false, 7, 2, true), (false, 7, 0, false));
+        // Skipping a VBlank (idle gap) resets cleanly to commit #1.
+        let gap = Some(OutputVblankPhase { waiting_vblank: true, frame_seq: 10 });
+        assert_eq!(should_bypass_acquire_blocker(gap, false, false, 7, 50, true), (false, 10, 1, false));
     }
 }

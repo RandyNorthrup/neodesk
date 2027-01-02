@@ -4,6 +4,7 @@
 //! Smithay Wayland protocol handler implementations for [`NeoDeskComp`].
 
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::os::fd::OwnedFd;
 use std::time::{Duration, Instant};
 
@@ -11,6 +12,7 @@ use neodesk_core::compositor::neodesk::Event;
 use smithay::backend::allocator::dmabuf::Dmabuf;
 use smithay::backend::drm::DrmNode;
 use smithay::backend::input::{InputTime, KeyState, TouchSlot};
+use smithay::backend::renderer::sync::Fence;
 use smithay::backend::renderer::utils::on_commit_buffer_handler;
 use smithay::desktop::{
     LayerSurface as DesktopLayerSurface, PopupKind, Window, WindowSurfaceType, layer_map_for_output,
@@ -30,6 +32,7 @@ use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::reexports::wayland_server::{Client, Resource};
 use smithay::utils::{IsAlive, Logical, Point, Rectangle, SERIAL_COUNTER, Serial};
 use smithay::wayland::buffer::BufferHandler;
+use smithay::wayland::commit_timing::CommitTimerStateUserData;
 use smithay::wayland::compositor::{
     BufferAssignment, CompositorClientState, CompositorHandler, CompositorState, SubsurfaceCachedState,
     SurfaceAttributes, add_blocker, add_pre_commit_hook, get_children, get_parent, is_sync_subsurface, with_states,
@@ -38,7 +41,8 @@ use smithay::wayland::dmabuf::{DmabufGlobal, DmabufHandler, DmabufState, ImportN
 use smithay::wayland::drm_lease::{
     DrmLease, DrmLeaseBuilder, DrmLeaseHandler, DrmLeaseRequest, DrmLeaseState, LeaseRejected,
 };
-use smithay::wayland::drm_syncobj::{DrmSyncobjCachedState, DrmSyncobjHandler, DrmSyncobjState};
+use smithay::wayland::drm_syncobj::{DrmSyncPoint, DrmSyncobjCachedState, DrmSyncobjHandler, DrmSyncobjState};
+use smithay::wayland::fifo::FifoCachedState;
 use smithay::wayland::foreign_toplevel_list::{ForeignToplevelListHandler, ForeignToplevelListState};
 use smithay::wayland::fractional_scale::FractionalScaleHandler;
 use smithay::wayland::idle_inhibit::IdleInhibitHandler;
@@ -126,6 +130,89 @@ fn apply_pending_desync_subsurface_positions(parent: &WlSurface) -> bool {
 /// Tracks whether a `wlr-layer-shell` surface has already presented an initial buffer.
 struct LayerSurfaceMapped(std::sync::atomic::AtomicBool);
 
+/// Per-surface mailbox explicit-sync state between DRM `VBlanks` (`#521`).
+#[derive(Default)]
+pub(crate) struct SurfaceSyncMailbox {
+    frame_seq: u64,
+    commits_in_seq: u32,
+    prev_seq_was_mailbox: bool,
+    pub(crate) unwaited_acquire: Option<DrmSyncPoint>,
+    pub(crate) fallback_armed: bool,
+}
+
+impl SurfaceSyncMailbox {
+    pub(crate) const fn reset_mailbox(&mut self) {
+        self.commits_in_seq = 0;
+        self.prev_seq_was_mailbox = false;
+    }
+}
+
+/// Pure decision helper for [`NeoDeskComp::new_surface`]'s explicit-sync pre-commit hook (`#521`).
+///
+/// Only high-rate mailbox streams (2+ commits inside a single DRM `VBlank` interval, carried across
+/// consecutive active `VBlanks` without FIFO barriers, commit timers, synchronized subsurfaces, or
+/// active resize transactions) bypass the per-commit `eventfd` blocker so superseded buffers
+/// release immediately while the final chosen buffer is synchronized once before render/scanout.
+pub(crate) const fn should_bypass_acquire_blocker(
+    vblank_phase: Option<crate::state::OutputVblankPhase>,
+    has_fifo: bool,
+    has_timer: bool,
+    prev_seq: u64,
+    prev_commits: u32,
+    prev_seq_was_mailbox: bool,
+) -> (bool, u64, u32, bool) {
+    if has_fifo || has_timer {
+        return (false, prev_seq, 0, false);
+    }
+    let Some(phase) = vblank_phase else {
+        return (false, prev_seq, 0, false);
+    };
+    if !phase.waiting_vblank {
+        // If a commit arrives in the microsecond window between VBlank completion and the next
+        // `queue_frame` while this surface is already in an active mailbox stream, keep bypassing
+        // so `wait_output_acquire_points` synchronizes the freshest buffer without a 60 Hz stall.
+        if prev_seq == phase.frame_seq && (prev_seq_was_mailbox || prev_commits >= 2) {
+            return (true, prev_seq, prev_commits.saturating_add(1), prev_seq_was_mailbox);
+        }
+        return (false, prev_seq, 0, false);
+    }
+    if prev_seq == phase.frame_seq {
+        let next_commits = prev_commits.saturating_add(1);
+        let bypass = prev_seq_was_mailbox || next_commits >= 2;
+        (bypass, phase.frame_seq, next_commits, prev_seq_was_mailbox)
+    } else if phase.frame_seq == prev_seq.wrapping_add(1) {
+        let carried = prev_commits >= 2;
+        (carried, phase.frame_seq, 1, carried)
+    } else {
+        (false, phase.frame_seq, 1, false)
+    }
+}
+
+fn record_surface_acquire_point(surface: &WlSurface) {
+    with_states(surface, |states| {
+        let mut attrs = states.cached_state.get::<SurfaceAttributes>();
+        let buffer = &attrs.current().buffer;
+        if matches!(buffer, Some(BufferAssignment::NewBuffer(_))) {
+            let acq = states.cached_state.get::<DrmSyncobjCachedState>().current().acquire_point.clone();
+            if acq.is_some() || states.data_map.get::<RefCell<SurfaceSyncMailbox>>().is_some() {
+                states.data_map.insert_if_missing(|| RefCell::new(SurfaceSyncMailbox::default()));
+                if let Some(cell) = states.data_map.get::<RefCell<SurfaceSyncMailbox>>() {
+                    let mut mb = cell.borrow_mut();
+                    mb.unwaited_acquire = acq;
+                    mb.fallback_armed = false;
+                }
+            }
+        } else if matches!(buffer, Some(BufferAssignment::Removed))
+            && let Some(cell) = states.data_map.get::<RefCell<SurfaceSyncMailbox>>()
+        {
+            let mut mb = cell.borrow_mut();
+            mb.unwaited_acquire = None;
+            mb.fallback_armed = false;
+            mb.reset_mailbox();
+        }
+    });
+}
+
 impl CompositorHandler for NeoDeskComp {
     fn compositor_state(&mut self) -> &mut CompositorState {
         &mut self.compositor_state
@@ -133,6 +220,8 @@ impl CompositorHandler for NeoDeskComp {
 
     fn new_surface(&mut self, surface: &WlSurface) {
         add_pre_commit_hook::<Self, _>(surface, |state, _dh, surface| {
+            let vblank_phase =
+                if is_sync_subsurface(surface) { None } else { state.output_vblank_phase_for_surface(surface) };
             let maybe_blocker = with_states(surface, |states| {
                 let has_new_buffer = matches!(
                     states.cached_state.get::<SurfaceAttributes>().pending().buffer,
@@ -144,7 +233,32 @@ impl CompositorHandler for NeoDeskComp {
                 let mut guard = states.cached_state.get::<DrmSyncobjCachedState>();
                 let pending = guard.pending();
                 pending.release_point.as_ref()?;
-                pending.acquire_point.as_ref().and_then(|pt| pt.generate_blocker().ok())
+                let acquire = pending.acquire_point.as_ref()?;
+                let has_fifo = states.cached_state.get::<FifoCachedState>().pending().wait_barrier;
+                let has_timer =
+                    states.data_map.get::<CommitTimerStateUserData>().is_some_and(|t| t.borrow().timestamp.is_some());
+                states.data_map.insert_if_missing(|| RefCell::new(SurfaceSyncMailbox::default()));
+                if let Some(cell) = states.data_map.get::<RefCell<SurfaceSyncMailbox>>() {
+                    let mut mb = cell.borrow_mut();
+                    let (bypass, seq, commits, carried) = should_bypass_acquire_blocker(
+                        vblank_phase,
+                        has_fifo,
+                        has_timer,
+                        mb.frame_seq,
+                        mb.commits_in_seq,
+                        mb.prev_seq_was_mailbox,
+                    );
+                    mb.frame_seq = seq;
+                    mb.commits_in_seq = commits;
+                    mb.prev_seq_was_mailbox = carried;
+                    if bypass {
+                        return None;
+                    }
+                }
+                if acquire.is_signaled() {
+                    return None;
+                }
+                acquire.generate_blocker().ok()
             });
             if let Some((blocker, source)) = maybe_blocker {
                 let surf = surface.clone();
@@ -181,6 +295,7 @@ impl CompositorHandler for NeoDeskComp {
 
     #[allow(clippy::too_many_lines)] // full Wayland surface commit path across toplevels, popups, and layers
     fn commit(&mut self, surface: &WlSurface) {
+        record_surface_acquire_point(surface);
         on_commit_buffer_handler::<Self>(surface);
         crate::blur::commit(surface);
         if is_sync_subsurface(surface) {
