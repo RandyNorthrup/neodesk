@@ -20,7 +20,8 @@ use neodesk_pam::pin::{self, DEFAULT_ITERATIONS, PinKind, PinMeta};
 
 use neodesk_core::compositor::hyprland_settings::STATE_FILE as HYPRLAND_SETTINGS_FILE;
 use neodesk_core::nvidia::{
-    NvidiaDriverBranch, conflicting_driver_packages, detect_nvidia_gpus_in, required_driver_branch,
+    NvidiaDriverBranch, conflicting_driver_packages, detect_nvidia_gpus_in, installed_driver_packages,
+    required_driver_branch,
 };
 use neodesk_core::paths::APP_NAME as NEODESK_APP_NAME;
 use serde_json::{Map, Value};
@@ -2089,6 +2090,35 @@ fn initialize_target_pacman_keyring(root: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// The `pacman` arguments that take the NVIDIA drivers off the new system which this PC has no use for. The ISO brings
+/// them for everybody, and they were copied along.
+///
+/// A card that is added later gets its driver at the next start, from `neodesk-helper gpu-sync`.
+fn unneeded_driver_removal_argv(
+    nvidia_branch: Option<NvidiaDriverBranch>,
+    installed: &BTreeSet<String>,
+) -> Option<Vec<&'static str>> {
+    let (remove, packages) = match nvidia_branch {
+        // Everything that only these drivers needed goes along.
+        None => ("-Rns", installed_driver_packages(installed)),
+        // Cards older than Maxwell run on Nouveau, which must never be blacklisted on the installed system.
+        Some(NvidiaDriverBranch::NouveauFallback) => (
+            "-Rdd",
+            conflicting_driver_packages(NvidiaDriverBranch::NouveauFallback)
+                .iter()
+                .copied()
+                .filter(|package| installed.contains(*package))
+                .collect(),
+        ),
+        Some(NvidiaDriverBranch::OpenModern | NvidiaDriverBranch::Legacy580) => return None,
+    };
+    (!packages.is_empty()).then(|| {
+        let mut argv = vec![TARGET_MOUNT, "/usr/bin/pacman", remove, "--noconfirm", "--"];
+        argv.extend(packages);
+        argv
+    })
+}
+
 fn install_missing_target_packages(
     root: &Path,
     gpus: &[GpuVendor],
@@ -2103,19 +2133,10 @@ fn install_missing_target_packages(
         run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/pacman", "-Qq"], None)
             .map_or_default(|out| out.lines().map(|l| l.trim().to_owned()).filter(|l| !l.is_empty()).collect());
 
-    // On pre-Maxwell GPUs (Nouveau fallback), strip any ISO-bundled proprietary NVIDIA packages so
-    // `nouveau` is never blacklisted on the installed system.
-    if nvidia_branch == Some(NvidiaDriverBranch::NouveauFallback) {
-        let stale: Vec<&str> = conflicting_driver_packages(NvidiaDriverBranch::NouveauFallback)
-            .iter()
-            .copied()
-            .filter(|p| installed.contains(*p))
-            .collect();
-        if !stale.is_empty() {
-            let mut rm = vec![TARGET_MOUNT, "/usr/bin/pacman", "-Rdd", "--noconfirm", "--"];
-            rm.extend(stale);
-            let _ = run_logged("/usr/bin/arch-chroot", &rm, None);
-        }
+    if let Some(argv) = unneeded_driver_removal_argv(nvidia_branch, &installed)
+        && let Err(err) = run_logged("/usr/bin/arch-chroot", &argv, None)
+    {
+        log_line(&format!("The NVIDIA drivers that this PC doesn't need stay installed: {err}"));
     }
 
     if !pkgs.is_empty() {
@@ -2989,6 +3010,31 @@ mod tests {
         assert_eq!(ext4_steps[1][0], "/usr/bin/resize2fs");
 
         assert!(filesystem_shrink_steps("/dev/nvme0n1p4", "xfs", 100 * 1024 * 1024 * 1024).is_err());
+    }
+
+    #[test]
+    fn a_pc_without_an_nvidia_card_keeps_none_of_its_drivers() {
+        let list = Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../packaging/iso/packages.x86_64");
+        let list = fs::read_to_string(list).expect("read packages.x86_64");
+        let on_the_iso: BTreeSet<String> = list
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with('#'))
+            .map(str::to_owned)
+            .collect();
+        let nvidia: Vec<&str> = on_the_iso.iter().map(String::as_str).filter(|name| name.contains("nvidia")).collect();
+        assert!(nvidia.contains(&"nvidia-utils"), "{nvidia:?}");
+
+        let argv = unneeded_driver_removal_argv(None, &on_the_iso).expect("the ISO brings the drivers");
+        assert_eq!(argv[..5], [TARGET_MOUNT, "/usr/bin/pacman", "-Rns", "--noconfirm", "--"]);
+        assert_eq!(argv[5..], nvidia, "all of them, and nothing else");
+        assert_eq!(unneeded_driver_removal_argv(None, &BTreeSet::from(["mesa".to_owned()])), None);
+
+        let old_card = unneeded_driver_removal_argv(Some(NvidiaDriverBranch::NouveauFallback), &on_the_iso);
+        assert!(old_card.is_some_and(|argv| argv[2] == "-Rdd" && argv.contains(&"nvidia-utils")));
+        for branch in [NvidiaDriverBranch::OpenModern, NvidiaDriverBranch::Legacy580] {
+            assert_eq!(unneeded_driver_removal_argv(Some(branch), &on_the_iso), None, "{branch:?}");
+        }
     }
 
     #[test]

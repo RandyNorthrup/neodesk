@@ -4655,6 +4655,15 @@ DRILLS = [
         r"luks2_command_enforces_cnsa2_aes256_xts_sha512_argon2id",
     ),
     Drill(
+        "installer-no-nvidia-driver-without-a-card",
+        "a PC without an NVIDIA card isn't left with a driver that every app opens at its start (#525)",
+        "crates/neodesk-installer/src/live.rs",
+        '        None => ("-Rns", installed_driver_packages(installed)),',
+        '        None => ("-Rns", Vec::new()),',
+        (CARGO, "test", "-p", "neodesk-installer", "--locked", "--lib", "live::tests"),
+        r"a_pc_without_an_nvidia_card_keeps_none_of_its_drivers",
+    ),
+    Drill(
         "installer-live-guard-refuses-host",
         "neodesk-installer refuses bare-metal disk writes outside a live ISO or without root privileges",
         "crates/neodesk-installer/src/live.rs",
