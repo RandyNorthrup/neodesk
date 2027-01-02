@@ -53,7 +53,7 @@ use crate::state::{NeoDeskComp, upright_output_size};
 
 smithay::backend::renderer::element::render_elements! {
     /// Composite element enum rendered offscreen for headless and nested output screencopies.
-    CaptureOutputElement<=GlesRenderer>;
+    pub(crate) CaptureOutputElement<=GlesRenderer>;
     Surface = WaylandSurfaceRenderElement<GlesRenderer>,
     Cursor = MemoryRenderBufferRenderElement<GlesRenderer>,
     Blur = BlurElement,
@@ -248,9 +248,10 @@ pub(crate) fn fulfill_pending_screencopies(
 
 /// Build the front-to-back render elements for `output` on headless/nested backends (cursor, Overlay/Top layers,
 /// windows overlapping `output`, Bottom/Background layers, plus frosted-glass backdrop blur matching bare-metal DRM).
+/// The nested backend draws its window with them too.
 /// Returns `(elements, cursor_count)`.
 #[allow(clippy::too_many_lines)] // full front-to-back scene assembly across layers, windows, tint, and blur
-fn build_capture_output_elements(
+pub(crate) fn build_capture_output_elements(
     state: &NeoDeskComp,
     output: &Output,
     renderer: &mut GlesRenderer,
@@ -316,10 +317,12 @@ fn build_capture_output_elements(
         )));
     }
 
+    let (in_front, behind) = crate::backend::layers_around_windows_on(state, &render_output);
     {
         let layer_map = layer_map_for_output(&render_output);
-        push_capture_layer_elements(&layer_map, Layer::Overlay, scale, renderer, &mut elements, &mut markers);
-        push_capture_layer_elements(&layer_map, Layer::Top, scale, renderer, &mut elements, &mut markers);
+        for layer in in_front {
+            push_capture_layer_elements(&layer_map, *layer, scale, renderer, &mut elements, &mut markers);
+        }
     }
 
     for (popup, location) in crate::backend::window_popups_front_to_back(state, &render_output) {
@@ -361,8 +364,9 @@ fn build_capture_output_elements(
 
     {
         let layer_map = layer_map_for_output(&render_output);
-        push_capture_layer_elements(&layer_map, Layer::Bottom, scale, renderer, &mut elements, &mut markers);
-        push_capture_layer_elements(&layer_map, Layer::Background, scale, renderer, &mut elements, &mut markers);
+        for layer in behind {
+            push_capture_layer_elements(&layer_map, *layer, scale, renderer, &mut elements, &mut markers);
+        }
     }
 
     if let Some(shaders) = blur_shaders

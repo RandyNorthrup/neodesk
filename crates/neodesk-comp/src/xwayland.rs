@@ -292,17 +292,19 @@ impl XwmHandler for NeoDeskComp {
     }
 
     fn fullscreen_request(&mut self, _xwm: XwmId, surface: X11Surface) {
-        let _ = surface.set_fullscreen(true);
-        if let Some(m) = self.windows.iter_mut().find(|w| w.window.x11_surface().is_some_and(|x| x == &surface)) {
-            m.fullscreen = true;
+        if let Some(idx) = self.windows.iter().position(|w| w.window.x11_surface() == Some(&surface)) {
+            self.set_fullscreen(idx, true);
+        } else {
+            let _ = surface.set_fullscreen(true);
         }
         self.relayout_workspace();
     }
 
     fn unfullscreen_request(&mut self, _xwm: XwmId, surface: X11Surface) {
-        let _ = surface.set_fullscreen(false);
-        if let Some(m) = self.windows.iter_mut().find(|w| w.window.x11_surface().is_some_and(|x| x == &surface)) {
-            m.fullscreen = false;
+        if let Some(idx) = self.windows.iter().position(|w| w.window.x11_surface() == Some(&surface)) {
+            self.set_fullscreen(idx, false);
+        } else {
+            let _ = surface.set_fullscreen(false);
         }
         self.relayout_workspace();
     }
