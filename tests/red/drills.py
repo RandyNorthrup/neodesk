@@ -798,10 +798,10 @@ DRILLS = [
     ),
     Drill(
         "native-bar-conformance",
-        "the native bar's conformance cases reject Waybar's battery arithmetic done in double precision",
+        "the native bar's conformance cases reject a clock without Waybar's two spaces before the time",
         "crates/neodesk-bar/src/text.rs",
-        "    f64::from(value as f32)",
-        "    value",
+        'CLOCK_FORMAT: &str = "%a %b %d  %I:%M %p";',
+        'CLOCK_FORMAT: &str = "%a %b %d %I:%M %p";',
         (CARGO, "test", "-p", "neodesk-bar", "--test", "bar_conformance"),
         r"panicked at",
     ),
