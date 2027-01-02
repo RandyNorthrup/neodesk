@@ -13,6 +13,7 @@ from typing import Any
 
 import dbus
 import pytest
+from dbus.lowlevel import SignalMessage
 from dbusmock import DBusTestCase
 from gi.repository import Gio
 
@@ -24,6 +25,7 @@ pytestmark = pytest.mark.integration
 UPOWER_MOCK = "org.freedesktop.UPower"
 SYSTEMD_MOCK = "org.freedesktop.systemd1"
 MOCK_IFACE = "org.freedesktop.DBus.Mock"
+DEVICE = "org.freedesktop.UPower.Device"
 HOUR = 3600
 
 
@@ -182,6 +184,58 @@ def test_non_bat0_and_multi_battery_sources_are_read_and_followed(buses: Buses, 
         assert spin(lambda: source.info()[1] == ("Status", "Plugged in, but still using the battery, 11 h 20 min left"))
     finally:
         source.close()
+
+
+def test_a_silent_device_is_followed_and_a_mouse_keeps_its_charge_up_to_date(buses: Buses, tmp_path: Path) -> None:
+    """A battery whose first read fails shows as soon as it says something, and one failed read hides nothing (#550)."""
+    devices = "/org/freedesktop/UPower/devices"
+    upower = buses.mock(UPOWER_MOCK, "/org/freedesktop/UPower", system=True)
+    upower.AddObject(f"{devices}/mouse_1", DEVICE, mouse(80.0), dbus.Array([], signature="(ssss)"))
+    listed = f"ret = [dbus.ObjectPath(p) for p in ('{devices}/battery_BAT0', '{devices}/mouse_1')]"
+    upower.AddMethod(UPOWER_MOCK, "EnumerateDevices", "", "ao", listed)
+    source = bar_native.native_power(env_of(buses), tmp_path / "keep-awake.json", tmp_path / "keep-awake-lid")
+    try:
+        assert spin(lambda: source.peripherals == [("Travel Mouse", "Mouse", 80, False)])
+        assert not source.battery  # UPower lists it and has no object for it yet
+
+        mouse_mock = buses.mock(UPOWER_MOCK, f"{devices}/mouse_1", system=True)
+        mouse_mock.UpdateProperties(DEVICE, dbus.Dictionary({"Percentage": dbus.Double(55.0)}, signature="sv"))
+        assert spin(lambda: source.peripherals == [("Travel Mouse", "Mouse", 55, False)])
+
+        upower.AddObject(f"{devices}/battery_BAT0", DEVICE, laptop_battery(40.0), dbus.Array([], signature="(ssss)"))
+        battery_mock = buses.mock(UPOWER_MOCK, f"{devices}/battery_BAT0", system=True)
+        battery_mock.UpdateProperties(DEVICE, dbus.Dictionary({"Percentage": dbus.Double(41.0)}, signature="sv"))
+        assert spin(lambda: source.battery.get("Percentage") == 41.0)
+
+        upower.RemoveObject(f"{devices}/battery_BAT0")
+        signal = SignalMessage(f"{devices}/battery_BAT0", dbus.PROPERTIES_IFACE, "PropertiesChanged")
+        signal.append(DEVICE, {}, [], signature="sa{sv}as")
+        dbus.bus.BusConnection(buses.system_address).send_message(signal)
+        assert not spin(lambda: not source.battery, 1.0)  # the bar asks and gets no answer: that isn't "gone"
+    finally:
+        source.close()
+
+
+def mouse(charge: float) -> Any:  # noqa: ANN401 - dbus-python is untyped
+    return device(type_=dbus.UInt32(5), model="Travel Mouse", supply=False, charge=charge)
+
+
+def laptop_battery(charge: float) -> Any:  # noqa: ANN401 - dbus-python is untyped
+    return device(type_=dbus.UInt32(2), model="Battery", supply=True, charge=charge)
+
+
+def device(*, type_: Any, model: str, supply: bool, charge: float) -> Any:  # noqa: ANN401 - dbus-python is untyped
+    return dbus.Dictionary(
+        {
+            "Type": type_,
+            "Model": model,
+            "PowerSupply": dbus.Boolean(supply),
+            "IsPresent": dbus.Boolean(True),
+            "State": dbus.UInt32(2),
+            "Percentage": dbus.Double(charge),
+        },
+        signature="sv",
+    )
 
 
 @pytest.mark.parametrize("implementation", ["native"])

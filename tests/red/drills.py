@@ -3229,6 +3229,15 @@ DRILLS = [
         r"muted_slider_snaps_to_zero_and_keeps_prior_level",
     ),
     Drill(
+        "bar-battery-of-a-silent-device",
+        "the battery stays in the bar while one of UPower's devices doesn't answer (#550)",
+        "crates/neodesk-bar/src/power.rs",
+        "        if !self.every_device_answered()\n",
+        "        if !self.upower_scanned.get()\n",
+        (CARGO, "test", "-p", "neodesk-bar", "--locked", "--lib", "power::tests"),
+        r"until_every_device_has_answered_the_kernel_says_how_full_the_battery_is",
+    ),
+    Drill(
         "bar-battery-session-actions",
         "the Power flyout includes Lock, Log out, Restart and Shut down Fluent UI icon footer actions",
         "crates/neodesk-bar/src/flyouts/battery.rs",

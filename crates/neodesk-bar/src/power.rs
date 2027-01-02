@@ -9,7 +9,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -341,32 +341,43 @@ pub fn aggregate_system_batteries(batteries: &BTreeMap<String, Props>, display: 
     out
 }
 
+/// A battery, a charger, a mouse or another of UPower's devices.
+#[derive(Default)]
+struct Device {
+    /// What UPower says about it (None: it hasn't answered yet).
+    props: Option<Props>,
+    /// The number of the read that said it: the answer to an older one can come later.
+    read: u64,
+}
+
 /// UPower's battery, wireless peripheral batteries, whether the computer runs on battery, and the power profile.
 pub struct Power {
     bus: Option<Connection>,
     /// The combined system battery UPower properties across all present power-supply batteries.
     pub battery: RefCell<Props>,
-    /// Individual present system-powering batteries keyed by UPower object path.
-    system_batteries: RefCell<BTreeMap<String, Props>>,
+    /// All of UPower's devices by object path, without the `DisplayDevice`.
+    devices: RefCell<BTreeMap<String, Device>>,
     /// UPower `DisplayDevice` properties (used as fallback when individual batteries omit derived fields).
     display_device: RefCell<Props>,
     /// Connected wireless peripheral batteries (headsets, mice, keyboards, controllers).
     pub peripherals: RefCell<Vec<PeripheralBattery>>,
     /// Whether the computer runs on battery (None: UPower did not say).
     pub on_battery: Cell<Option<bool>>,
-    /// True once UPower's `EnumerateDevices` has completed (so empty `battery` means no system battery is present).
+    /// UPower has listed its devices.
     pub upower_scanned: Cell<bool>,
     /// The power profile (None while power-profiles-daemon is not running).
     pub profile: RefCell<Option<String>>,
     /// An open power flyout.
     pub listeners: Listeners,
     subscriptions: RefCell<Vec<Subscription>>,
-    battery_subscriptions: RefCell<BTreeMap<String, Subscription>>,
-    /// Per-battery monotonic update versions so async `scan_devices` never overwrites fresher `PropertiesChanged` reads.
-    device_gens: RefCell<BTreeMap<String, u64>>,
+    device_subscriptions: RefCell<BTreeMap<String, Subscription>>,
+    /// How many reads of a device have been started.
+    reads: Cell<u64>,
     scan_gen: Cell<u64>,
     /// Monotonic UPower service epoch incremented whenever UPower disappears or changes owner.
     upower_gen: Cell<u64>,
+    /// Where the kernel lists its batteries.
+    kernel_supplies: PathBuf,
 }
 
 impl Power {
@@ -376,7 +387,7 @@ impl Power {
         let power = Rc::new(Self {
             bus: bus.clone(),
             battery: RefCell::new(Props::new()),
-            system_batteries: RefCell::new(BTreeMap::new()),
+            devices: RefCell::new(BTreeMap::new()),
             display_device: RefCell::new(Props::new()),
             peripherals: RefCell::new(Vec::new()),
             on_battery: Cell::new(None),
@@ -384,10 +395,11 @@ impl Power {
             profile: RefCell::new(None),
             listeners: Listeners::default(),
             subscriptions: RefCell::new(Vec::new()),
-            battery_subscriptions: RefCell::new(BTreeMap::new()),
-            device_gens: RefCell::new(BTreeMap::new()),
+            device_subscriptions: RefCell::new(BTreeMap::new()),
+            reads: Cell::new(0),
             scan_gen: Cell::new(0),
             upower_gen: Cell::new(0),
+            kernel_supplies: PathBuf::from(battery::POWER_SUPPLY_DIR),
         });
         let Some(bus) = bus else { return power };
         let mut subscriptions = Vec::new();
@@ -451,7 +463,7 @@ impl Power {
                         glib::timeout_add_local_once(Duration::from_millis(150), move || {
                             if let Some(power) = retry.upgrade()
                                 && power.upower_gen.get() == epoch
-                                && (!power.upower_scanned.get() || power.on_battery.get().is_none())
+                                && (!power.every_device_answered() || power.on_battery.get().is_none())
                             {
                                 power.refresh_upower();
                             }
@@ -484,9 +496,8 @@ impl Power {
     fn clear_upower(&self) {
         self.upower_gen.set(self.upower_gen.get().wrapping_add(1));
         self.scan_gen.set(self.scan_gen.get().wrapping_add(1));
-        self.battery_subscriptions.borrow_mut().clear();
-        self.device_gens.borrow_mut().clear();
-        self.system_batteries.borrow_mut().clear();
+        self.device_subscriptions.borrow_mut().clear();
+        self.devices.borrow_mut().clear();
         self.display_device.borrow_mut().clear();
         self.battery.borrow_mut().clear();
         self.peripherals.borrow_mut().clear();
@@ -501,74 +512,40 @@ impl Power {
         self.scan_devices();
     }
 
-    fn recompute_battery(&self) {
-        let bats = self.system_batteries.borrow();
-        let disp = self.display_device.borrow();
-        let aggregated = aggregate_system_batteries(&bats, (!disp.is_empty()).then_some(&*disp));
-        self.battery.replace(aggregated);
+    fn recompute_batteries(&self) {
+        let devices = self.devices.borrow();
+        let answers = || devices.iter().filter_map(|(path, device)| Some((path, device.props.as_ref()?)));
+        let batteries: BTreeMap<String, Props> = answers()
+            .filter(|(path, props)| is_system_battery(path, props))
+            .map(|(path, props)| (path.clone(), props.clone()))
+            .collect();
+        let display = self.display_device.borrow();
+        self.battery.replace(aggregate_system_batteries(&batteries, (!display.is_empty()).then_some(&*display)));
+        let mut peripherals: Vec<PeripheralBattery> =
+            answers().filter_map(|(path, props)| parse_peripheral_battery(path, props)).collect();
+        peripherals.sort_by_key(|peripheral| peripheral.name.to_lowercase());
+        self.peripherals.replace(peripherals);
     }
 
-    /// Enumerate all UPower devices, tracking both system-powering batteries and wireless peripheral batteries.
+    /// Ask UPower which devices there are, and follow each of them.
     pub fn scan_devices(self: &Rc<Self>) {
         let Some(bus) = self.bus.clone() else { return };
         let generation = self.scan_gen.get().wrapping_add(1);
         self.scan_gen.set(generation);
-        let start_device_gens = self.device_gens.borrow().clone();
         let weak = Rc::downgrade(self);
         dbus::spawn(async move {
             let reply: Result<(Vec<OwnedObjectPath>,), _> =
                 dbus::call_for(&bus, (UPOWER, UPOWER_PATH, UPOWER, "EnumerateDevices"), &(), CALL_TIMEOUT).await;
             let Ok((paths,)) = reply else { return };
-            let mut sys_bats = BTreeMap::new();
-            let mut watched_paths = BTreeSet::new();
-            let mut found_peripherals = Vec::new();
-            for obj in paths {
-                let path = obj.as_str().to_owned();
-                if path.ends_with("/DisplayDevice") {
-                    continue;
-                }
-                let props_res: Result<(Props,), _> = dbus::call_for(
-                    &bus,
-                    (UPOWER, path.as_str(), dbus::PROPERTIES, "GetAll"),
-                    &(UPOWER_DEVICE,),
-                    CALL_TIMEOUT,
-                )
-                .await;
-                let Ok((props,)) = props_res else { continue };
-                if is_system_battery_slot(&path, &props) {
-                    watched_paths.insert(path.clone());
-                    if is_system_battery(&path, &props) {
-                        sys_bats.insert(path, props);
-                    }
-                } else if let Some(periph) = parse_peripheral_battery(&path, &props) {
-                    found_peripherals.push(periph);
-                }
-            }
-            found_peripherals.sort_by_key(|a| a.name.to_lowercase());
             let Some(power) = weak.upgrade() else { return };
             if power.scan_gen.get() != generation {
                 return;
             }
-            power.sync_battery_subscriptions(&bus, &watched_paths);
-            {
-                let mut current_gens = power.device_gens.borrow_mut();
-                current_gens.retain(|path, _| watched_paths.contains(path));
-                let mut current_bats = power.system_batteries.borrow_mut();
-                current_bats.retain(|path, _| watched_paths.contains(path));
-                for path in &watched_paths {
-                    // Only apply the scan snapshot if no signal-driven read updated `path` while the scan was in flight.
-                    if current_gens.get(path) == start_device_gens.get(path) {
-                        if let Some(props) = sys_bats.remove(path) {
-                            current_bats.insert(path.clone(), props);
-                        } else {
-                            current_bats.remove(path);
-                        }
-                    }
-                }
-            }
-            power.peripherals.replace(found_peripherals);
+            let listed =
+                paths.iter().map(|path| path.as_str().to_owned()).filter(|path| path != UPOWER_DISPLAY).collect();
+            power.follow_devices(&bus, &listed);
             power.upower_scanned.set(true);
-            power.recompute_battery();
+            power.recompute_batteries();
             if power.on_battery.get().is_none() {
                 power.read(UPOWER, UPOWER_PATH, UPOWER);
             }
@@ -579,44 +556,47 @@ impl Power {
         });
     }
 
-    fn sync_battery_subscriptions(self: &Rc<Self>, bus: &Connection, watched_paths: &BTreeSet<String>) {
-        let mut subs = self.battery_subscriptions.borrow_mut();
-        subs.retain(|path, _| watched_paths.contains(path));
-        for path in watched_paths {
-            if subs.contains_key(path) {
-                continue;
+    /// Read each of the `listed` devices once it can be followed by signal, and forget those that are gone.
+    fn follow_devices(self: &Rc<Self>, bus: &Connection, listed: &BTreeSet<String>) {
+        self.device_subscriptions.borrow_mut().retain(|path, _| listed.contains(path));
+        self.devices.borrow_mut().retain(|path, _| listed.contains(path));
+        for path in listed {
+            let known = self.devices.borrow().get(path).map(|device| device.props.is_some());
+            match known {
+                Some(true) => {}
+                Some(false) => self.read_device(path.clone()),
+                None => {
+                    self.devices.borrow_mut().insert(path.clone(), Device::default());
+                    let subscription = self.subscribe_device(bus, path);
+                    self.device_subscriptions.borrow_mut().insert(path.clone(), subscription);
+                }
             }
-            let weak = Rc::downgrade(self);
-            let ready = Rc::downgrade(self);
-            let path_for_cb = path.clone();
-            let path_for_ready = path.clone();
-            let sub = dbus::subscribe(
-                bus,
-                dbus::rule_arg0(dbus::PROPERTIES, "PropertiesChanged", path, UPOWER_DEVICE),
-                move |_| {
-                    if let Some(power) = weak.upgrade() {
-                        power.read_battery_device(path_for_cb.clone());
-                    }
-                },
-                move || {
-                    if let Some(power) = ready.upgrade() {
-                        power.read_battery_device(path_for_ready.clone());
-                    }
-                },
-            );
-            subs.insert(path.clone(), sub);
         }
     }
 
-    fn read_battery_device(self: &Rc<Self>, path: String) {
+    fn subscribe_device(self: &Rc<Self>, bus: &Connection, path: &str) -> Subscription {
+        let (changed, ready) = (Rc::downgrade(self), Rc::downgrade(self));
+        let (changed_path, ready_path) = (path.to_owned(), path.to_owned());
+        dbus::subscribe(
+            bus,
+            dbus::rule_arg0(dbus::PROPERTIES, "PropertiesChanged", path, UPOWER_DEVICE),
+            move |_| {
+                if let Some(power) = changed.upgrade() {
+                    power.read_device(changed_path.clone());
+                }
+            },
+            move || {
+                if let Some(power) = ready.upgrade() {
+                    power.read_device(ready_path);
+                }
+            },
+        )
+    }
+
+    fn read_device(self: &Rc<Self>, path: String) {
         let Some(bus) = self.bus.clone() else { return };
-        let upower_gen = self.upower_gen.get();
-        let req_gen = {
-            let mut gens = self.device_gens.borrow_mut();
-            let next = gens.get(&path).copied().unwrap_or(0).wrapping_add(1);
-            gens.insert(path.clone(), next);
-            next
-        };
+        let read = self.reads.get().wrapping_add(1);
+        self.reads.set(read);
         let weak = Rc::downgrade(self);
         dbus::spawn(async move {
             let reply: Result<(Props,), _> = dbus::call_for(
@@ -626,27 +606,22 @@ impl Power {
                 CALL_TIMEOUT,
             )
             .await;
+            // No answer doesn't mean that the device is gone: UPower says that with a signal.
+            let Ok((props,)) = reply else { return };
             let Some(power) = weak.upgrade() else { return };
-            if power.upower_gen.get() != upower_gen {
-                return;
+            if power.take_answer(&path, read, props) {
+                power.recompute_batteries();
+                power.listeners.notify();
             }
-            if !power.battery_subscriptions.borrow().contains_key(&path) {
-                return;
-            }
-            if power.device_gens.borrow().get(&path).copied() != Some(req_gen) {
-                return;
-            }
-            match reply {
-                Ok((props,)) if is_system_battery(&path, &props) => {
-                    power.system_batteries.borrow_mut().insert(path, props);
-                }
-                _ => {
-                    power.system_batteries.borrow_mut().remove(&path);
-                }
-            }
-            power.recompute_battery();
-            power.listeners.notify();
         });
+    }
+
+    /// Keep what UPower said about the device at `path` in answer to this `read`, unless it is old news.
+    fn take_answer(&self, path: &str, read: u64, props: Props) -> bool {
+        let mut devices = self.devices.borrow_mut();
+        let Some(device) = devices.get_mut(path).filter(|device| device.read < read) else { return false };
+        *device = Device { props: Some(props), read };
+        true
     }
 
     fn read(self: &Rc<Self>, name: &'static str, path: &'static str, interface: &'static str) {
@@ -667,7 +642,7 @@ impl Power {
             };
             if path == UPOWER_DISPLAY {
                 power.display_device.replace(values);
-                power.recompute_battery();
+                power.recompute_batteries();
             } else if interface == UPOWER {
                 let on_battery = values.get("OnBattery").and_then(|v| match **v {
                     Variant::Bool(b) => Some(b),
@@ -694,17 +669,20 @@ impl Power {
         });
     }
 
-    /// Current system battery snapshot: from UPower when available, else sysfs fallback (`None` if no battery).
+    /// The system battery now, from UPower or from the kernel (None: no battery).
     #[must_use]
     pub fn snapshot(&self) -> Option<BatterySnapshot> {
-        let props = self.battery.borrow();
-        if let Some(snap) = battery_snapshot(&props, self.on_battery.get()) {
-            return Some(snap);
+        // A device that hasn't answered may be a battery. The kernel knows all of them.
+        if !self.every_device_answered()
+            && let Some(snapshot) = battery::read_sysfs(&self.kernel_supplies)
+        {
+            return Some(snapshot);
         }
-        if self.upower_scanned.get() {
-            return None;
-        }
-        battery::read_sysfs(Path::new(battery::POWER_SUPPLY_DIR))
+        battery_snapshot(&self.battery.borrow(), self.on_battery.get())
+    }
+
+    fn every_device_answered(&self) -> bool {
+        self.upower_scanned.get() && self.devices.borrow().values().all(|device| device.props.is_some())
     }
 }
 
@@ -750,6 +728,22 @@ mod tests {
     use zbus::OwnedVariant;
 
     use super::*;
+
+    const BAT0: &str = "/org/freedesktop/UPower/devices/battery_BAT0";
+    const MOUSE: &str = "/org/freedesktop/UPower/devices/mouse_1";
+
+    fn charging_to(pct: f64) -> Props {
+        sys_bat_props(BatSpec {
+            pct,
+            state: 1,
+            energy: pct / 2.0,
+            full: 50.0,
+            design: 50.0,
+            rate: 12.0,
+            tte: 0,
+            cycles: 4,
+        })
+    }
 
     #[derive(Clone, Copy)]
     struct BatSpec {
@@ -955,22 +949,11 @@ mod tests {
     #[test]
     fn clear_upower_invalidates_cached_battery_and_reenables_fallback() {
         let power = Power::new(None);
-        power.system_batteries.borrow_mut().insert(
-            "/org/freedesktop/UPower/devices/battery_BAT0".to_owned(),
-            sys_bat_props(BatSpec {
-                pct: 62.0,
-                state: 1,
-                energy: 31.0,
-                full: 50.0,
-                design: 50.0,
-                rate: 12.0,
-                tte: 0,
-                cycles: 4,
-            }),
-        );
+        power.devices.borrow_mut().insert(BAT0.to_owned(), Device::default());
+        assert!(power.take_answer(BAT0, 1, charging_to(62.0)));
         power.on_battery.set(Some(false));
         power.upower_scanned.set(true);
-        power.recompute_battery();
+        power.recompute_batteries();
         let cached = power.snapshot().expect("cached UPower snapshot");
         assert!((cached.percentage - 62.0).abs() < 1e-6);
         assert_eq!(cached.plugged_in, Some(true));
@@ -980,7 +963,7 @@ mod tests {
         power.clear_upower();
 
         assert!(power.battery.borrow().is_empty());
-        assert!(power.system_batteries.borrow().is_empty());
+        assert!(power.devices.borrow().is_empty());
         assert!(power.display_device.borrow().is_empty());
         assert!(power.peripherals.borrow().is_empty());
         assert_eq!(power.on_battery.get(), None);
@@ -988,5 +971,41 @@ mod tests {
         assert_ne!(power.upower_gen.get(), prev_upower_gen);
         assert_ne!(power.scan_gen.get(), prev_scan_gen);
         assert!(battery_snapshot(&power.battery.borrow(), power.on_battery.get()).is_none());
+    }
+
+    #[test]
+    fn until_every_device_has_answered_the_kernel_says_how_full_the_battery_is() {
+        let supplies = tempfile::tempdir().expect("a folder");
+        let kernel = supplies.path().join("BAT0");
+        std::fs::create_dir(&kernel).expect("a battery");
+        for (name, value) in [("type", "Battery"), ("capacity", "88"), ("status", "Discharging")] {
+            std::fs::write(kernel.join(name), value).expect("one of its files");
+        }
+        let mut power = Power::new(None);
+        Rc::get_mut(&mut power).expect("the only owner").kernel_supplies = supplies.path().to_owned();
+        let percentage = || power.snapshot().map(|snapshot| snapshot.percentage);
+
+        // UPower has listed a mouse and the battery, and only the mouse has answered.
+        power.devices.borrow_mut().insert(BAT0.to_owned(), Device::default());
+        power.devices.borrow_mut().insert(MOUSE.to_owned(), Device::default());
+        power.upower_scanned.set(true);
+        assert!(power.take_answer(MOUSE, 1, Props::new()));
+        power.recompute_batteries();
+        assert_eq!(percentage(), Some(88.0));
+
+        assert!(power.take_answer(BAT0, 2, charging_to(62.0)));
+        power.recompute_batteries();
+        assert_eq!(percentage(), Some(62.0));
+    }
+
+    #[test]
+    fn a_late_answer_does_not_replace_a_newer_one() {
+        let power = Power::new(None);
+        assert!(!power.take_answer(BAT0, 1, charging_to(60.0)), "UPower hasn't listed this device");
+        power.devices.borrow_mut().insert(BAT0.to_owned(), Device::default());
+        assert!(power.take_answer(BAT0, 3, charging_to(62.0)));
+        assert!(!power.take_answer(BAT0, 2, charging_to(61.0)));
+        power.recompute_batteries();
+        assert_eq!(nonneg_f64(&power.battery.borrow(), "Percentage"), Some(62.0));
     }
 }
