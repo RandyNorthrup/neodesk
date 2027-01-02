@@ -2806,7 +2806,7 @@ DRILLS = [
         "crates/neodesk-comp/src/backend.rs",
         "layers_around_windows_on(state, output).0.contains(&target);",
         "!layers_around_windows_on(state, output).0.is_empty();",
-        (CARGO, "test", "-p", "neodesk-comp", "--locked", "--test", "headless_compositor", "a_panel_under_a_fullscreen"),
+        (CARGO, "test", "-p", "neodesk-comp", "--locked", "--test", "headless_compositor", "a_panel_under_a"),
         r"nobody sees the dock",
     ),
     Drill(
@@ -2815,7 +2815,7 @@ DRILLS = [
         "crates/neodesk-comp/src/handlers.rs",
         "            if front.is_some() && opened.is_some() && front != opened {",
         "            if opened.is_some() && front != opened {",
-        (CARGO, "test", "-p", "neodesk-comp", "--locked", "--test", "headless_compositor", "a_panel_under_a_fullscreen"),
+        (CARGO, "test", "-p", "neodesk-comp", "--locked", "--test", "headless_compositor", "a_panel_under_a"),
         r"the dock has not waited",
     ),
     Drill(
