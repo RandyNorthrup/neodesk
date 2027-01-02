@@ -17,6 +17,7 @@ neodesk-core = { path = "../neodesk-core", features = ["gtk"] }
 neodesk-services = { path = "../neodesk-services" }
 nix = { workspace = true, features = ["signal", "feature", "fs", "resource", "user"] }
 rusqlite.workspace = true
+rustix.workspace = true
 serde_json.workspace = true
 wayland-client.workspace = true
 wayland-protocols-misc.workspace = true

@@ -1801,44 +1801,113 @@ fn parse_appx_manifest_display_name(extract_dir: &Path) -> Option<String> {
     if raw.is_empty() || raw.starts_with("ms-resource:") { None } else { Some(raw.to_owned()) }
 }
 
-/// Extract a local `.msix` / `.appx` / `.msixbundle` / `.appxbundle` package cleanly into
-/// `pfx/drive_c/Program Files/<app_id>` and return its primary `(display_name, executable)`
-/// resolved from `AppxManifest.xml` (or the program that fits the app best, if the package names none).
+/// Refuse updating an app whose Wine prefix currently has live processes so files are never
+/// swapped out from underneath a running program (`#504`).
+pub(crate) fn ensure_prefix_not_running(pfx: &Path, display_name: &str) -> Result<(), String> {
+    let wine_pfx = pfx.join("pfx");
+    if crate::any_wine_process_in_prefix(&wine_pfx) {
+        let label = display_name.trim();
+        let who = if label.is_empty() { "the app" } else { label };
+        return Err(format!("Close {who} to update it"));
+    }
+    Ok(())
+}
+
+/// Atomically unpack an MSIX/APPX (or `.msixbundle`/`.appxbundle`) into
+/// `pfx/drive_c/Program Files/<app_id>` and return its primary `(display_name, executable)`.
+///
+/// Resolves the primary executable from `AppxManifest.xml` (or the best candidate if the package
+/// names none). Unpacks and validates into a sibling staging directory first, checks that no Wine
+/// process is running in the prefix, and atomically swaps via `renameat2(RENAME_EXCHANGE)` so
+/// there is no gap between old and new versions while user settings in `pfx/drive_c/users/` and
+/// registry hives stay untouched.
 pub(crate) fn install_local_msix_into_prefix(
     source_path: &Path,
     pfx: &Path,
     app_id: &str,
     fallback_name: &str,
 ) -> Result<DiscoveredShortcut, String> {
-    let target_dir = pfx.join("pfx/drive_c/Program Files").join(sanitize_app_id(app_id));
-    fs::create_dir_all(&target_dir).map_err(|err| format!("create package dir: {err}"))?;
-    let is_bundle = source_path
-        .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("msixbundle") || e.eq_ignore_ascii_case("appxbundle"));
-    if is_bundle {
-        let bundle_tmp = target_dir.join(".neodesk-bundle-unpack");
-        let _ = paths::remove_tree(&bundle_tmp);
-        extract_archive_into(source_path, &bundle_tmp)?;
-        let inner =
-            find_first_with_ext(&bundle_tmp, "msix").or_else(|| find_first_with_ext(&bundle_tmp, "appx")).ok_or_else(
-                || format!("bundle {} contained no compatible x64/x86 .msix or .appx package", source_path.display()),
-            )?;
-        let res = extract_archive_into(&inner, &target_dir);
-        let _ = paths::remove_tree(&bundle_tmp);
-        res?;
-    } else {
-        extract_archive_into(source_path, &target_dir)?;
+    let prog_files = pfx.join("pfx/drive_c/Program Files");
+    fs::create_dir_all(&prog_files).map_err(|err| format!("create Program Files dir: {err}"))?;
+    let safe_id = sanitize_app_id(app_id);
+    let target_dir = prog_files.join(&safe_id);
+    let staging_dir = prog_files.join(format!(".{safe_id}.neodesk-staging"));
+    let legacy_backup_dir = prog_files.join(format!(".{safe_id}.neodesk-backup"));
+    let _ = paths::remove_tree(&legacy_backup_dir);
+    if target_dir.exists() {
+        ensure_prefix_not_running(pfx, fallback_name)?;
+    }
+    let _ = paths::remove_tree(&staging_dir);
+    fs::create_dir_all(&staging_dir).map_err(|err| format!("create package staging dir: {err}"))?;
+
+    let unpack_res: Result<(String, PathBuf), String> = (|| {
+        let is_bundle = source_path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("msixbundle") || e.eq_ignore_ascii_case("appxbundle"));
+        if is_bundle {
+            let bundle_tmp = staging_dir.join(".neodesk-bundle-unpack");
+            let _ = paths::remove_tree(&bundle_tmp);
+            extract_archive_into(source_path, &bundle_tmp)?;
+            let inner = find_first_with_ext(&bundle_tmp, "msix")
+                .or_else(|| find_first_with_ext(&bundle_tmp, "appx"))
+                .ok_or_else(|| {
+                format!("bundle {} contained no compatible x64/x86 .msix or .appx package", source_path.display())
+            })?;
+            let res = extract_archive_into(&inner, &staging_dir);
+            let _ = paths::remove_tree(&bundle_tmp);
+            res?;
+        } else {
+            extract_archive_into(source_path, &staging_dir)?;
+        }
+
+        let staged_exe = find_appx_manifest_executable(&staging_dir)
+            .or_else(|| {
+                let mut exes = BTreeMap::new();
+                walk_exes(&staging_dir, 0, 5, &mut exes);
+                let found: Vec<_> = exes.into_keys().map(|path| DiscoveredCandidate::new(path, false, false)).collect();
+                pick_primary_launch(&found, app_id, fallback_name, &[]).map(|primary| primary.executable)
+            })
+            .ok_or_else(|| format!("package {} contained no runnable Windows executable", source_path.display()))?;
+        let rel_exe = staged_exe
+            .strip_prefix(&staging_dir)
+            .map(Path::to_path_buf)
+            .map_err(|_| format!("invalid staged executable path {}", staged_exe.display()))?;
+        let name = parse_appx_manifest_display_name(&staging_dir).unwrap_or_else(|| fallback_name.to_owned());
+        Ok((name, rel_exe))
+    })();
+
+    let (name, rel_exe) = match unpack_res {
+        Ok(ok) => ok,
+        Err(err) => {
+            let _ = paths::remove_tree(&staging_dir);
+            return Err(err);
+        }
+    };
+
+    if target_dir.exists() {
+        if let Err(err) = ensure_prefix_not_running(pfx, &name) {
+            let _ = paths::remove_tree(&staging_dir);
+            return Err(err);
+        }
+        // Zero-gap atomic directory exchange: `target_dir` receives the new version and
+        // `staging_dir` receives the old version in a single kernel operation.
+        if let Err(err) = rustix::fs::renameat_with(
+            rustix::fs::CWD,
+            &staging_dir,
+            rustix::fs::CWD,
+            &target_dir,
+            rustix::fs::RenameFlags::EXCHANGE,
+        ) {
+            let _ = paths::remove_tree(&staging_dir);
+            return Err(format!("swap updated package dir: {err}"));
+        }
+        let _ = paths::remove_tree(&staging_dir);
+    } else if let Err(err) = fs::rename(&staging_dir, &target_dir) {
+        let _ = paths::remove_tree(&staging_dir);
+        return Err(format!("activate package dir: {err}"));
     }
 
-    let executable = find_appx_manifest_executable(&target_dir)
-        .or_else(|| {
-            let mut exes = BTreeMap::new();
-            walk_exes(&target_dir, 0, 5, &mut exes);
-            let found: Vec<_> = exes.into_keys().map(|path| DiscoveredCandidate::new(path, false, false)).collect();
-            pick_primary_launch(&found, app_id, fallback_name, &[]).map(|primary| primary.executable)
-        })
-        .ok_or_else(|| format!("package {} contained no runnable Windows executable", source_path.display()))?;
-    let name = parse_appx_manifest_display_name(&target_dir).unwrap_or_else(|| fallback_name.to_owned());
+    let executable = target_dir.join(rel_exe);
     let working_dir = executable.parent().map(Path::to_path_buf);
     Ok(DiscoveredShortcut { name, executable, args: Vec::new(), working_dir })
 }
@@ -1880,6 +1949,11 @@ pub fn install_winget_package(
         locale.package_name.clone().or_else(|| manifest_yaml.package_name.clone()).unwrap_or_else(|| hit.name.clone());
 
     let app_id = package_app_id(PkgSource::Winget, &hit.id);
+    let existing_pfx = prefix_dir(dirs, &app_id);
+    let existed_before = existing_pfx.join("manifest.toml").is_file();
+    if existed_before {
+        ensure_prefix_not_running(&existing_pfx, &display_name)?;
+    }
     let work = TempWorkDir(pkgmgr_temp_dir(dirs, &app_id)?);
 
     let default_fname = match resolved.installer_type {
@@ -1943,6 +2017,7 @@ pub(crate) fn install_winget_payload(
     override_args: Option<&str>,
     checksum_verified: bool,
 ) -> Result<InstalledPackage, String> {
+    ensure_prefix_not_running(pfx, display_name)?;
     let before = BeforeInstall::look(pfx);
     let mut named_by_package: Option<PrimaryLaunch> = None;
     let mut explicit_candidates: Vec<DiscoveredCandidate> = Vec::new();
@@ -3171,16 +3246,97 @@ fn run_winget_list(dirs: &XdgDirs, args: &[String]) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum WingetUpgradeSource {
+    WingetCatalog,
+    MicrosoftStore(String),
+}
+
+fn classify_winget_upgrade_source(pkg_id: &str) -> WingetUpgradeSource {
+    if let Some(pid) = crate::msstore::extract_msstore_product_id(pkg_id) {
+        WingetUpgradeSource::MicrosoftStore(pid)
+    } else {
+        WingetUpgradeSource::WingetCatalog
+    }
+}
+
+fn matches_winget_upgrade_target(pkg: &InstalledPackage, target: Option<&str>) -> bool {
+    let Some(t) = target else { return true };
+    if pkg.id.eq_ignore_ascii_case(t) || pkg.name.eq_ignore_ascii_case(t) {
+        return true;
+    }
+    crate::msstore::extract_msstore_product_id(&pkg.id).is_some_and(|pid| pid.eq_ignore_ascii_case(t))
+}
+
+fn collect_winget_upgrade_candidates(
+    dirs: &XdgDirs,
+    ledger: &PackageLedger,
+    target: Option<&str>,
+) -> Vec<InstalledPackage> {
+    let mut installed: Vec<InstalledPackage> = ledger
+        .list(Some(PkgSource::Winget))
+        .into_iter()
+        .filter(|p| matches_winget_upgrade_target(p, target))
+        .cloned()
+        .collect();
+
+    // Include any installed Microsoft Store prefix missing from the package ledger so `winget upgrade`
+    // covers every Store app on the system (#504).
+    let mut seen_store_pids: HashSet<String> =
+        installed.iter().filter_map(|p| crate::msstore::extract_msstore_product_id(&p.id)).collect();
+    for (pid, app_id, name, ver) in crate::msstore::list_installed_msstore_records(dirs) {
+        if !seen_store_pids.insert(pid) {
+            continue;
+        }
+        let synth = InstalledPackage {
+            source: PkgSource::Winget,
+            id: app_id.clone(),
+            name,
+            version: ver,
+            app_id,
+            executable: String::new(),
+            subsystem: String::new(),
+            installer_type: String::new(),
+            installed_epoch: 0,
+            checksum_verified: true,
+            commands: Vec::new(),
+            source_url: None,
+        };
+        if matches_winget_upgrade_target(&synth, target) {
+            installed.push(synth);
+        }
+    }
+    installed
+}
+
+fn print_winget_upgrade_list(
+    pending: &[(InstalledPackage, String, WingetUpgradeSource)],
+    had_lookup_err: bool,
+) -> ExitCode {
+    if pending.is_empty() {
+        if had_lookup_err {
+            err_line("Could not check all installed packages for upgrades.");
+        } else {
+            out_line("No installed winget or Microsoft Store packages have available upgrades.");
+        }
+    } else {
+        out_line(&format!("{:<30} {:<34} {:<14} Available", "Name", "Id", "Version"));
+        out_line(&"-".repeat(92));
+        for (pkg, avail, _) in pending {
+            out_line(&format!(
+                "{:<30} {:<34} {:<14} {avail}",
+                truncate_col(&pkg.name, 29),
+                truncate_col(&pkg.id, 33),
+                truncate_col(&pkg.version, 13),
+            ));
+        }
+    }
+    if had_lookup_err { ExitCode::FAILURE } else { ExitCode::SUCCESS }
+}
+
 fn run_winget_upgrade(dirs: &XdgDirs, args: &[String]) -> ExitCode {
     let upgrade_all = args.iter().any(|a| a == "--all" || a == "-r");
     let target = args.iter().find(|a| !a.starts_with('-')).map(String::as_str);
-    let db_path = match ensure_winget_index(dirs, false) {
-        Ok(p) => p,
-        Err(err) => {
-            err_line(&format!("winget: {err}"));
-            return ExitCode::FAILURE;
-        }
-    };
     let ledger = match PackageLedger::load(&package_ledger_path(dirs)) {
         Ok(l) => l,
         Err(err) => {
@@ -3188,44 +3344,86 @@ fn run_winget_upgrade(dirs: &XdgDirs, args: &[String]) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let installed: Vec<InstalledPackage> = ledger
-        .list(Some(PkgSource::Winget))
-        .into_iter()
-        .filter(|p| target.is_none_or(|t| p.id.eq_ignore_ascii_case(t) || p.name.eq_ignore_ascii_case(t)))
-        .cloned()
-        .collect();
+    let installed = collect_winget_upgrade_candidates(dirs, &ledger, target);
 
-    let mut pending = Vec::new();
+    let has_catalog_pkg =
+        installed.iter().any(|p| matches!(classify_winget_upgrade_source(&p.id), WingetUpgradeSource::WingetCatalog));
+    let db_path = if has_catalog_pkg {
+        match ensure_winget_index(dirs, false) {
+            Ok(p) => Some(p),
+            Err(err) => {
+                err_line(&format!("winget: {err}"));
+                return ExitCode::FAILURE;
+            }
+        }
+    } else {
+        None
+    };
+
+    let has_store_pkg = installed
+        .iter()
+        .any(|p| matches!(classify_winget_upgrade_source(&p.id), WingetUpgradeSource::MicrosoftStore(_)));
+    let store_work = if has_store_pkg {
+        match pkgmgr_temp_dir(dirs, "winget-msstore-upgrade") {
+            Ok(p) => Some(TempWorkDir(p)),
+            Err(err) => {
+                err_line(&format!("winget: {err}"));
+                return ExitCode::FAILURE;
+            }
+        }
+    } else {
+        None
+    };
+
+    let mut pending: Vec<(InstalledPackage, String, WingetUpgradeSource)> = Vec::new();
+    let mut had_lookup_err = false;
     for pkg in &installed {
-        if let Ok(hit) = resolve_winget_hit(&db_path, &pkg.id, true)
-            && hit.version != pkg.version
-        {
-            pending.push((pkg.clone(), hit.version));
+        match classify_winget_upgrade_source(&pkg.id) {
+            WingetUpgradeSource::WingetCatalog => {
+                if let Some(ref db) = db_path {
+                    match resolve_winget_hit(db, &pkg.id, true) {
+                        Ok(hit) => {
+                            if crate::msstore::is_version_newer(&pkg.version, &hit.version) {
+                                pending.push((pkg.clone(), hit.version, WingetUpgradeSource::WingetCatalog));
+                            }
+                        }
+                        Err(err) => {
+                            err_line(&format!("winget upgrade: could not check {} ({}): {err}", pkg.name, pkg.id));
+                            had_lookup_err = true;
+                        }
+                    }
+                }
+            }
+            WingetUpgradeSource::MicrosoftStore(pid) => {
+                if let Some(ref work) = store_work {
+                    match crate::msstore::check_latest_msstore_version(&pid, &work.0) {
+                        Ok(latest) => {
+                            if crate::msstore::is_version_newer(&pkg.version, &latest.version) {
+                                pending.push((pkg.clone(), latest.version, WingetUpgradeSource::MicrosoftStore(pid)));
+                            }
+                        }
+                        Err(err) => {
+                            err_line(&format!("winget upgrade: could not check {} ({pid}): {err}", pkg.name));
+                            had_lookup_err = true;
+                        }
+                    }
+                }
+            }
         }
     }
 
     if !upgrade_all && target.is_none() {
-        if pending.is_empty() {
-            out_line("No installed winget packages have available upgrades.");
-        } else {
-            out_line(&format!("{:<30} {:<34} {:<14} Available", "Name", "Id", "Version"));
-            out_line(&"-".repeat(92));
-            for (pkg, avail) in pending {
-                out_line(&format!(
-                    "{:<30} {:<34} {:<14} {avail}",
-                    truncate_col(&pkg.name, 29),
-                    truncate_col(&pkg.id, 33),
-                    truncate_col(&pkg.version, 13),
-                ));
-            }
-        }
-        return ExitCode::SUCCESS;
+        return print_winget_upgrade_list(&pending, had_lookup_err);
     }
 
-    let mut had_err = false;
-    for (pkg, avail) in pending {
+    let mut had_err = had_lookup_err;
+    for (pkg, avail, src) in pending {
         out_line(&format!("Upgrading {} ({} -> {avail})...", pkg.id, pkg.version));
-        if let Err(err) = install_winget_package(dirs, &pkg.id, Some(&avail), None, true, None) {
+        let res = match src {
+            WingetUpgradeSource::WingetCatalog => install_winget_package(dirs, &pkg.id, Some(&avail), None, true, None),
+            WingetUpgradeSource::MicrosoftStore(pid) => crate::msstore::install_msstore_product(dirs, &pid),
+        };
+        if let Err(err) = res {
             err_line(&format!("winget upgrade {}: {err}", pkg.id));
             had_err = true;
         }
@@ -4499,5 +4697,108 @@ mod primary_launcher_selection_tests {
         assert_eq!(run(&format!("{busy}; exit 7")), Ok(7), "it worked all the time");
         let stopped = run("sleep 30").expect_err("it only waits");
         assert!(stopped.contains("waits for an answer"), "{stopped}");
+    }
+
+    #[test]
+    fn winget_upgrade_routes_msstore_packages_and_matches_product_ids() {
+        assert_eq!(
+            classify_winget_upgrade_source("msstore-9wzdncrfhvn5"),
+            WingetUpgradeSource::MicrosoftStore("9WZDNCRFHVN5".to_owned())
+        );
+        assert_eq!(
+            classify_winget_upgrade_source("msstore-xpdm1zw6815mqm"),
+            WingetUpgradeSource::MicrosoftStore("XPDM1ZW6815MQM".to_owned())
+        );
+        assert_eq!(classify_winget_upgrade_source("VideoLAN.VLC"), WingetUpgradeSource::WingetCatalog);
+
+        let store_pkg = InstalledPackage {
+            source: PkgSource::Winget,
+            id: "msstore-9wzdncrfhvn5".to_owned(),
+            name: "Windows Calculator".to_owned(),
+            version: "2021.2400.0.0".to_owned(),
+            app_id: "msstore-9wzdncrfhvn5".to_owned(),
+            executable: String::new(),
+            subsystem: "gui".to_owned(),
+            installer_type: "msix".to_owned(),
+            installed_epoch: 0,
+            checksum_verified: true,
+            commands: Vec::new(),
+            source_url: None,
+        };
+        assert!(matches_winget_upgrade_target(&store_pkg, None));
+        assert!(matches_winget_upgrade_target(&store_pkg, Some("msstore-9wzdncrfhvn5")));
+        assert!(matches_winget_upgrade_target(&store_pkg, Some("9WZDNCRFHVN5")));
+        assert!(matches_winget_upgrade_target(&store_pkg, Some("Windows Calculator")));
+        assert!(!matches_winget_upgrade_target(&store_pkg, Some("VideoLAN.VLC")));
+    }
+
+    #[test]
+    fn atomic_msix_update_preserves_settings_and_rolls_back_on_corrupt_archive() {
+        let td = tempfile::tempdir().expect("tempdir");
+        let pfx = td.path().join("msstore-9testapp00001");
+        let settings_file = pfx.join("pfx/drive_c/users/randy/AppData/Local/TestApp/settings.ini");
+        fs::create_dir_all(settings_file.parent().expect("parent")).expect("mkdir settings");
+        fs::write(&settings_file, "theme=dark\n").expect("write settings");
+
+        let make_msix = |path: &Path, marker: &[u8]| {
+            let src = td.path().join(format!("src-{}", path.file_name().and_then(|n| n.to_str()).unwrap_or("pkg")));
+            let _ = fs::remove_dir_all(&src);
+            fs::create_dir_all(&src).expect("mkdir src");
+            fs::write(
+                src.join("AppxManifest.xml"),
+                "<Package><Properties><DisplayName>TestApp</DisplayName></Properties>\
+                 <Applications><Application Id=\"App\" Executable=\"TestApp.exe\" /></Applications></Package>",
+            )
+            .expect("write manifest");
+            let mut exe = pe_binary(PE_SUBSYSTEM_GUI);
+            exe.extend_from_slice(marker);
+            fs::write(src.join("TestApp.exe"), &exe).expect("write exe");
+            let out = Command::new("/usr/bin/python3")
+                .args([
+                    "-c",
+                    "import pathlib, sys, zipfile\nsrc = pathlib.Path(sys.argv[1])\nwith zipfile.ZipFile(sys.argv[2], 'w') as z:\n    for p in src.iterdir(): z.write(p, p.name)\n",
+                    &src.to_string_lossy(),
+                    &path.to_string_lossy(),
+                ])
+                .output()
+                .expect("zip msix");
+            assert!(out.status.success(), "zip failed: {}", String::from_utf8_lossy(&out.stderr));
+        };
+
+        let v1_msix = td.path().join("app-v1.msix");
+        make_msix(&v1_msix, b"VER_1");
+        let s1 =
+            install_local_msix_into_prefix(&v1_msix, &pfx, "msstore-9testapp00001", "TestApp").expect("v1 install");
+        assert!(fs::read(&s1.executable).expect("read v1").ends_with(b"VER_1"));
+
+        // Corrupt update archive MUST fail AND leave v1 binary + user settings completely intact.
+        let bad_msix = td.path().join("app-corrupt.msix");
+        fs::write(&bad_msix, b"not-a-valid-msix-zip").expect("write bad");
+        assert!(install_local_msix_into_prefix(&bad_msix, &pfx, "msstore-9testapp00001", "TestApp").is_err());
+        assert!(fs::read(&s1.executable).expect("v1 still intact").ends_with(b"VER_1"));
+        assert_eq!(fs::read_to_string(&settings_file).expect("settings intact"), "theme=dark\n");
+
+        // Valid v2 update atomically swaps the binary via RENAME_EXCHANGE AND keeps user settings intact.
+        let v2_msix = td.path().join("app-v2.msix");
+        make_msix(&v2_msix, b"VER_2");
+
+        // While a process is running in the prefix (`WINEPREFIX=<pfx>/pfx`), updating MUST be refused
+        // with a plain message without touching or moving any installed file.
+        let mut live_proc = Command::new("/usr/bin/sleep")
+            .arg("30")
+            .env("WINEPREFIX", pfx.join("pfx"))
+            .spawn()
+            .expect("spawn dummy prefix process");
+        let running_err = install_local_msix_into_prefix(&v2_msix, &pfx, "msstore-9testapp00001", "TestApp")
+            .expect_err("running app must refuse update");
+        let _ = live_proc.kill();
+        let _ = live_proc.wait();
+        assert_eq!(running_err, "Close TestApp to update it");
+        assert!(fs::read(&s1.executable).expect("v1 untouched while running").ends_with(b"VER_1"));
+
+        let s2 = install_local_msix_into_prefix(&v2_msix, &pfx, "msstore-9testapp00001", "TestApp").expect("v2 update");
+        assert_eq!(s2.executable, s1.executable);
+        assert!(fs::read(&s2.executable).expect("read v2").ends_with(b"VER_2"));
+        assert_eq!(fs::read_to_string(&settings_file).expect("settings preserved"), "theme=dark\n");
     }
 }

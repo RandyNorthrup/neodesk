@@ -5201,6 +5201,49 @@ DRILLS = [
         ),
         r"scripts_of_chocolatey_packages_find_what_they_find_on_windows",
     ),
+    Drill(
+        "msstore-get-updates-checks-real-updates",
+        "Microsoft Store Get updates button checks for real Store updates instead of only reloading (#504)",
+        "crates/neodesk-store/src/msstore_app.rs",
+        "        refresh_btn.connect_clicked(move |_| {\n"
+        "            if let Some(win) = weak_r.upgrade() {\n"
+        "                win.check_updates_async();\n"
+        "            }\n"
+        "        });",
+        "        refresh_btn.connect_clicked(move |_| {\n"
+        "            if let Some(win) = weak_r.upgrade() {\n"
+        "                win.refresh_async();\n"
+        "            }\n"
+        "        });",
+        _pytest("tests/ui/test_msstore_updates.py", "-k", "test_library_get_updates_invokes_compat"),
+        r"FAILED .*test_library_get_updates_invokes_compat",
+    ),
+    Drill(
+        "winget-upgrade-covers-msstore-apps",
+        "winget upgrade and --all route msstore-* packages to Microsoft Store update checks instead of failing (#504)",
+        "crates/neodesk-compat/src/pkgmgr.rs",
+        "fn classify_winget_upgrade_source(pkg_id: &str) -> WingetUpgradeSource {\n"
+        "    if let Some(pid) = crate::msstore::extract_msstore_product_id(pkg_id) {\n"
+        "        WingetUpgradeSource::MicrosoftStore(pid)\n"
+        "    } else {\n"
+        "        WingetUpgradeSource::WingetCatalog\n"
+        "    }\n"
+        "}",
+        "fn classify_winget_upgrade_source(pkg_id: &str) -> WingetUpgradeSource {\n"
+        "    let _ = pkg_id;\n"
+        "    WingetUpgradeSource::WingetCatalog\n"
+        "}",
+        (
+            CARGO,
+            "test",
+            "-p",
+            "neodesk-compat",
+            "--locked",
+            "--lib",
+            "pkgmgr::primary_launcher_selection_tests::winget_upgrade_routes_msstore_packages_and_matches_product_ids",
+        ),
+        r"winget_upgrade_routes_msstore_packages_and_matches_product_ids",
+    ),
 ]
 
 

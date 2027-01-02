@@ -686,6 +686,41 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         },
+        ["--check-msstore-updates" | "check-msstore-updates", rest @ ..] => {
+            let json_out = rest.contains(&"--json");
+            let filter = rest.iter().find(|a| !a.starts_with('-')).copied();
+            match neodesk_compat::msstore::check_msstore_updates(&dirs, filter) {
+                Ok(report) => {
+                    if json_out {
+                        if let Ok(text) =
+                            serde_json::to_string_pretty(&neodesk_compat::msstore::update_report_to_json(&report))
+                        {
+                            write_stdout(&text);
+                        }
+                    } else if report.updates.is_empty() {
+                        write_stdout(&format!(
+                            "Everything is up to date ({} checked at {}).",
+                            report.checked_count, report.checked_at_utc
+                        ));
+                        for err in &report.errors {
+                            write_stderr(&format!("neodesk-compat: update check warning: {err}"));
+                        }
+                    } else {
+                        for u in &report.updates {
+                            write_stdout(&format!(
+                                "{} [{}] {} -> {} ({})",
+                                u.name, u.product_id, u.installed_version, u.available_version, u.kind
+                            ));
+                        }
+                    }
+                    return ExitCode::SUCCESS;
+                }
+                Err(err) => {
+                    write_stderr(&format!("neodesk-compat: {err}"));
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
         ["--install-msstore" | "install-msstore", product_id] => {
             let app_id = neodesk_compat::msstore::msstore_app_id(product_id);
             if let Err(err) =
