@@ -411,6 +411,36 @@ pub fn msstore_web_url(product_id: &str) -> String {
     format!("https://apps.microsoft.com/detail/{}", product_id.trim().to_ascii_uppercase())
 }
 
+/// Return `true` for desktop (`XP*`) listings provided, updated, and billed directly by their
+/// publisher rather than by the Microsoft Store (`#503`).
+#[must_use]
+pub fn is_publisher_managed_desktop_product(product_id: &str) -> bool {
+    product_id.trim().to_ascii_uppercase().starts_with("XP")
+}
+
+/// Return `true` when the Microsoft Store itself sells the product (non-free `9*` products,
+/// including priced apps and Game Pass `"Included"` titles). Publisher-managed `XP*` desktop apps
+/// are always directly installable like in the real Windows 11 Microsoft Store.
+#[must_use]
+pub fn requires_store_purchase(card: &StoreProductCard) -> bool {
+    !card.is_free && !is_publisher_managed_desktop_product(&card.product_id)
+}
+
+/// Publisher-managed notice shown beneath the **Install** button on `XP*` detail pages, matching
+/// the Windows 11 Microsoft Store.
+#[must_use]
+pub fn publisher_managed_note(card: &StoreProductCard) -> Option<String> {
+    if !is_publisher_managed_desktop_product(&card.product_id) {
+        return None;
+    }
+    let publisher = card.publisher.trim();
+    if publisher.is_empty() {
+        Some("The publisher provides, updates, and manages install location".to_owned())
+    } else {
+        Some(format!("{publisher} provides, updates, and manages install location"))
+    }
+}
+
 /// Return `true` only when Microsoft Store pricing fields positively confirm a free download.
 ///
 /// Paid Win32 (`XP*`) listings report `"DisplayPrice": "Paid"` with `"Price": 0.0`, and subscription
@@ -1523,10 +1553,14 @@ mod tests {
         });
         let det = parse_v9_product_detail(&paid_msix, "9P8PRDD1ZM6L").expect("paid detail");
         assert!(!det.card.is_free);
+        assert!(requires_store_purchase(&det.card));
+        assert_eq!(publisher_managed_note(&det.card), None);
         assert_eq!(det.card.display_price, "$4.99");
         assert_eq!(msstore_web_url(&det.card.product_id), "https://apps.microsoft.com/detail/9P8PRDD1ZM6L");
 
-        // Recorded paid Win32 XP* product (Adobe Photoshop reports DisplayPrice "Paid" with Price 0.0).
+        // Recorded publisher-managed Win32 XP* product (Adobe Photoshop reports DisplayPrice "Paid"
+        // with Price 0.0): keeps its "Paid" tag, stays directly installable, and shows the
+        // publisher-managed notice like the real Windows 11 Store.
         let paid_xp = json!({
             "Payload": {
                 "ProductId": "XPFD4T9N395QN6",
@@ -1538,10 +1572,28 @@ mod tests {
             }
         });
         let det_xp = parse_v9_product_detail(&paid_xp, "XPFD4T9N395QN6").expect("paid xp detail");
-        assert!(!det_xp.card.is_free, "DisplayPrice=Paid with Price=0.0 must never be marked free");
+        assert!(!det_xp.card.is_free, "DisplayPrice=Paid with Price=0.0 keeps its Paid label");
+        assert!(!requires_store_purchase(&det_xp.card), "XP* desktop apps install directly");
         assert_eq!(det_xp.card.display_price, "Paid");
+        assert_eq!(
+            publisher_managed_note(&det_xp.card).as_deref(),
+            Some("ADOBE INC. provides, updates, and manages install location")
+        );
 
-        // Recorded Game Pass subscription game ("Included" with Price 0.0).
+        // Recorded Game Pass subscription game ("Included" with Price 0.0) requires Store purchase.
+        let sub_msix = json!({
+            "Payload": {
+                "ProductId": "9NXP44L49SHJ",
+                "Title": "Minecraft",
+                "PublisherName": "Mojang",
+                "DisplayPrice": "Included",
+                "Price": 0.0,
+                "Categories": ["Action & adventure"]
+            }
+        });
+        let det_sub = parse_v9_product_detail(&sub_msix, "9NXP44L49SHJ").expect("sub detail");
+        assert!(!det_sub.card.is_free);
+        assert!(requires_store_purchase(&det_sub.card));
         assert!(!is_store_price_free("Included", Some(0.0)));
         assert!(is_store_price_free("Free", Some(0.0)));
         assert!(is_store_price_free("Free+", Some(0.0)));

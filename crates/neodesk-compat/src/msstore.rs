@@ -800,13 +800,24 @@ pub fn parse_display_catalog_pricing(val: &Value, product_id: &str) -> Option<Ms
     Some(MsStorePricing { title, display_price, price: Some(list_price), is_free })
 }
 
-/// Refuse installing any non-free Microsoft Store product with a plain user-facing explanation.
+/// Return `true` for desktop (`XP*`) listings provided and billed directly by their publisher.
+///
+/// The Microsoft Store never processes purchases for `XP*` desktop apps; labels like `"Paid"`,
+/// `"Subscription"`, or `"Freemium"` describe the publisher's own billing inside the app, and
+/// Windows' Microsoft Store always offers an **Install** button for them (`#503`).
+#[must_use]
+pub fn is_publisher_managed_desktop_product(product_id: &str) -> bool {
+    product_id.trim().to_ascii_uppercase().starts_with("XP")
+}
+
+/// Refuse installing any non-free Store-billed (`9*`) Microsoft Store product with a plain
+/// user-facing explanation; publisher-managed desktop (`XP*`) apps remain installable.
 ///
 /// # Errors
-/// Returns a plain-language sentence directing the user to Microsoft's website whenever the product
-/// is paid, requires a subscription, or cannot be confirmed free.
+/// Returns a plain-language sentence directing the user to Microsoft's website whenever a
+/// Store-billed (`9*`) product is paid, requires a subscription, or cannot be confirmed free.
 pub fn ensure_product_is_free_for_install(product_id: &str, pricing: &MsStorePricing) -> Result<(), String> {
-    if pricing.is_free {
+    if is_publisher_managed_desktop_product(product_id) || pricing.is_free {
         return Ok(());
     }
     let pid = product_id.trim().to_ascii_uppercase();
@@ -828,20 +839,21 @@ pub fn ensure_product_is_free_for_install(product_id: &str, pricing: &MsStorePri
     ))
 }
 
-fn verify_msstore_product_is_free(pid: &str) -> Result<MsStorePricing, String> {
+fn verify_msstore_product_is_free(pid: &str) -> Result<(), String> {
+    if is_publisher_managed_desktop_product(pid) {
+        return Ok(());
+    }
     let v9_url = format!("{STOREEDGE_PRODUCTS_BASE}/{pid}?market=US&locale=en-us&deviceFamily=Windows.Desktop");
     if let Ok(v9_json) = curl_json(&v9_url, None)
         && let Some(pricing) = parse_store_product_pricing(&v9_json, pid)
     {
-        ensure_product_is_free_for_install(pid, &pricing)?;
-        return Ok(pricing);
+        return ensure_product_is_free_for_install(pid, &pricing);
     }
     let dc_url = format!("{DISPLAY_CATALOG_BASE}?bigIds={pid}&market=US&languages=en-US");
     if let Ok(dc_json) = curl_json(&dc_url, None)
         && let Some(pricing) = parse_display_catalog_pricing(&dc_json, pid)
     {
-        ensure_product_is_free_for_install(pid, &pricing)?;
-        return Ok(pricing);
+        return ensure_product_is_free_for_install(pid, &pricing);
     }
     Err(format!(
         "Could not confirm whether Microsoft Store app '{pid}' is free. Refusing to install without checking its price. View it on Microsoft's website: {}",
@@ -849,19 +861,20 @@ fn verify_msstore_product_is_free(pid: &str) -> Result<MsStorePricing, String> {
     ))
 }
 
-/// Download, verify, silently install, and natively integrate any free official Microsoft Store application
-/// (both Win32 `XP*` installers and MSIX/APPX `9*` Store packages) (`H264`).
+/// Download, verify, silently install, and natively integrate any installable official Microsoft
+/// Store application (publisher-managed Win32 `XP*` installers and free MSIX/APPX `9*` Store
+/// packages) (`H264`).
 ///
 /// # Errors
-/// Returns a user-facing error if the product ID is invalid, paid/non-free, unavailable, fails
-/// checksum validation, or fails installation.
+/// Returns a user-facing error if the product ID is invalid, a paid/subscription Store-billed
+/// (`9*`) app, unavailable, fails checksum validation, or fails installation.
 pub fn install_msstore_product(dirs: &XdgDirs, product_id: &str) -> Result<InstalledPackage, String> {
     let pid = product_id.trim();
     if !is_valid_msstore_id(pid) {
         return Err(format!("invalid Microsoft Store Product ID '{pid}'"));
     }
-    // Always verify live pricing before downloading any payload or preparing a prefix (#503).
-    let _pricing = verify_msstore_product_is_free(pid)?;
+    // Always verify live pricing for Store-billed (9*) apps before downloading any payload (#503).
+    verify_msstore_product_is_free(pid)?;
 
     let app_id = msstore_app_id(pid);
     let existed_before = load_manifest(&prefix_dir(dirs, &app_id)).is_ok();
@@ -1111,7 +1124,9 @@ mod tests {
         let err_hevc = ensure_product_is_free_for_install("9NMZLZ57R3T7", &p_hevc).expect_err("must refuse HEVC");
         assert!(err_hevc.contains("$0.99"), "{err_hevc}");
 
-        // Recorded live v9 response for paid Win32 XP* app Adobe Photoshop (DisplayPrice "Paid", Price 0.0!).
+        // Recorded live v9 response for publisher-managed Win32 XP* app Adobe Photoshop
+        // (DisplayPrice "Paid", Price 0.0): the publisher bills inside the app, never through the
+        // Store, so is_free stays false (tag shows "Paid") while install is allowed.
         let paid_xp_v9 = json!({
             "Payload": {
                 "ProductId": "XPFD4T9N395QN6",
@@ -1122,9 +1137,11 @@ mod tests {
             }
         });
         let p_ps = parse_store_product_pricing(&paid_xp_v9, "XPFD4T9N395QN6").expect("photoshop pricing");
-        assert!(!p_ps.is_free, "DisplayPrice=Paid with Price=0.0 must be treated as paid");
-        let err_ps = ensure_product_is_free_for_install("XPFD4T9N395QN6", &p_ps).expect_err("must refuse Photoshop");
-        assert!(err_ps.contains("https://apps.microsoft.com/detail/XPFD4T9N395QN6"), "{err_ps}");
+        assert!(!p_ps.is_free, "DisplayPrice=Paid with Price=0.0 keeps its Paid tag");
+        assert!(
+            ensure_product_is_free_for_install("XPFD4T9N395QN6", &p_ps).is_ok(),
+            "publisher-managed XP* desktop apps must remain installable like in the real Store"
+        );
 
         // Subscription-included title ("Included", Price 0.0) must also be refused.
         let sub_v9 = json!({

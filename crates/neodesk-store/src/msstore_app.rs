@@ -1826,7 +1826,7 @@ impl MsStoreWindow {
             if let Some(win) = weak_g.upgrade() {
                 if win.is_installed_live(&card_g.product_id) {
                     win.launch_app(&card_g.product_id, &card_g.title);
-                } else if !card_g.is_free {
+                } else if msstore::requires_store_purchase(&card_g) {
                     win.open_store_web_page(&card_g.product_id);
                 } else {
                     win.run_install(&card_g);
@@ -2196,7 +2196,7 @@ impl MsStoreWindow {
             if let Some(win) = weak_b.upgrade() {
                 if win.is_installed_live(&item_b.product_id) {
                     win.launch_app(&item_b.product_id, &item_b.title);
-                } else if !item_b.is_free {
+                } else if msstore::requires_store_purchase(&item_b) {
                     win.open_store_web_page(&item_b.product_id);
                 } else {
                     win.run_install(&item_b);
@@ -2426,7 +2426,7 @@ impl MsStoreWindow {
                         }
                     });
                     actions.append(&get_btn);
-
+                    wrap.append(&actions);
                     if let Some(ref st) = installing {
                         let bar = gtk::ProgressBar::builder()
                             .fraction(f64::from(st.pct.min(100)) / 100.0)
@@ -2441,10 +2441,19 @@ impl MsStoreWindow {
                             bar: Some(bar.clone()),
                             status_label: None,
                         });
-                        wrap.append(&actions);
                         wrap.append(&bar);
-                        return wrap;
                     }
+                    if let Some(pub_note) = msstore::publisher_managed_note(card) {
+                        let note = gtk::Label::builder()
+                            .label(&pub_note)
+                            .halign(gtk::Align::Start)
+                            .xalign(0.0)
+                            .wrap(true)
+                            .build();
+                        note.add_css_class("ms-app-sub");
+                        wrap.append(&note);
+                    }
+                    return wrap;
                 }
             }
         }
@@ -2828,7 +2837,7 @@ impl MsStoreWindow {
     }
 
     fn run_install(self: &Rc<Self>, card: &StoreProductCard) {
-        if !card.is_free {
+        if msstore::requires_store_purchase(card) {
             self.open_store_web_page(&card.product_id);
             return;
         }
@@ -3355,7 +3364,7 @@ fn primary_action_for_card(
     if installed {
         return PrimaryStoreAction::Open { label: "Open".to_owned() };
     }
-    if !card.is_free {
+    if msstore::requires_store_purchase(card) {
         let url = msstore::msstore_web_url(&card.product_id);
         let label = if compact { "Buy on web".to_owned() } else { "Buy on Microsoft's website".to_owned() };
         return PrimaryStoreAction::BuyOnWeb { label, tooltip: format!("Buy on Microsoft's website ({url})"), url };
@@ -3372,7 +3381,7 @@ fn ownership_check_note(
     installed: bool,
     account: Option<&msstore::MsAccountInfo>,
 ) -> Option<String> {
-    if installed || card.is_free {
+    if installed || !msstore::requires_store_purchase(card) {
         return None;
     }
     let price_note = if card.display_price.trim().is_empty() || card.display_price.eq_ignore_ascii_case("Paid") {
@@ -3482,6 +3491,50 @@ mod tests {
         assert!(signed_in_note.contains("$4.99"));
         let signed_out_note = ownership_check_note(&detail.card, false, None).expect("signed-out note");
         assert!(signed_out_note.contains("Microsoft's website"));
+
+        // Publisher-managed desktop app tagged "Paid" (Adobe Photoshop XPFD4T9N395QN6): keeps its
+        // "Paid" tag, offers Install, shows the publisher-managed line, and has no Store purchase block.
+        let photoshop_json = serde_json::json!({
+            "Payload": {
+                "ProductId": "XPFD4T9N395QN6",
+                "Title": "Adobe Photoshop",
+                "PublisherName": "ADOBE INC.",
+                "DisplayPrice": "Paid",
+                "Price": 0.0
+            }
+        });
+        let ps_det = msstore::parse_v9_product_detail(&photoshop_json, "XPFD4T9N395QN6").expect("photoshop detail");
+        assert_eq!(ps_det.card.display_price, "Paid");
+        assert_eq!(
+            primary_action_for_card(&ps_det.card, false, None, false),
+            PrimaryStoreAction::Install { label: "Install".to_owned() }
+        );
+        assert_eq!(
+            primary_action_for_card(&ps_det.card, false, None, true),
+            PrimaryStoreAction::Install { label: "Get".to_owned() }
+        );
+        assert_eq!(ownership_check_note(&ps_det.card, false, Some(&acct)), None);
+        assert_eq!(
+            msstore::publisher_managed_note(&ps_det.card).as_deref(),
+            Some("ADOBE INC. provides, updates, and manages install location")
+        );
+
+        // Subscription-included Store game (Minecraft 9NXP44L49SHJ) opens Microsoft's website.
+        let sub_json = serde_json::json!({
+            "Payload": {
+                "ProductId": "9NXP44L49SHJ",
+                "Title": "Minecraft",
+                "PublisherName": "Mojang",
+                "DisplayPrice": "Included",
+                "Price": 0.0
+            }
+        });
+        let sub_det = msstore::parse_v9_product_detail(&sub_json, "9NXP44L49SHJ").expect("sub detail");
+        assert!(matches!(
+            primary_action_for_card(&sub_det.card, false, None, false),
+            PrimaryStoreAction::BuyOnWeb { .. }
+        ));
+        assert!(ownership_check_note(&sub_det.card, false, None).is_some());
 
         // Free app still shows Install and has no ownership warning.
         let free_json = serde_json::json!({

@@ -4997,10 +4997,10 @@ DRILLS = [
     ),
     Drill(
         "msstore-paid-app-refuses-install",
-        "install_msstore_product refuses paid and subscription Microsoft Store products (#503)",
+        "install_msstore_product refuses paid and subscription Store-billed (9*) products (#503)",
         "crates/neodesk-compat/src/msstore.rs",
         "ensure_product_is_free_for_install(product_id: &str, pricing: &MsStorePricing) -> Result<(), String> {\n"
-        "    if pricing.is_free {",
+        "    if is_publisher_managed_desktop_product(product_id) || pricing.is_free {",
         "ensure_product_is_free_for_install(product_id: &str, pricing: &MsStorePricing) -> Result<(), String> {\n"
         "    let _ = (product_id, pricing);\n"
         "    if true {",
@@ -5017,10 +5017,12 @@ DRILLS = [
     ),
     Drill(
         "msstore-paid-app-shows-buy-on-website",
-        "Microsoft Store window shows Buy on Microsoft's website instead of installing paid apps (#503)",
+        "Microsoft Store window shows Buy on Microsoft's website for Store-billed paid apps (#503)",
         "crates/neodesk-store/src/msstore_app.rs",
-        "    if !card.is_free {\n        let url = msstore::msstore_web_url(&card.product_id);",
-        "    if false && !card.is_free {\n        let url = msstore::msstore_web_url(&card.product_id);",
+        "    if msstore::requires_store_purchase(card) {\n"
+        "        let url = msstore::msstore_web_url(&card.product_id);",
+        "    if false && msstore::requires_store_purchase(card) {\n"
+        "        let url = msstore::msstore_web_url(&card.product_id);",
         (
             CARGO,
             "test",
