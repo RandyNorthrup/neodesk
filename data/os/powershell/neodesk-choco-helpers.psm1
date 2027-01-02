@@ -1,17 +1,17 @@
-﻿# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Randy Northrup
 #
 # NeoDesk OS Native Chocolatey PowerShell Helper Module (/usr/share/neodesk/os/neodesk-choco-helpers.psm1)
 #
 # Loaded automatically by NeoDesk's native `choco` package engine when executing real upstream
 # Chocolatey `tools/chocolateyInstall.ps1` scripts under PowerShell 7 (`/usr/bin/pwsh`).
-# Provides Linux-compatible Windows identity/principal/registry shims, downloads payloads with
-# real cryptographic hash verification (SHA-256 / SHA-512 / SHA-1 / MD5), extracts archives,
-# runs installers inside isolated Wine prefixes with strict exit-code reporting, and emits a
-# structured JSON execution plan (`$env:NEODESK_CHOCO_PLAN_OUT`) for `neodesk-compat`.
+# Gives the scripts what PowerShell for Windows has and PowerShell for Linux lacks: identities, the registry of the
+# app's Wine prefix as HKLM: and HKCU:, the folders of Windows, drive C:, and the short names of commands. Downloads
+# payloads with real cryptographic hash verification (SHA-256 / SHA-512 / SHA-1 / MD5), extracts archives, runs
+# installers inside isolated Wine prefixes with strict exit-code reporting, and emits a structured JSON execution plan
+# (`$env:NEODESK_CHOCO_PLAN_OUT`) for `neodesk-compat`.
 
 $script:NeoDeskChocoActions = [System.Collections.Generic.List[hashtable]]::new()
-$script:NeoDeskRegOverrides = @{}
 
 # ---------------------------------------------------------------------------
 # Windows Security Principal compatibility classes for PowerShell on Linux
@@ -148,6 +148,9 @@ class NeoDeskWindowsPrincipal {
     }
 }
 
+Add-Type -Path (Join-Path $PSScriptRoot 'neodesk-windows.cs') -ErrorAction Stop
+Import-Module -Assembly ([NeoDesk.Windows.RegistryProvider].Assembly) -Global
+
 function Initialize-NeoDeskWindowsTypeShims {
     $ta = [PSObject].Assembly.GetType('System.Management.Automation.TypeAccelerators')
     $tc = [PSObject].Assembly.GetType('System.Management.Automation.Language.TypeCache')
@@ -165,6 +168,8 @@ function Initialize-NeoDeskWindowsTypeShims {
         if ($p) { $p.GetValue($null) } else { $null }
     } else { $null }
     $addMethod = if ($tc) { $tc.GetMethod('Add', $flags) } else { $null }
+    $cacheField = if ($tc) { $tc.GetField('s_cache', $flags) } else { $null }
+    $cache = if ($cacheField) { $cacheField.GetValue($null) } else { $null }
 
     $mappings = @(
         @('System.Security.Principal.WindowsIdentity', [NeoDeskWindowsIdentity]),
@@ -178,13 +183,21 @@ function Initialize-NeoDeskWindowsTypeShims {
         @('SecurityIdentifier', [NeoDeskSecurityIdentifier]),
         @('System.Security.Principal.NTAccount', [NeoDeskNTAccount]),
         @('Security.Principal.NTAccount', [NeoDeskNTAccount]),
-        @('NTAccount', [NeoDeskNTAccount])
+        @('NTAccount', [NeoDeskNTAccount]),
+        @('System.Environment', [NeoDesk.Windows.Environment]),
+        @('Environment', [NeoDesk.Windows.Environment]),
+        @('Microsoft.Win32.Registry', [NeoDesk.Windows.Registry]),
+        @('Win32.Registry', [NeoDesk.Windows.Registry])
     )
     foreach ($pair in $mappings) {
         if ($ta) {
             try { $ta::Add($pair[0], $pair[1]) } catch {}
         }
         if ($addMethod -and $trsVal -and $emptyExtent) {
+            # `Add` leaves a name alone that PowerShell has already looked up, as it has [System.Environment].
+            foreach ($known in @($cache.Keys)) {
+                if ($known.Item1.FullName -eq $pair[0]) { $null = $cache.TryRemove($known, [ref]$null) }
+            }
             try {
                 $tn = [Activator]::CreateInstance(
                     $tnType,
@@ -200,268 +213,73 @@ function Initialize-NeoDeskWindowsTypeShims {
 }
 
 # ---------------------------------------------------------------------------
-# Wine Registry & PSDrive shims (HKLM:, HKCU:, HKCR:, HKU:, Registry::)
+# Drives, the registry, and the short names of commands
 # ---------------------------------------------------------------------------
 
-function Get-NeoDeskRegistryRootDir {
-    $base = if ($env:TEMP) { $env:TEMP } else { '/tmp' }
-    $root = Join-Path $base 'neodesk-reg'
-    if (-not (Test-Path -LiteralPath $root)) {
-        New-Item -ItemType Directory -Path $root -Force | Out-Null
-    }
-    return $root
-}
-
-function Initialize-NeoDeskRegistryDrives {
-    $root = Get-NeoDeskRegistryRootDir
-    foreach ($hive in @('HKLM', 'HKCU', 'HKCR', 'HKU')) {
-        $dir = Join-Path $root $hive
-        if (-not (Test-Path -LiteralPath $dir)) {
-            New-Item -ItemType Directory -Path $dir -Force | Out-Null
-        }
-        if (-not (Get-PSDrive -Name $hive -ErrorAction SilentlyContinue)) {
-            $null = Microsoft.PowerShell.Management\New-PSDrive -Name $hive -PSProvider FileSystem -Root $dir -Scope Global -ErrorAction SilentlyContinue
-        }
-    }
-    foreach ($sub in @(
-        'HKLM/SOFTWARE/Microsoft/Windows/CurrentVersion/Uninstall',
-        'HKLM/SOFTWARE/WOW6432Node/Microsoft/Windows/CurrentVersion/Uninstall',
-        'HKCU/Software/Microsoft/Windows/CurrentVersion/Uninstall'
-    )) {
-        $p = Join-Path $root $sub
-        if (-not (Test-Path -LiteralPath $p)) {
-            New-Item -ItemType Directory -Path $p -Force | Out-Null
+function Initialize-NeoDeskDrives {
+    $roots = @{ C = $env:NEODESK_DRIVE_C; Z = '/' }
+    foreach ($name in $roots.Keys) {
+        if ($roots[$name] -and (Test-Path -LiteralPath $roots[$name]) -and -not (Get-PSDrive -Name $name -ErrorAction Ignore)) {
+            $null = New-PSDrive -Name $name -PSProvider FileSystem -Root $roots[$name] -Scope Global
         }
     }
 }
 
-function Split-NeoDeskRegistryPath {
-    param([string]$RawPath)
-    if ([string]::IsNullOrWhiteSpace($RawPath)) { return $null }
-    $p = $RawPath.Trim()
-    if ($p -match '^Registry::(.*)$') { $p = $Matches[1] }
-    $p = $p.Replace('/', '\')
-    if ($p -match '^(?:HKLM:|HKEY_LOCAL_MACHINE)\\?(.*)$') {
-        return @{ Hive = 'HKLM'; SubKey = $Matches[1].Trim('\') }
+# Give the changes that a script made in the registry to Wine: before an installer runs, and at the end.
+function Sync-NeoDeskRegistry {
+    if (-not $env:NEODESK_WINEPREFIX -or -not [NeoDesk.Windows.WineRegistry]::HasChanges) { return }
+    $file = Join-Path ([System.IO.Path]::GetTempPath()) "neodesk-$([guid]::NewGuid()).reg"
+    try {
+        [System.IO.File]::WriteAllText($file, [NeoDesk.Windows.WineRegistry]::TakeChanges(), [System.Text.Encoding]::Unicode)
+        $start = New-NeoDeskWineStart @('regedit', '/S', ('Z:' + $file.Replace('/', '\')))
+        $process = [System.Diagnostics.Process]::Start($start)
+        $process.WaitForExit()
+        if ($process.ExitCode -ne 0) { throw "The changes in the registry could not be saved (regedit ended with $($process.ExitCode))" }
+    } finally {
+        Remove-Item -LiteralPath $file -ErrorAction Ignore
     }
-    if ($p -match '^(?:HKCU:|HKEY_CURRENT_USER)\\?(.*)$') {
-        return @{ Hive = 'HKCU'; SubKey = $Matches[1].Trim('\') }
-    }
-    if ($p -match '^(?:HKCR:|HKEY_CLASSES_ROOT)\\?(.*)$') {
-        return @{ Hive = 'HKCR'; SubKey = $Matches[1].Trim('\') }
-    }
-    if ($p -match '^(?:HKU:|HKEY_USERS)\\?(.*)$') {
-        return @{ Hive = 'HKU'; SubKey = $Matches[1].Trim('\') }
-    }
-    return $null
 }
 
-function Read-NeoDeskWineRegEntries {
-    param([string]$Hive, [string]$SubKeyPrefix = '')
-    $results = [System.Collections.Generic.List[hashtable]]::new()
-    if (-not $env:NEODESK_WINEPREFIX) { return $results }
-    $regFile = switch ($Hive) {
-        'HKLM' { Join-Path $env:NEODESK_WINEPREFIX 'system.reg' }
-        'HKCU' { Join-Path $env:NEODESK_WINEPREFIX 'user.reg' }
-        default { $null }
-    }
-    if (-not $regFile -or -not (Test-Path -LiteralPath $regFile)) { return $results }
-
-    $want = $SubKeyPrefix.Trim('\')
-    $curKey = $null
-    $curProps = $null
-    foreach ($line in [System.IO.File]::ReadLines($regFile)) {
-        if ($line.StartsWith('[')) {
-            if ($null -ne $curKey) {
-                $results.Add(@{ Key = $curKey; Props = $curProps })
-                $curKey = $null
-                $curProps = $null
-            }
-            if ($line -match '^\[([^\]]+)\]') {
-                $rawKey = $Matches[1].Replace('\\', '\')
-                if ([string]::IsNullOrEmpty($want) -or
-                    $rawKey.Equals($want, [System.StringComparison]::OrdinalIgnoreCase) -or
-                    $rawKey.StartsWith("$want\", [System.StringComparison]::OrdinalIgnoreCase)) {
-                    $curKey = $rawKey
-                    $curProps = @{}
-                }
-            }
-        } elseif ($null -ne $curProps) {
-            if ($line -match '^@="(.*)"$') {
-                $curProps['(default)'] = $Matches[1].Replace('\\', '\').Replace('\"', '"')
-            } elseif ($line -match '^"([^"]+)"="(.*)"$') {
-                $curProps[$Matches[1]] = $Matches[2].Replace('\\', '\').Replace('\"', '"')
-            } elseif ($line -match '^"([^"]+)"=dword:([0-9a-fA-F]+)$') {
-                $curProps[$Matches[1]] = [Convert]::ToInt32($Matches[2], 16)
-            }
-        }
-    }
-    if ($null -ne $curKey) {
-        $results.Add(@{ Key = $curKey; Props = $curProps })
-    }
-    return $results
+# PowerShell for Linux leaves out the short names that are also programs there, and `mkdir` is a function on Windows.
+$windowsAliases = @{
+    ac = 'Add-Content'; cat = 'Get-Content'; clear = 'Clear-Host'; compare = 'Compare-Object'; cp = 'Copy-Item'
+    cpp = 'Copy-ItemProperty'; curl = 'Invoke-WebRequest'; diff = 'Compare-Object'; gsv = 'Get-Service'
+    gwmi = 'Get-WmiObject'; kill = 'Stop-Process'; ls = 'Get-ChildItem'; man = 'help'; mount = 'New-PSDrive'
+    mv = 'Move-Item'; ps = 'Get-Process'; rm = 'Remove-Item'; rmdir = 'Remove-Item'; sasv = 'Start-Service'
+    sc = 'Set-Content'; sleep = 'Start-Sleep'; sort = 'Sort-Object'; spsv = 'Stop-Service'; start = 'Start-Process'
+    tee = 'Tee-Object'; wget = 'Invoke-WebRequest'; write = 'Write-Output'
+}
+foreach ($alias in $windowsAliases.GetEnumerator()) {
+    Set-Alias -Name $alias.Key -Value $alias.Value
 }
 
-function New-PSDrive {
-    param(
-        [Parameter(Position = 0)]
-        [string]$Name = '',
-        [Parameter(Position = 1)]
-        [string]$PSProvider = '',
-        [Parameter(Position = 2)]
-        [string]$Root = '',
-        [string]$Scope = 'Global',
-        [Parameter(ValueFromRemainingArguments = $true)]
-        $ExtraArgs
-    )
-    if ($PSProvider -ieq 'Registry') {
-        $regDir = Join-Path (Get-NeoDeskRegistryRootDir) $(if ($Name) { $Name } else { 'HKREG' })
-        if (-not (Test-Path -LiteralPath $regDir)) {
-            New-Item -ItemType Directory -Path $regDir -Force | Out-Null
-        }
-        if (-not (Get-PSDrive -Name $Name -ErrorAction SilentlyContinue)) {
-            return (Microsoft.PowerShell.Management\New-PSDrive -Name $Name -PSProvider FileSystem -Root $regDir -Scope Global -ErrorAction SilentlyContinue)
-        }
-        return (Get-PSDrive -Name $Name -ErrorAction SilentlyContinue)
-    }
-    return (Microsoft.PowerShell.Management\New-PSDrive @PSBoundParameters)
-}
-
-function Get-ItemProperty {
-    [CmdletBinding()]
+function mkdir {
+    [CmdletBinding(SupportsShouldProcess = $true)]
     param(
         [Parameter(Position = 0, ValueFromPipeline = $true, ValueFromPipelineByPropertyName = $true)]
-        [Alias('PSPath')]
         [string[]]$Path,
-        [string[]]$LiteralPath,
-        [Parameter(Position = 1)]
-        [string[]]$Name
+        [string]$Name,
+        [object]$Value,
+        [switch]$Force
     )
     process {
-        $targets = if ($LiteralPath) { $LiteralPath } else { $Path }
-        $nonReg = [System.Collections.Generic.List[string]]::new()
-        foreach ($t in $targets) {
-            $parsed = Split-NeoDeskRegistryPath $t
-            if ($null -eq $parsed) {
-                $nonReg.Add($t)
-                continue
-            }
-            $canon = "$($parsed.Hive):\$($parsed.SubKey)".ToUpperInvariant()
-            $merged = @{}
-            $entries = Read-NeoDeskWineRegEntries -Hive $parsed.Hive -SubKeyPrefix $parsed.SubKey
-            foreach ($e in $entries) {
-                if ($e.Key.Equals($parsed.SubKey, [System.StringComparison]::OrdinalIgnoreCase)) {
-                    foreach ($kv in $e.Props.GetEnumerator()) { $merged[$kv.Key] = $kv.Value }
-                }
-            }
-            if ($script:NeoDeskRegOverrides.ContainsKey($canon)) {
-                foreach ($kv in $script:NeoDeskRegOverrides[$canon].GetEnumerator()) { $merged[$kv.Key] = $kv.Value }
-            }
-            if ($merged.Count -gt 0) {
-                $merged['PSPath'] = "$($parsed.Hive):\$($parsed.SubKey)"
-                $merged['PSChildName'] = Split-Path -Leaf $parsed.SubKey
-                if ($Name) {
-                    $filtered = @{}
-                    foreach ($n in $Name) {
-                        if ($merged.ContainsKey($n)) { $filtered[$n] = $merged[$n] }
-                    }
-                    if ($filtered.Count -gt 0) { [pscustomobject]$filtered }
-                } else {
-                    [pscustomobject]$merged
-                }
-            }
-        }
-        if ($nonReg.Count -gt 0) {
-            $fwd = @{}
-            if ($LiteralPath) { $fwd['LiteralPath'] = $nonReg.ToArray() } else { $fwd['Path'] = $nonReg.ToArray() }
-            if ($Name) { $fwd['Name'] = $Name }
-            Microsoft.PowerShell.Management\Get-ItemProperty @fwd
-        }
+        $PSBoundParameters['ErrorAction'] = Get-NeoDeskErrorAction $PSCmdlet
+        New-Item -ItemType Directory @PSBoundParameters
     }
 }
 
-function Get-ItemPropertyValue {
-    [CmdletBinding()]
-    param(
-        [Parameter(Position = 0)]
-        [string[]]$Path,
-        [string[]]$LiteralPath,
-        [Parameter(Mandatory = $true, Position = 1)]
-        [string]$Name
-    )
-    $targets = if ($LiteralPath) { $LiteralPath } else { $Path }
-    if ($targets -and (Split-NeoDeskRegistryPath $targets[0])) {
-        $obj = Get-ItemProperty -Path $targets -Name $Name -ErrorAction SilentlyContinue
-        if ($null -ne $obj) { return $obj.$Name }
-        return $null
+# What the calling script does on an error: its own setting isn't known in a module.
+function Get-NeoDeskErrorAction {
+    param([System.Management.Automation.PSCmdlet]$Caller)
+    if ($Caller.MyInvocation.BoundParameters.ContainsKey('ErrorAction')) {
+        return $Caller.MyInvocation.BoundParameters['ErrorAction']
     }
-    return (Microsoft.PowerShell.Management\Get-ItemPropertyValue @PSBoundParameters)
+    return $Caller.SessionState.PSVariable.GetValue('ErrorActionPreference', 'Continue')
 }
 
-function Set-ItemProperty {
-    [CmdletBinding()]
-    param(
-        [Parameter(Position = 0)]
-        [string[]]$Path,
-        [string[]]$LiteralPath,
-        [Parameter(Position = 1)]
-        [string]$Name,
-        [Parameter(Position = 2)]
-        [object]$Value,
-        [string]$PropertyType,
-        [switch]$Force
-    )
-    $targets = if ($LiteralPath) { $LiteralPath } else { $Path }
-    $nonReg = [System.Collections.Generic.List[string]]::new()
-    foreach ($t in $targets) {
-        $parsed = Split-NeoDeskRegistryPath $t
-        if ($null -eq $parsed) {
-            $nonReg.Add($t)
-            continue
-        }
-        $canon = "$($parsed.Hive):\$($parsed.SubKey)".ToUpperInvariant()
-        if (-not $script:NeoDeskRegOverrides.ContainsKey($canon)) {
-            $script:NeoDeskRegOverrides[$canon] = @{}
-        }
-        if (-not [string]::IsNullOrEmpty($Name)) {
-            $script:NeoDeskRegOverrides[$canon][$Name] = $Value
-        }
-        $fsPath = Join-Path (Get-NeoDeskRegistryRootDir) (Join-Path $parsed.Hive ($parsed.SubKey.Replace('\', '/')))
-        if (-not (Test-Path -LiteralPath $fsPath)) {
-            New-Item -ItemType Directory -Path $fsPath -Force | Out-Null
-        }
-    }
-    if ($nonReg.Count -gt 0) {
-        $fwd = @{}
-        if ($LiteralPath) { $fwd['LiteralPath'] = $nonReg.ToArray() } else { $fwd['Path'] = $nonReg.ToArray() }
-        if ($PSBoundParameters.ContainsKey('Name')) { $fwd['Name'] = $Name }
-        if ($PSBoundParameters.ContainsKey('Value')) { $fwd['Value'] = $Value }
-        if ($Force) { $fwd['Force'] = $true }
-        Microsoft.PowerShell.Management\Set-ItemProperty @fwd
-    }
-}
-
-function New-ItemProperty {
-    [CmdletBinding()]
-    param(
-        [Parameter(Position = 0)]
-        [string[]]$Path,
-        [string[]]$LiteralPath,
-        [Parameter(Position = 1)]
-        [string]$Name,
-        [Parameter(Position = 2)]
-        [object]$Value,
-        [string]$PropertyType,
-        [switch]$Force
-    )
-    $targets = if ($LiteralPath) { $LiteralPath } else { $Path }
-    if ($targets -and (Split-NeoDeskRegistryPath $targets[0])) {
-        Set-ItemProperty -Path $targets -Name $Name -Value $Value -Force
-        return
-    }
-    Microsoft.PowerShell.Management\New-ItemProperty @PSBoundParameters
-}
-
+# The files and folders of a listed folder are just their names as texts on Windows, those that are named themselves,
+# found with a wildcard, or chosen with -Include or -Exclude their whole paths. git's package deletes "$toolsPath\$empty"
+# and its installer in one go: with whole paths that would be all its files, and the installer wouldn't be found then.
 function Get-ChildItem {
     [CmdletBinding(DefaultParameterSetName = 'Items')]
     param(
@@ -474,98 +292,69 @@ function Get-ChildItem {
         [string]$Filter,
         [string[]]$Include,
         [string[]]$Exclude,
-        [uint32]$Depth,
+        [Alias('s', 'r')]
         [switch]$Recurse,
+        [uint32]$Depth,
         [switch]$Force,
         [switch]$Name,
+        [System.Management.Automation.FlagsExpression[System.IO.FileAttributes]]$Attributes,
+        [Alias('ad', 'd')]
         [switch]$Directory,
-        [switch]$File
+        [Alias('af')]
+        [switch]$File,
+        [Alias('ah', 'h')]
+        [switch]$Hidden,
+        [Alias('ar')]
+        [switch]$ReadOnly,
+        [Alias('as')]
+        [switch]$System
     )
     process {
-        $isLiteral = $PSCmdlet.ParameterSetName -eq 'LiteralItems'
-        $targets = if ($isLiteral) { $LiteralPath } else { $Path }
-        $baseParams = @{}
-        foreach ($k in 'Filter', 'Include', 'Exclude', 'Depth', 'Recurse', 'Force', 'Name', 'Directory', 'File') {
-            if ($PSBoundParameters.ContainsKey($k)) { $baseParams[$k] = $PSBoundParameters[$k] }
-        }
-        if (-not $targets -or $targets.Count -eq 0) {
-            Microsoft.PowerShell.Management\Get-ChildItem @baseParams
-            return
-        }
-        $nonReg = [System.Collections.Generic.List[string]]::new()
-        $collected = [System.Collections.Generic.List[object]]::new()
-        foreach ($t in $targets) {
-            $parsed = Split-NeoDeskRegistryPath $t
-            if ($null -eq $parsed) {
-                $nonReg.Add($t)
-                continue
-            }
-            $prefix = $parsed.SubKey.Trim('\')
-            $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-            foreach ($e in (Read-NeoDeskWineRegEntries -Hive $parsed.Hive -SubKeyPrefix $prefix)) {
-                $rel = if ([string]::IsNullOrEmpty($prefix)) { $e.Key }
-                       elseif ($e.Key.Length -gt $prefix.Length + 1 -and $e.Key.StartsWith("$prefix\", [System.StringComparison]::OrdinalIgnoreCase)) { $e.Key.Substring($prefix.Length + 1) }
-                       else { continue }
-                $child = if ($Recurse) { $rel } else { ($rel -split '\\', 2)[0] }
-                $fullKey = if ([string]::IsNullOrEmpty($prefix)) { $child } else { "$prefix\$child" }
-                if ($seen.Add($fullKey)) {
-                    $psPath = "$($parsed.Hive):\$fullKey"
-                    $obj = [pscustomobject]@{
-                        Name        = $psPath
-                        PSChildName = ($fullKey -split '\\')[-1]
-                        PSPath      = $psPath
-                    }
-                    $collected.Add($obj)
+        $PSBoundParameters['ErrorAction'] = Get-NeoDeskErrorAction $PSCmdlet
+        $kind = if ($PSCmdlet.ParameterSetName -eq 'LiteralItems') { 'LiteralPath' } else { 'Path' }
+        $places = if ($LiteralPath) { $LiteralPath } elseif ($Path) { $Path } else { '.' }
+        foreach ($place in $places) {
+            $isListed = -not $Include -and -not $Exclude -and ($kind -eq 'LiteralPath' -or $place -notmatch '[*?[]') -and
+                (Test-Path -LiteralPath $place -PathType Container)
+            $PSBoundParameters[$kind] = $place
+            Microsoft.PowerShell.Management\Get-ChildItem @PSBoundParameters | & {
+                process {
+                    if ($isListed -and $_ -is [System.IO.FileSystemInfo]) { [NeoDesk.Windows.ListedFile]::ShowName($_) }
+                    $_
                 }
             }
         }
-        if ($nonReg.Count -gt 0) {
-            $fwd = $baseParams.Clone()
-            if ($isLiteral) { $fwd['LiteralPath'] = $nonReg.ToArray() } else { $fwd['Path'] = $nonReg.ToArray() }
-            if ($nonReg.Count -gt 1) {
-                # Materialize multi-path queries before streaming so Windows PS 5.1 cleanup idioms
-                # like `Get-ChildItem $dir\$var32, $dir\$var64 | ForEach-Object { Remove-Item $_ }`
-                # do not delete a later path argument before Get-ChildItem reaches it.
-                foreach ($item in @(Microsoft.PowerShell.Management\Get-ChildItem @fwd)) {
-                    $collected.Add($item)
-                }
-            } else {
-                foreach ($r in $collected) { $r }
-                Microsoft.PowerShell.Management\Get-ChildItem @fwd
-                return
-            }
-        }
-        foreach ($item in $collected) { $item }
     }
 }
 
-function Remove-ItemProperty {
-    [CmdletBinding()]
+# Windows PowerShell also finds the destination with a wildcard, if it is there: curl's package replaces
+# "curl*\bin\curl-ca-bundle.crt" so. PowerShell 7 takes the name as it is.
+function Move-Item {
+    [CmdletBinding(DefaultParameterSetName = 'Path', SupportsShouldProcess = $true)]
     param(
-        [Parameter(Position = 0)]
+        [Parameter(ParameterSetName = 'Path', Mandatory = $true, Position = 0, ValueFromPipeline = $true, ValueFromPipelineByPropertyName = $true)]
         [string[]]$Path,
+        [Parameter(ParameterSetName = 'LiteralPath', Mandatory = $true, ValueFromPipelineByPropertyName = $true)]
+        [Alias('PSPath', 'LP')]
         [string[]]$LiteralPath,
-        [Parameter(Position = 1)]
-        [string[]]$Name,
-        [switch]$Force
+        [Parameter(Position = 1, ValueFromPipelineByPropertyName = $true)]
+        [string]$Destination = '.',
+        [switch]$Force,
+        [string]$Filter,
+        [string[]]$Include,
+        [string[]]$Exclude,
+        [switch]$PassThru
     )
-    $targets = if ($LiteralPath) { $LiteralPath } else { $Path }
-    if ($targets -and (Split-NeoDeskRegistryPath $targets[0])) {
-        foreach ($t in $targets) {
-            $parsed = Split-NeoDeskRegistryPath $t
-            if ($null -eq $parsed) { continue }
-            $canon = "$($parsed.Hive):\$($parsed.SubKey)".ToUpperInvariant()
-            if ($script:NeoDeskRegOverrides.ContainsKey($canon)) {
-                foreach ($n in $Name) { $script:NeoDeskRegOverrides[$canon].Remove($n) }
-            }
-        }
-        return
+    process {
+        $found = @(if ($Destination -match '[*?[]') { Resolve-Path -Path $Destination -ErrorAction Ignore })
+        if ($found.Count -eq 1) { $PSBoundParameters['Destination'] = $found[0].ProviderPath }
+        $PSBoundParameters['ErrorAction'] = Get-NeoDeskErrorAction $PSCmdlet
+        Microsoft.PowerShell.Management\Move-Item @PSBoundParameters
     }
-    Microsoft.PowerShell.Management\Remove-ItemProperty @PSBoundParameters
 }
 
 Initialize-NeoDeskWindowsTypeShims
-Initialize-NeoDeskRegistryDrives
+Initialize-NeoDeskDrives
 
 # ---------------------------------------------------------------------------
 # Plan emission & path translation
@@ -633,10 +422,11 @@ function Get-OSBitness {
 }
 
 function Get-OSVersion {
-    return [version]'10.0.19045'
+    return [NeoDesk.Windows.Environment]::OSVersion.Version
 }
 
 function Get-OSName {
+    if ((Get-OSVersion).Build -ge 22000) { return 'Windows 11' }
     return 'Windows 10'
 }
 
@@ -733,27 +523,14 @@ function Get-UninstallRegistryKey {
         [Parameter(ValueFromRemainingArguments = $true)]
         $ExtraArgs
     )
-    $found = [System.Collections.Generic.List[object]]::new()
-    $roots = @(
-        @{ Hive = 'HKLM'; Key = 'Software\Microsoft\Windows\CurrentVersion\Uninstall' },
-        @{ Hive = 'HKLM'; Key = 'Software\Wow6432Node\Microsoft\Windows\CurrentVersion\Uninstall' },
-        @{ Hive = 'HKCU'; Key = 'Software\Microsoft\Windows\CurrentVersion\Uninstall' }
+    $keys = @(
+        'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*'
+        'HKLM:\Software\Wow6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
+        'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*'
     )
-    foreach ($r in $roots) {
-        foreach ($entry in (Read-NeoDeskWineRegEntries -Hive $r.Hive -SubKeyPrefix $r.Key)) {
-            if ($entry.Key.Equals($r.Key, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
-            $disp = [string]$entry.Props['DisplayName']
-            if ([string]::IsNullOrWhiteSpace($disp)) { continue }
-            if ([string]::IsNullOrWhiteSpace($Name) -or ($disp -like $Name)) {
-                $obj = @{}
-                foreach ($kv in $entry.Props.GetEnumerator()) { $obj[$kv.Key] = $kv.Value }
-                $obj['PSChildName'] = Split-Path -Leaf $entry.Key
-                $obj['PSPath'] = "$($r.Hive):\$($entry.Key)"
-                $found.Add([pscustomobject]$obj)
-            }
-        }
+    return Get-ItemProperty -Path $keys -ErrorAction Ignore | Where-Object {
+        $_.DisplayName -and ([string]::IsNullOrWhiteSpace($Name) -or $_.DisplayName -like $Name)
     }
-    return $found.ToArray()
 }
 
 function Get-AppInstallLocation {
@@ -897,6 +674,25 @@ function Get-NeoDeskMsiErrorSummary {
     return ''
 }
 
+# A start of Wine in the app's prefix.
+function New-NeoDeskWineStart {
+    param([string[]]$Arguments)
+    $wineBin = if ($env:WINELOADER -and (Test-Path -LiteralPath $env:WINELOADER)) { $env:WINELOADER } else { '/usr/bin/wine' }
+    $start = [System.Diagnostics.ProcessStartInfo]::new($wineBin)
+    $start.UseShellExecute = $false
+    foreach ($argument in $Arguments) { $start.ArgumentList.Add($argument) }
+    $null = $start.Environment.Remove('DISPLAY')
+    $null = $start.Environment.Remove('WAYLAND_SOCKET')
+    if ([string]::IsNullOrWhiteSpace($env:WAYLAND_DISPLAY)) { $null = $start.Environment.Remove('WAYLAND_DISPLAY') }
+    $start.Environment['WINEPREFIX'] = $env:NEODESK_WINEPREFIX
+    $start.Environment['WINEDEBUG'] = '-all'
+    $start.Environment['WINEDLLOVERRIDES'] = 'mscoree,mshtml,winemenubuilder.exe='
+    $start.Environment['NEODESK_FAST_DIRCACHE'] = '1'
+    $start.Environment['NEODESK_FAST_REGCACHE'] = '1'
+    $start.Environment['NEODESK_VIRTUAL_THP'] = '1'
+    return $start
+}
+
 function Invoke-NeoDeskWineInstaller {
     param(
         [string]$InstallerPath,
@@ -904,46 +700,19 @@ function Invoke-NeoDeskWineInstaller {
         [object]$SilentArgs = '',
         [int[]]$ValidExitCodes = @(0, 3010, 1641)
     )
-    if (-not $env:NEODESK_WINEPREFIX -or -not (Test-Path -LiteralPath $InstallerPath)) {
-        return $false
-    }
+    if (-not $env:NEODESK_WINEPREFIX) { return $false }
+    if (-not (Test-Path -LiteralPath $InstallerPath)) { throw "The installer '$InstallerPath' does not exist" }
+    Sync-NeoDeskRegistry
     $ext = $FileType.TrimStart('.').ToLowerInvariant()
     $isMsi = ($ext -eq 'msi') -or $InstallerPath.ToLowerInvariant().EndsWith('.msi')
     $silentText = Normalize-NeoDeskArgs $SilentArgs
     $parsedArgs = Split-NeoDeskWinArgs $silentText
 
-    $wineBin = if ($env:WINELOADER -and (Test-Path -LiteralPath $env:WINELOADER)) { $env:WINELOADER } else { '/usr/bin/wine' }
     $wineserverBin = if ($env:WINESERVER -and (Test-Path -LiteralPath $env:WINESERVER)) { $env:WINESERVER } else { '/usr/bin/wineserver' }
-
-    $psi = [System.Diagnostics.ProcessStartInfo]::new()
-    $psi.FileName = $wineBin
-    $psi.UseShellExecute = $false
-    $psi.RedirectStandardInput = $false
+    $psi = New-NeoDeskWineStart
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
     $psi.WorkingDirectory = (Split-Path -Parent $InstallerPath)
-    $null = $psi.Environment.Remove('DISPLAY')
-    if (-not [string]::IsNullOrWhiteSpace($env:WAYLAND_DISPLAY)) {
-        $psi.Environment['WAYLAND_DISPLAY'] = $env:WAYLAND_DISPLAY
-    } else {
-        $null = $psi.Environment.Remove('WAYLAND_DISPLAY')
-    }
-    $null = $psi.Environment.Remove('WAYLAND_SOCKET')
-    $psi.Environment['WINEPREFIX'] = $env:NEODESK_WINEPREFIX
-    if (-not [string]::IsNullOrWhiteSpace($env:WINEDLLPATH)) {
-        $psi.Environment['WINEDLLPATH'] = $env:WINEDLLPATH
-    }
-    if (-not [string]::IsNullOrWhiteSpace($env:WINESERVER)) {
-        $psi.Environment['WINESERVER'] = $env:WINESERVER
-    }
-    if (-not [string]::IsNullOrWhiteSpace($env:WINELOADER)) {
-        $psi.Environment['WINELOADER'] = $env:WINELOADER
-    }
-    $psi.Environment['WINEDEBUG'] = '-all'
-    $psi.Environment['WINEDLLOVERRIDES'] = 'mscoree,mshtml,winemenubuilder.exe='
-    $psi.Environment['NEODESK_FAST_DIRCACHE'] = '1'
-    $psi.Environment['NEODESK_FAST_REGCACHE'] = '1'
-    $psi.Environment['NEODESK_VIRTUAL_THP'] = '1'
 
     $msiLogPath = $null
     if ($isMsi) {
@@ -991,12 +760,9 @@ function Invoke-NeoDeskWineInstaller {
     }
     $proc.BeginOutputReadLine()
     $proc.BeginErrorReadLine()
-    $exited = $proc.WaitForExit(150000)
-    if (-not $exited) {
-        try { $proc.Kill($true) } catch {}
-        $proc.Dispose()
-        throw "Installer '$InstallerPath' timed out after 150s"
-    }
+    # neodesk-compat watches whether it still works, and ends it if it doesn't. Without a time, this would also wait for
+    # the programs that the installer has started (Ditto's starts Ditto), because they share its output.
+    while (-not $proc.WaitForExit(500)) { continue }
     $exitCode = $proc.ExitCode
     $proc.Dispose()
 
@@ -1010,10 +776,7 @@ function Invoke-NeoDeskWineInstaller {
         $wsi.Environment['WINEPREFIX'] = $env:NEODESK_WINEPREFIX
         $wp = [System.Diagnostics.Process]::Start($wsi)
         if ($wp) {
-            if (-not $wp.WaitForExit(12000)) {
-                try { $wp.Kill($true) } catch {}
-            }
-            $wp.Dispose()
+            if (-not $wp.WaitForExit(12000)) { [NeoDesk.Windows.WineRegistry]::ProgramsStillRun($wp) }
         }
     }
 
@@ -1160,7 +923,7 @@ function Get-ChocolateyWebFile {
 
     $curlArgs = @(
         '-fsSL', '--retry', '3', '--retry-delay', '1',
-        '--connect-timeout', '20', '--max-time', '300',
+        '--connect-timeout', '20', '--speed-limit', '1000', '--speed-time', '60',
         '-A', 'Chocolatey Command Line',
         '-o', $dest
     )
@@ -1501,6 +1264,7 @@ function Install-ChocolateyEnvironmentVariable {
     )
     if ($VariableName) {
         [System.Environment]::SetEnvironmentVariable($VariableName, $VariableValue)
+        [NeoDesk.Windows.Environment]::SetEnvironmentVariable($VariableName, $VariableValue, $VariableType)
     }
 }
 
@@ -1549,10 +1313,11 @@ function Get-NeoDeskWmiResult {
     param([string]$ClassName = '')
     switch -Wildcard ($ClassName.ToLowerInvariant()) {
         'win32_operatingsystem' {
+            $version = Get-OSVersion
             return [pscustomobject]@{
-                Caption            = 'Microsoft Windows 10 Pro'
-                Version            = '10.0.19045'
-                BuildNumber        = '19045'
+                Caption            = "Microsoft $(Get-OSName) Pro"
+                Version            = $version.ToString(3)
+                BuildNumber        = "$($version.Build)"
                 OSArchitecture     = '64-bit'
                 OperatingSystemSKU = 48
                 ProductType        = 1
@@ -1589,7 +1354,6 @@ function Get-WmiObject {
     )
     return (Get-NeoDeskWmiResult -ClassName $Class)
 }
-Set-Alias -Name gwmi -Value Get-WmiObject -Scope Script
 
 function Get-CimInstance {
     param(
@@ -1630,4 +1394,4 @@ function Stop-Service { param([Parameter(ValueFromRemainingArguments = $true)] $
 function Restart-Service { param([Parameter(ValueFromRemainingArguments = $true)] $ExtraArgs) return }
 function Set-Service { param([Parameter(ValueFromRemainingArguments = $true)] $ExtraArgs) return }
 
-Export-ModuleMember -Function * -Alias gwmi
+Export-ModuleMember -Function * -Alias *
