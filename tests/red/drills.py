@@ -4457,6 +4457,15 @@ DRILLS = [
         (CARGO, "test", "-p", "neodesk-core", "--locked", "--lib", "theme::render::neodesk_css::tests"),
         r"tooltips_use_top_level_theme_rules_and_meet_aa_contrast_in_every_theme",
     ),
+    Drill(
+        "public-download-links-match-version",
+        "README and install docs ISO download and checksum links stay in sync with Cargo.toml version (#498)",
+        "README.md",
+        "/neodesk-os-online-",
+        "/neodesk-os-online-0.2.0-",
+        _pytest("tests/unit/test_public_claims.py", "-k", "test_download_links_and_checksums_match_current_version"),
+        r"FAILED .*test_download_links_and_checksums_match_current_version",
+    ),
 ]
 
 
