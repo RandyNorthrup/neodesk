@@ -10,8 +10,8 @@
 # 4. rusticl: lazy SharedCSOWrapper compilation + skip redundant binary rebuilds
 pkgname=opencl-mesa-neodesk
 epoch=1
-pkgver=26.3.1
-pkgrel=4
+pkgver=26.3.3
+pkgrel=1
 pkgdesc="NeoDesk OS OpenCL drivers (Mesa Rusticl with iris sub-buffer image, NIR inliner, brw RA, and lazy CSO fixes)"
 arch=('x86_64')
 url="https://www.mesa3d.org/"
@@ -52,7 +52,7 @@ source=(
 	"https://archive.mesa3d.org/mesa-${pkgver}.tar.xz"
 )
 sha256sums=(
-	'4e4e438eac7b840a9383988cbb7c08dad8041da544b9319fc26d319fa7348961'
+	'36d5dd6f96244ceb3ab27e93cd20da63c8c57800151d032955d4d7adc81df025'
 )
 
 prepare() {
