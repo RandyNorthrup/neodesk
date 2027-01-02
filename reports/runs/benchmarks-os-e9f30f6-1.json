@@ -1,0 +1,172 @@
+{
+  "provenance": {
+    "measured_at_utc": "2027-01-02T04:19:20+00:00",
+    "git_commit": "e9f30f6f0ee1cbc59a349f4f1ea4516f7c1362d1",
+    "git_dirty": null,
+    "os": "NeoDesk OS",
+    "kernel": "7.3.9-zen1-1-zen",
+    "arch": "x86_64",
+    "cpu": "11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz",
+    "cores": 8,
+    "gpu": "Intel(R) Iris(R) Xe Graphics (TGL GT2) (Mesa 26.3.2-arch1.2)",
+    "mesa": "Mesa 26.3.2-arch1.2",
+    "ac_power": true,
+    "python": "3.14.10",
+    "loadavg_at_start": [
+      0.42,
+      0.73,
+      0.98
+    ],
+    "samples": {
+      "cli_runs": 15,
+      "warmup_runs": 3,
+      "ipc_runs": 200,
+      "idle_sample_s": 1.5
+    }
+  },
+  "cli": {
+    "version_ms": {
+      "p50": 3.47,
+      "p95": 3.54,
+      "p99": 3.64,
+      "max": 3.64
+    },
+    "config_check_ms": {
+      "p50": 3.51,
+      "p95": 3.56,
+      "p99": 3.61,
+      "max": 3.61
+    },
+    "compat_caps_ms": {
+      "p50": 3.5,
+      "p95": 3.63,
+      "p99": 3.66,
+      "max": 3.66
+    },
+    "compat_recipes_ms": {
+      "p50": 3.52,
+      "p95": 3.58,
+      "p99": 3.63,
+      "max": 3.63
+    },
+    "compat_systems_ms": {
+      "p50": 3.48,
+      "p95": 3.56,
+      "p99": 3.57,
+      "max": 3.57
+    },
+    "compat_firmware_ms": {
+      "p50": 3.48,
+      "p95": 3.51,
+      "p99": 3.53,
+      "max": 3.53
+    },
+    "theme_list_ms": {
+      "p50": 3.52,
+      "p95": 3.56,
+      "p99": 3.58,
+      "max": 3.58
+    }
+  },
+  "indexer": {
+    "status_ms": {
+      "p50": 1.32,
+      "p95": 1.38,
+      "p99": 1.4,
+      "max": 1.4
+    }
+  },
+  "compositor": {
+    "startup_ms": 9.69,
+    "ping_us": {
+      "p50": 16.1,
+      "p95": 18.5,
+      "p99": 20.3,
+      "max": 29.7
+    },
+    "workspace_switch_us": {
+      "p50": 17.0,
+      "p95": 19.9,
+      "p99": 48.7,
+      "max": 63.2
+    },
+    "gamemode_toggle_us": {
+      "p50": 15.9,
+      "p95": 18.6,
+      "p99": 22.3,
+      "max": 36.4
+    },
+    "reload_config_us": {
+      "p50": 226.0,
+      "p95": 258.5,
+      "p99": 314.3,
+      "max": 314.3
+    },
+    "idle_cpu_pct": 0.0,
+    "peak_rss_mb": 11.22
+  },
+  "compat": {
+    "pe_inspect_ms": {
+      "p50": 3.47,
+      "p95": 3.59,
+      "p99": 3.6,
+      "max": 3.6
+    },
+    "rom_inspect_ms": {
+      "p50": 3.46,
+      "p95": 3.53,
+      "p99": 3.54,
+      "max": 3.54
+    }
+  },
+  "installer": {
+    "plan_json_ms": {
+      "p50": 31.94,
+      "p95": 31.99,
+      "p99": 32.0,
+      "max": 32.0
+    }
+  },
+  "explorer": {
+    "sort_10k_ms": 8.5
+  },
+  "gaming_stack": {
+    "ntsync_device": true,
+    "sched_ext_available": true,
+    "sched_ext_state": "enabled",
+    "sched_ext_ops": "lavd_1.1.5_x86_64_unknown_linux_gnu",
+    "scx_lavd_installed": true,
+    "gamescope_installed": true,
+    "mangohud_installed": true,
+    "vm_max_map_count": 2147483642,
+    "timer_wakeup_jitter_us": {
+      "p50": 76.6,
+      "p95": 200.7,
+      "p99": 235.7,
+      "max": 257.8
+    },
+    "live_desktop_rss_mb": {}
+  },
+  "budgets": {
+    "cli_version_p50_ms": 12.0,
+    "cli_config_check_p50_ms": 18.0,
+    "cli_compat_caps_p50_ms": 15.0,
+    "cli_compat_recipes_p50_ms": 15.0,
+    "cli_compat_systems_p50_ms": 15.0,
+    "cli_compat_firmware_p50_ms": 15.0,
+    "cli_theme_list_p50_ms": 18.0,
+    "indexer_status_p50_ms": 20.0,
+    "comp_startup_ms": 100.0,
+    "comp_ipc_ping_p95_us": 250.0,
+    "comp_ipc_workspace_switch_p95_us": 250.0,
+    "comp_ipc_gamemode_toggle_p95_us": 250.0,
+    "comp_ipc_reload_config_p95_us": 5000.0,
+    "comp_idle_cpu_pct": 0.5,
+    "comp_peak_rss_mb": 32.0,
+    "compat_pe_inspect_p50_ms": 15.0,
+    "compat_rom_inspect_p50_ms": 15.0,
+    "installer_gui_cold_start_p50_ms": 95.0,
+    "explorer_sort_10k_ms": 35.0
+  },
+  "violations": []
+}
