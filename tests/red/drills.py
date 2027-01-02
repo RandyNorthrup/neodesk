@@ -4995,6 +4995,49 @@ DRILLS = [
         _pytest("tests/unit/test_public_claims.py", "-k", "test_download_links_and_checksums_match_current_version"),
         r"FAILED .*test_download_links_and_checksums_match_current_version",
     ),
+    Drill(
+        "compat-installer-rejects-failed-msiexec-exit-code",
+        "failed msiexec / installer exit codes (such as 1603 -> POSIX 67) are rejected instead of swallowed (#539)",
+        "crates/neodesk-compat/src/pkgmgr.rs",
+        "fn is_valid_installer_exit_code(exit_code: i32, accepted: &[i32]) -> bool {\n"
+        "    let valid = if accepted.is_empty() { &[0, 3010, 1641][..] } else { accepted };",
+        "fn is_valid_installer_exit_code(exit_code: i32, accepted: &[i32]) -> bool {\n"
+        "    let _ = (exit_code, accepted);\n"
+        "    if true {\n"
+        "        return true;\n"
+        "    }\n"
+        "    let valid = if accepted.is_empty() { &[0, 3010, 1641][..] } else { accepted };",
+        (
+            CARGO,
+            "test",
+            "-p",
+            "neodesk-compat",
+            "--locked",
+            "--lib",
+            "pkgmgr::primary_launcher_selection_tests::valid_installer_exit_code_handles_wine_8bit_truncation_and_rejects_msi_failure",
+        ),
+        r"valid_installer_exit_code_handles_wine_8bit_truncation_and_rejects_msi_failure",
+    ),
+    Drill(
+        "compat-nodejs-sibling-cmd-shims-and-failed-upgrade-keeps-existing",
+        "failed upgrades never uninstall existing apps and console packages keep sibling .cmd shims (#539)",
+        "crates/neodesk-compat/src/pkgmgr.rs",
+        "fn cleanup_failed_install_if_new(dirs: &XdgDirs, app_id: &str, existed_before: bool) {\n"
+        "    if !existed_before {",
+        "fn cleanup_failed_install_if_new(dirs: &XdgDirs, app_id: &str, existed_before: bool) {\n"
+        "    let _ = existed_before;\n"
+        "    if true {",
+        (
+            CARGO,
+            "test",
+            "-p",
+            "neodesk-compat",
+            "--locked",
+            "--lib",
+            "pkgmgr::primary_launcher_selection_tests::failed_install_preserves_previously_installed_package_and_cleans_up_fresh_install",
+        ),
+        r"failed_install_preserves_previously_installed_package_and_cleans_up_fresh_install",
+    ),
 ]
 
 

@@ -24,7 +24,7 @@ use neodesk_compat_core::pkgmgr::{
 };
 use neodesk_compat_core::prefix::{
     AppManifest, DiscoveredShortcut, GraphicsDriver, WindowsEngine, discover_shortcut_entries,
-    ensure_isolated_library_link, is_secondary_shortcut_name, prefix_dir, render_desktop_entry,
+    ensure_isolated_library_link, is_secondary_shortcut_name, load_manifest, prefix_dir, render_desktop_entry,
     render_registry_patch_with_dpi, sanitize_app_id, save_manifest, sync_user_folder_links, write_registry_patch,
 };
 use neodesk_core::paths::{self, XdgDirs};
@@ -1159,6 +1159,65 @@ fn append_console_cli_bins(
     }
 }
 
+fn append_sibling_cmd_bins(primary_exe: &Path, explicit_bins: &mut Vec<(String, PathBuf)>) {
+    if !pe::inspect_path(primary_exe).is_ok_and(|info| info.subsystem == Subsystem::Console) {
+        return;
+    }
+    let Some(dir) = primary_exe.parent() else {
+        return;
+    };
+    let primary_stem = primary_exe.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut cmd_files: Vec<PathBuf> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_file() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("cmd")))
+        .collect();
+    cmd_files.sort();
+    for path in cmd_files {
+        if is_ignored_by_choco(&path) {
+            continue;
+        }
+        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        let low = stem.to_ascii_lowercase();
+        if low.is_empty()
+            || stem.eq_ignore_ascii_case(primary_stem)
+            || low.contains("uninstall")
+            || low.contains("unins")
+            || low.contains("install")
+            || low.contains("setup")
+            || low.contains("update")
+            || low.contains("repair")
+            || low.ends_with("vars")
+        {
+            continue;
+        }
+        if !explicit_bins.iter().any(|(c, _)| c.eq_ignore_ascii_case(stem)) {
+            explicit_bins.push((stem.to_owned(), path));
+        }
+    }
+}
+
+fn is_valid_installer_exit_code(exit_code: i32, accepted: &[i32]) -> bool {
+    let valid = if accepted.is_empty() { &[0, 3010, 1641][..] } else { accepted };
+    valid.iter().any(|&code| {
+        exit_code == code
+            // Wine truncates 32-bit Win32 exit codes to 8-bit POSIX wait status (e.g. 3010 -> 194,
+            // 1641 -> 105). Never treat 0 as matching a non-zero multiple of 256.
+            || (code > 0 && exit_code > 0 && (code & 0xFF) == exit_code)
+    })
+}
+
+fn cleanup_failed_install_if_new(dirs: &XdgDirs, app_id: &str, existed_before: bool) {
+    if !existed_before {
+        let _ = uninstall_installed_app(dirs, app_id);
+    }
+}
+
 fn wait_child_with_timeout(child: &mut std::process::Child, timeout: Duration) -> Result<i32, String> {
     let deadline = Instant::now() + timeout;
     loop {
@@ -1362,20 +1421,40 @@ fn run_silent_installer_in_prefix(
 
     let exit_code = code?;
     let accepted = if valid_exit_codes.is_empty() { &[0, 3010, 1641][..] } else { valid_exit_codes };
-    if !accepted.contains(&exit_code) {
-        return Ok(exit_code);
+    if !is_valid_installer_exit_code(exit_code, accepted) {
+        let kind = if is_msi { "msiexec" } else { "installer" };
+        return Err(format!(
+            "{kind} failed for '{}' with exit code {exit_code} (expected one of {accepted:?})",
+            installer_path.display()
+        ));
     }
     Ok(exit_code)
 }
 
 fn sanitize_shim_name(raw: &str) -> Option<String> {
-    let trimmed = raw.trim().trim_end_matches(".exe").trim_end_matches(".EXE");
+    let trimmed = raw
+        .trim()
+        .trim_end_matches(".exe")
+        .trim_end_matches(".EXE")
+        .trim_end_matches(".cmd")
+        .trim_end_matches(".CMD")
+        .trim_end_matches(".bat")
+        .trim_end_matches(".BAT");
     if trimmed.is_empty() || trimmed == "." || trimmed == ".." {
         return None;
     }
     let clean: String =
         trimmed.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '+')).collect();
     if clean.is_empty() || clean.starts_with('.') { None } else { Some(clean) }
+}
+
+fn prefix_unix_to_win_path(pfx: &Path, path: &Path) -> String {
+    let drive_c = pfx.join("pfx/drive_c");
+    if let Ok(rel) = path.strip_prefix(&drive_c) {
+        format!("C:\\{}", rel.to_string_lossy().replace('/', "\\"))
+    } else {
+        unix_to_wine_path(&path.to_string_lossy())
+    }
 }
 
 fn create_cli_shim(dirs: &XdgDirs, cmd_name: &str, pfx: &Path, exe_path: &Path, tag: &str) -> Option<String> {
@@ -1385,10 +1464,16 @@ fn create_cli_shim(dirs: &XdgDirs, cmd_name: &str, pfx: &Path, exe_path: &Path, 
     let shim_path = bin_dir.join(&clean);
     let wine_pfx = pfx.join("pfx");
     let escape_sq = |s: &str| s.replace('\'', "'\\''");
+    let is_batch = exe_path.extension().is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"));
+    let exec_line = if is_batch {
+        let win_script = prefix_unix_to_win_path(pfx, exe_path);
+        format!("exec /usr/bin/wine cmd /c '{}' \"$@\"", escape_sq(&win_script))
+    } else {
+        format!("exec /usr/bin/wine '{}' \"$@\"", escape_sq(&exe_path.to_string_lossy()))
+    };
     let script = format!(
-        "#!/bin/sh\n# NeoDesk OS managed Windows CLI shim ({tag})\nexport WINEPREFIX='{}'\nexport WINEDEBUG=\"${{WINEDEBUG:--all}}\"\nexport NEODESK_FAST_DIRCACHE=\"${{NEODESK_FAST_DIRCACHE:-1}}\"\nexport NEODESK_FAST_REGCACHE=\"${{NEODESK_FAST_REGCACHE:-1}}\"\nexport NEODESK_VIRTUAL_THP=\"${{NEODESK_VIRTUAL_THP:-1}}\"\nexec /usr/bin/wine '{}' \"$@\"\n",
+        "#!/bin/sh\n# NeoDesk OS managed Windows CLI shim ({tag})\nexport WINEPREFIX='{}'\nexport WINEDEBUG=\"${{WINEDEBUG:--all}}\"\nexport NEODESK_FAST_DIRCACHE=\"${{NEODESK_FAST_DIRCACHE:-1}}\"\nexport NEODESK_FAST_REGCACHE=\"${{NEODESK_FAST_REGCACHE:-1}}\"\nexport NEODESK_VIRTUAL_THP=\"${{NEODESK_VIRTUAL_THP:-1}}\"\n{exec_line}\n",
         escape_sq(&wine_pfx.to_string_lossy()),
-        escape_sq(&exe_path.to_string_lossy()),
     );
     fs::write(&shim_path, script).ok()?;
     #[cfg(unix)]
@@ -1756,6 +1841,7 @@ pub fn install_winget_package(
         checksum_verified = true;
     }
 
+    let existed_before = load_manifest(&prefix_dir(dirs, &app_id)).is_ok();
     let (pfx, app_manifest, env) = prepare_isolated_pkg_prefix(dirs, &app_id, &display_name, &[])?;
     let install_res = install_winget_payload(
         dirs,
@@ -1772,7 +1858,7 @@ pub fn install_winget_package(
         checksum_verified,
     );
     if install_res.is_err() {
-        let _ = uninstall_installed_app(dirs, &app_id);
+        cleanup_failed_install_if_new(dirs, &app_id, existed_before);
     }
     install_res
 }
@@ -1892,30 +1978,42 @@ pub(crate) fn install_winget_payload(
             // automatic fallback to live silent Wine execution when encrypted/custom.
             let inno_done = is_inno && try_extract_inno_setup(dl_path, &target_dir);
             if !inno_done {
+                let is_msi = matches!(resolved.installer_type, WingetInstallerType::Msi | WingetInstallerType::Wix)
+                    || dl_path.extension().is_some_and(|e| e.eq_ignore_ascii_case("msi"));
                 let switches = build_winget_switches(resolved, &resolved.installer_type, override_args);
-                let exit_code =
-                    run_silent_installer_in_prefix(pfx, env, dl_path, &resolved.installer_type, &switches, &[])?;
-
-                let after_check = snapshot_prefix_exes(pfx);
-                let installed_any = after_check.keys().any(|p| !before.exes.contains_key(p));
-                if !installed_any {
-                    // Fallback 1: self-extracting archive (7-Zip / WinRAR / NSIS / electron-builder) via `7z x`.
-                    if extract_archive_into(dl_path, &target_dir).is_ok() {
-                        extract_nsis_electron_builder_payload(&target_dir);
-                        let mut exes = BTreeMap::new();
-                        walk_exes(&target_dir, 0, 5, &mut exes);
-                        for p in exes.into_keys() {
-                            explicit_candidates.push(DiscoveredCandidate::new(p, false, false));
+                let first_res =
+                    run_silent_installer_in_prefix(pfx, env, dl_path, &resolved.installer_type, &switches, &[]);
+                if is_msi {
+                    let _ = first_res?;
+                } else {
+                    let after_check = snapshot_prefix_exes(pfx);
+                    let installed_any = after_check.keys().any(|p| !before.exes.contains_key(p));
+                    if !installed_any {
+                        // Fallback 1: self-extracting archive (7-Zip / WinRAR / NSIS / electron-builder) via `7z x`.
+                        if extract_archive_into(dl_path, &target_dir).is_ok() {
+                            extract_nsis_electron_builder_payload(&target_dir);
+                            let mut exes = BTreeMap::new();
+                            walk_exes(&target_dir, 0, 5, &mut exes);
+                            for p in exes.into_keys() {
+                                explicit_candidates.push(DiscoveredCandidate::new(p, false, false));
+                            }
+                            if explicit_candidates.is_empty() {
+                                let _ = first_res?;
+                            }
+                        } else if first_res.is_err() && switches != vec!["/S"] {
+                            run_silent_installer_in_prefix(
+                                pfx,
+                                env,
+                                dl_path,
+                                &WingetInstallerType::Nullsoft,
+                                &["/S".to_owned()],
+                                &[],
+                            )
+                            .map(|_| ())
+                            .or(first_res.map(|_| ()))?;
+                        } else {
+                            let _ = first_res?;
                         }
-                    } else if exit_code != 0 && switches != vec!["/S"] {
-                        let _ = run_silent_installer_in_prefix(
-                            pfx,
-                            env,
-                            dl_path,
-                            &WingetInstallerType::Nullsoft,
-                            &["/S".to_owned()],
-                            &[],
-                        );
                     }
                 }
             }
@@ -1945,6 +2043,7 @@ pub(crate) fn install_winget_payload(
         &mut explicit_bins,
     );
     append_console_cli_bins(&candidates, pkg_id, &primary_exe, &mut explicit_bins);
+    append_sibling_cmd_bins(&primary_exe, &mut explicit_bins);
 
     finalize_pkg_registration(
         dirs,
@@ -2034,6 +2133,12 @@ fn build_winget_switches(
 }
 
 fn resolve_choco_helper_module() -> Result<PathBuf, String> {
+    if let Some(override_path) = std::env::var_os("NEODESK_CHOCO_HELPERS") {
+        let p = PathBuf::from(override_path);
+        if p.is_file() {
+            return Ok(p);
+        }
+    }
     let system = Path::new(SYSTEM_CHOCO_HELPERS);
     if system.is_file() {
         return Ok(system.to_path_buf());
@@ -2291,13 +2396,15 @@ fn execute_choco_nupkg_recursive(
             ChocoPlan::default()
         };
 
-        if ps_rc != 0 && plan.actions.is_empty() {
-            let stderr =
-                ps_output.as_ref().map_or_else(String::new, |o| String::from_utf8_lossy(&o.stderr).trim().to_owned());
+        if ps_rc != 0 {
+            let detail = ps_output.as_ref().map_or_else(String::new, |o| {
+                let stderr = String::from_utf8_lossy(&o.stderr).trim().to_owned();
+                if stderr.is_empty() { String::from_utf8_lossy(&o.stdout).trim().to_owned() } else { stderr }
+            });
             return Err(format!(
                 "chocolateyInstall.ps1 failed for {} (exit {ps_rc}): {}",
                 info.id,
-                stderr.lines().take(3).collect::<Vec<_>>().join(" | ")
+                detail.lines().take(5).collect::<Vec<_>>().join(" | ")
             ));
         }
 
@@ -2458,6 +2565,7 @@ pub fn install_choco_package(
         return Err("package ID cannot be empty".to_owned());
     }
     let app_id = package_app_id(PkgSource::Choco, clean_id);
+    let existed_before = load_manifest(&prefix_dir(dirs, &app_id)).is_ok();
     let work = TempWorkDir(pkgmgr_temp_dir(dirs, &app_id)?);
 
     let (pfx, app_manifest, env) = prepare_isolated_pkg_prefix(dirs, &app_id, clean_id, &[])?;
@@ -2480,7 +2588,7 @@ pub fn install_choco_package(
     let info = match exec_res {
         Ok(i) => i,
         Err(err) => {
-            let _ = uninstall_installed_app(dirs, &app_id);
+            cleanup_failed_install_if_new(dirs, &app_id, existed_before);
             return Err(err);
         }
     };
@@ -2493,7 +2601,7 @@ pub fn install_choco_package(
     let cmd_names: Vec<String> = state.explicit_bins.iter().map(|(c, _)| c.clone()).collect();
     let display_name = if info.title.is_empty() { info.id.clone() } else { info.title.clone() };
     let Some(primary) = pick_primary_launch(&state.candidates, &info.id, &display_name, &cmd_names) else {
-        let _ = uninstall_installed_app(dirs, &app_id);
+        cleanup_failed_install_if_new(dirs, &app_id, existed_before);
         return Err(format!("Chocolatey package '{}' completed but no Windows executable was found", info.id));
     };
     let primary_exe = primary.executable;
@@ -2501,6 +2609,7 @@ pub fn install_choco_package(
     app_manifest.args = primary.args;
     app_manifest.working_dir = primary.working_dir;
     append_console_cli_bins(&state.candidates, &info.id, &primary_exe, &mut state.explicit_bins);
+    append_sibling_cmd_bins(&primary_exe, &mut state.explicit_bins);
 
     let inst_type = if state.installer_type.is_empty() { "portable" } else { state.installer_type.as_str() };
     let res = finalize_pkg_registration(
@@ -2518,7 +2627,7 @@ pub fn install_choco_package(
         state.source_url,
     );
     if res.is_err() {
-        let _ = uninstall_installed_app(dirs, &app_id);
+        cleanup_failed_install_if_new(dirs, &app_id, existed_before);
     }
     res
 }
@@ -4060,6 +4169,207 @@ mod primary_launcher_selection_tests {
         assert!(
             explicit_bins.iter().any(|(c, p)| c == "python3" && p == &py_cli),
             "python3 alias must target console python.exe, not GUI pythonw.exe: {explicit_bins:?}"
+        );
+    }
+
+    #[test]
+    fn valid_installer_exit_code_handles_wine_8bit_truncation_and_rejects_msi_failure() {
+        // Default accepted codes: 0, 3010 (0xBC2 -> POSIX 194), 1641 (0x669 -> POSIX 105).
+        assert!(is_valid_installer_exit_code(0, &[]));
+        assert!(is_valid_installer_exit_code(3010, &[]));
+        assert!(is_valid_installer_exit_code(194, &[]));
+        assert!(is_valid_installer_exit_code(1641, &[]));
+        assert!(is_valid_installer_exit_code(105, &[]));
+
+        // MSI ERROR_INSTALL_FAILURE (1603 = 0x643 -> POSIX 67) and other failures must be rejected.
+        assert!(!is_valid_installer_exit_code(67, &[]));
+        assert!(!is_valid_installer_exit_code(1603, &[]));
+        assert!(!is_valid_installer_exit_code(1, &[]));
+        assert!(!is_valid_installer_exit_code(256, &[]));
+        assert!(!is_valid_installer_exit_code(67, &[0]));
+        assert!(!is_valid_installer_exit_code(194, &[0]));
+    }
+
+    #[test]
+    fn failed_install_preserves_previously_installed_package_and_cleans_up_fresh_install() {
+        let td = tempfile::tempdir().expect("tempdir");
+        let dirs = test_dirs(td.path());
+
+        let existing_id = "ch-existing";
+        let existing_pfx = prefix_dir(&dirs, existing_id);
+        let existing_bin = existing_pfx.join("pfx/drive_c/Program Files/Tool/tool.exe");
+        fs::create_dir_all(existing_bin.parent().expect("parent")).expect("mkdir");
+        fs::write(&existing_bin, pe_binary(PE_SUBSYSTEM_CONSOLE)).expect("tool.exe");
+        finalize_pkg_registration(
+            &dirs,
+            PkgSource::Choco,
+            "existing",
+            "Existing Tool",
+            "1.0.0",
+            "msi",
+            &existing_pfx,
+            AppManifest { app_id: existing_id.to_owned(), ..AppManifest::default() },
+            &existing_bin,
+            &[],
+            true,
+            None,
+        )
+        .expect("register existing");
+
+        // A failed upgrade/reinstall must never uninstall a previously installed package.
+        cleanup_failed_install_if_new(&dirs, existing_id, true);
+        assert!(load_manifest(&existing_pfx).is_ok(), "existing manifest must survive a failed reinstall");
+        assert!(compat_bin_dir(&dirs).join("tool").is_file(), "existing CLI shim must survive a failed reinstall");
+
+        // A failed brand-new install cleans up its partial prefix.
+        cleanup_failed_install_if_new(&dirs, existing_id, false);
+        assert!(load_manifest(&existing_pfx).is_err(), "brand-new failed install should clean up");
+    }
+
+    #[test]
+    fn nodejs_console_package_registers_sibling_npm_and_npx_cmd_shims_without_desktop_entry() {
+        let td = tempfile::tempdir().expect("tempdir");
+        let dirs = test_dirs(td.path());
+        let pfx = prefix_dir(&dirs, "ch-nodejs");
+        let node_dir = pfx.join("pfx/drive_c/Program Files/nodejs");
+        fs::create_dir_all(&node_dir).expect("mkdir node");
+
+        let node_exe = node_dir.join("node.exe");
+        let pkg_mgr_cmd = node_dir.join("npm.cmd");
+        let exec_runner_cmd = node_dir.join("npx.cmd");
+        let nodevars_bat = node_dir.join("nodevars.bat");
+        let install_tools_bat = node_dir.join("install_tools.bat");
+        fs::write(&node_exe, pe_binary(PE_SUBSYSTEM_CONSOLE)).expect("node.exe");
+        fs::write(&pkg_mgr_cmd, "@ECHO OFF\r\n").expect("npm.cmd");
+        fs::write(&exec_runner_cmd, "@ECHO OFF\r\n").expect("npx.cmd");
+        fs::write(&nodevars_bat, "@ECHO OFF\r\n").expect("nodevars.bat");
+        fs::write(&install_tools_bat, "@ECHO OFF\r\n").expect("install_tools.bat");
+
+        let mut explicit_bins = Vec::new();
+        append_sibling_cmd_bins(&node_exe, &mut explicit_bins);
+        assert_eq!(
+            explicit_bins,
+            vec![("npm".to_owned(), pkg_mgr_cmd), ("npx".to_owned(), exec_runner_cmd)],
+            "expected npm and npx .cmd shims only"
+        );
+
+        let record = finalize_pkg_registration(
+            &dirs,
+            PkgSource::Choco,
+            "nodejs",
+            "Node.js",
+            "26.15.1",
+            "msi",
+            &pfx,
+            AppManifest { app_id: "ch-nodejs".to_owned(), ..AppManifest::default() },
+            &node_exe,
+            &explicit_bins,
+            true,
+            None,
+        )
+        .expect("register nodejs");
+
+        assert_eq!(record.subsystem, "console");
+        assert!(!dirs.data_home.join("applications/neodesk-win-ch-nodejs.desktop").exists());
+        assert_eq!(record.commands, vec!["node".to_owned(), "npm".to_owned(), "npx".to_owned()]);
+
+        let npm_shim = fs::read_to_string(compat_bin_dir(&dirs).join("npm")).expect("read npm shim");
+        assert!(
+            npm_shim.contains(r"exec /usr/bin/wine cmd /c 'C:\Program Files\nodejs\npm.cmd'"),
+            "npm shim must run Windows cmd.exe with C:\\ path so %~dp0 works: {npm_shim}"
+        );
+        assert!(!compat_bin_dir(&dirs).join("nodevars").exists());
+        assert!(!compat_bin_dir(&dirs).join("install_tools").exists());
+    }
+
+    #[test]
+    fn choco_helper_module_windows_identity_registry_and_exit_code_checks() {
+        let helper = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/os/powershell/neodesk-choco-helpers.psm1");
+        assert!(helper.is_file(), "missing {}", helper.display());
+        let src = fs::read_to_string(&helper).expect("read helper module");
+        for needle in [
+            "System.Security.Principal.WindowsIdentity",
+            "System.Security.Principal.WindowsPrincipal",
+            "Test-NeoDeskValidExitCode",
+            "Initialize-NeoDeskRegistryDrives",
+            "function Get-WmiObject",
+            "function Register-Application",
+            "function Get-PackageCacheLocation",
+        ] {
+            assert!(src.contains(needle), "helper module missing {needle}");
+        }
+
+        if !Path::new("/usr/bin/pwsh").is_file() {
+            return;
+        }
+        let td = tempfile::tempdir().expect("tempdir");
+        let pfx = td.path().join("pfx");
+        let app_dir = pfx.join("drive_c/Program Files/TestApp");
+        let tools_dir = td.path().join("tools");
+        fs::create_dir_all(&app_dir).expect("mkdir app_dir");
+        fs::create_dir_all(&tools_dir).expect("mkdir tools_dir");
+        fs::write(tools_dir.join("Installer-64.exe"), b"stub").expect("write installer");
+        fs::write(
+            pfx.join("system.reg"),
+            "WINE REGISTRY Version 2\n\n\
+             [Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Uninstall\\\\TestApp] 1700000000\n\
+             \"DisplayName\"=\"TestApp 1.0\"\n\
+             \"DisplayVersion\"=\"1.0.0\"\n\
+             \"InstallLocation\"=\"C:\\\\Program Files\\\\TestApp\"\n",
+        )
+        .expect("write system.reg");
+        let child_script = td.path().join("child.ps1");
+        fs::write(
+            &child_script,
+            format!(
+                "$ErrorActionPreference = 'Stop'\n\
+                 $id = [System.Security.Principal.WindowsIdentity]::GetCurrent()\n\
+                 $id2 = [Security.Principal.WindowsIdentity]::GetCurrent()\n\
+                 $p = New-Object System.Security.Principal.WindowsPrincipal($id)\n\
+                 $sid = New-Object System.Security.Principal.SecurityIdentifier([System.Security.Principal.WellKnownSidType]::BuiltinAdministratorsSid, $null)\n\
+                 $acc = $sid.Translate([System.Security.Principal.NTAccount])\n\
+                 $uninst = Get-UninstallRegistryKey -SoftwareName 'TestApp*'\n\
+                 $regChildren = Get-ChildItem 'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall'\n\
+                 $prop = Get-ItemProperty 'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\TestApp'\n\
+                 $loc = Get-AppInstallLocation 'TestApp'\n\
+                 $os = Get-WmiObject Win32_OperatingSystem\n\
+                 $ok0 = Test-NeoDeskValidExitCode -ExitCode 0 -ValidExitCodes @(0)\n\
+                 $ok194 = Test-NeoDeskValidExitCode -ExitCode 194 -ValidExitCodes @(0, 3010)\n\
+                 $bad67 = Test-NeoDeskValidExitCode -ExitCode 67 -ValidExitCodes @(0, 3010)\n\
+                 $toolsPath = '{}'\n\
+                 $fileName64 = 'Installer-64.exe'\n\
+                 Get-ChildItem $toolsPath\\$fileName32, $toolsPath\\$fileName64 | ForEach-Object {{ Remove-Item $_ -ea 0 }}\n\
+                 if ($id.IsSystem -ne $false -or $id2.IsSystem -ne $false) {{ throw 'IsSystem' }}\n\
+                 if (-not $id.Name -or -not $id.User.Value -or $id.Groups.Count -lt 1) {{ throw 'identity fields' }}\n\
+                 if (-not $p.IsInRole([System.Security.Principal.WindowsBuiltInRole]::Administrator)) {{ throw 'IsInRole' }}\n\
+                 if ($acc.Value -ne 'BUILTIN\\Administrators') {{ throw \"bad sid translate: $($acc.Value)\" }}\n\
+                 if ($uninst.Count -ne 1 -or $regChildren.Count -ne 1 -or $prop.DisplayVersion -ne '1.0.0') {{ throw 'registry read' }}\n\
+                 if (-not $loc -or -not (Test-Path -LiteralPath $loc)) {{ throw \"bad app loc: $loc\" }}\n\
+                 if ($os.OSArchitecture -ne '64-bit') {{ throw 'wmi os' }}\n\
+                 if (-not $ok0 -or -not $ok194 -or $bad67) {{ throw 'exit code validation' }}\n\
+                 Write-Output 'PWSH_HELPERS_OK'\n",
+                tools_dir.to_string_lossy().replace('\'', "''"),
+            ),
+        )
+        .expect("write child.ps1");
+
+        let cmd = format!(
+            "$ErrorActionPreference = 'Stop'; Import-Module '{}' -DisableNameChecking -Force; & '{}'",
+            helper.to_string_lossy().replace('\'', "''"),
+            child_script.to_string_lossy().replace('\'', "''"),
+        );
+        let out = Command::new("/usr/bin/pwsh")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &cmd])
+            .env("NEODESK_WINEPREFIX", &pfx)
+            .env("NEODESK_DRIVE_C", pfx.join("drive_c"))
+            .env("TEMP", td.path().join("tmp"))
+            .output()
+            .expect("run pwsh");
+        assert!(
+            out.status.success() && String::from_utf8_lossy(&out.stdout).contains("PWSH_HELPERS_OK"),
+            "pwsh helper verification failed: stdout={} stderr={}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr),
         );
     }
 }
