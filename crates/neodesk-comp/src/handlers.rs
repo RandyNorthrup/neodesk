@@ -5,6 +5,7 @@
 
 use std::borrow::Cow;
 use std::os::fd::OwnedFd;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use neodesk_core::compositor::neodesk::Event;
@@ -127,9 +128,20 @@ fn apply_pending_desync_subsurface_positions(parent: &WlSurface) -> bool {
 #[derive(Default)]
 struct LayerSurfaceWas {
     /// It had a picture.
-    shown: std::sync::atomic::AtomicBool,
+    shown: AtomicBool,
     /// It had one, and asked for the keyboard.
-    asking: std::sync::atomic::AtomicBool,
+    asking: AtomicBool,
+    /// How many panels had been opened when this one was, itself included.
+    opened: AtomicU64,
+}
+
+/// When the panel `layer` was opened, compared with the others: the one opened last has the highest number.
+///
+/// A panel opens when it is shown, and when it asks for the keyboard: the dock is always shown.
+pub(crate) fn panel_opened_at(layer: &DesktopLayerSurface) -> u64 {
+    with_states(layer.wl_surface(), |states| {
+        states.data_map.get::<LayerSurfaceWas>().map_or(0, |was| was.opened.load(Ordering::Relaxed))
+    })
 }
 
 impl CompositorHandler for NeoDeskComp {
@@ -299,8 +311,13 @@ impl CompositorHandler for NeoDeskComp {
                 let asking = has_buffer && interactivity != KeyboardInteractivity::None;
                 let (was_shown, was_asking) = with_states(&root, |states| {
                     let was = states.data_map.get_or_insert_threadsafe(LayerSurfaceWas::default);
-                    let order = std::sync::atomic::Ordering::Relaxed;
-                    (was.shown.swap(has_buffer, order), was.asking.swap(asking, order))
+                    let before =
+                        (was.shown.swap(has_buffer, Ordering::Relaxed), was.asking.swap(asking, Ordering::Relaxed));
+                    if (has_buffer && !before.0) || (asking && !before.1) {
+                        self.opened_panels += 1;
+                        was.opened.store(self.opened_panels, Ordering::Relaxed);
+                    }
+                    before
                 });
                 if was_shown != has_buffer {
                     layer_mapping_changed = true;
@@ -321,21 +338,16 @@ impl CompositorHandler for NeoDeskComp {
             self.relayout_workspace();
         }
         if !self.is_locked() && touched_layer {
-            // Always focus the single highest-priority mapped Exclusive layer (e.g. `neodesk-polkit`
-            // above `neodesk-settings`), so repaints on an underlying overlay can never steal keyboard focus.
-            if let Some(layer_surface) = crate::backend::topmost_exclusive_layer(self) {
+            // A panel that just opened (a flyout of the bar, the dock) has the keyboard at once, so that Escape closes
+            // it without a click inside. A picture of a panel behind the one with the keyboard never takes it away.
+            let opened = if release_layer_focus { opened_panel.or(self.waiting_panel.take()) } else { opened_panel };
+            let front = crate::backend::panel_for_the_keyboard(self, opened.as_ref());
+            if front.is_some() && opened.is_some() && front != opened {
+                self.waiting_panel = opened;
+            }
+            if let Some(layer_surface) = front {
                 let already_focused = focused_id.as_ref().is_some_and(|id| *id == layer_surface.id());
                 if !already_focused && let Some(keyboard) = self.seat.get_keyboard() {
-                    keyboard.set_focus(
-                        self,
-                        Some(KeyboardFocusTarget::Wayland(layer_surface)),
-                        SERIAL_COUNTER.next_serial(),
-                    );
-                }
-            } else if let Some(layer_surface) = opened_panel {
-                // A panel that just opened (a flyout of the bar, the dock) has the keyboard at once, so that Escape
-                // closes it without a click inside.
-                if let Some(keyboard) = self.seat.get_keyboard() {
                     keyboard.set_focus(
                         self,
                         Some(KeyboardFocusTarget::Wayland(layer_surface)),
@@ -627,7 +639,8 @@ impl WlrLayerShellHandler for NeoDeskComp {
             .and_then(|k| k.current_focus())
             .is_some_and(|focused| focused.wl_surface().is_some_and(|s| s.id() == destroyed_id));
         if had_focus && !self.is_locked() {
-            if let Some(next_layer) = crate::backend::topmost_exclusive_layer(self)
+            let waiting = self.waiting_panel.take();
+            if let Some(next_layer) = crate::backend::panel_for_the_keyboard(self, waiting.as_ref())
                 && let Some(keyboard) = self.seat.get_keyboard()
             {
                 keyboard.set_focus(self, Some(KeyboardFocusTarget::Wayland(next_layer)), SERIAL_COUNTER.next_serial());

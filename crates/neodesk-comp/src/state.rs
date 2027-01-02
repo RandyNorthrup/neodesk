@@ -1003,6 +1003,11 @@ pub struct NeoDeskComp {
     pub last_input_was_touch: bool,
     /// When the user last clicked or tapped, or pressed a key outside of the windows. `None` once they type in a window.
     pub asked_at: Option<Instant>,
+    /// How many panels (the dock, Settings, a flyout of the bar) have been opened so far.
+    pub(crate) opened_panels: u64,
+    /// The panel that the user opened behind one that has the keyboard to itself, such as the prompt for a password.
+    /// It gets the keyboard after that one.
+    pub(crate) waiting_panel: Option<WlSurface>,
     /// The user's keymap, while a virtual keyboard types with another one.
     pub own_keymap: Option<crate::virtual_keyboard::OwnKeymap>,
     /// True while `neodesk-comp` automatically raised the On-Screen Keyboard for a touch text-input.
@@ -1214,6 +1219,8 @@ impl NeoDeskComp {
             touchpad_swipe: None,
             last_input_was_touch: false,
             asked_at: None,
+            opened_panels: 0,
+            waiting_panel: None,
             own_keymap: None,
             osk_auto_shown: false,
             next_window_id: 1,
@@ -4091,8 +4098,11 @@ impl NeoDeskComp {
     /// Whether a part of the desktop, such as the launcher or a prompt for a password, has the keyboard to itself. It
     /// keeps it then: what the user types there must not end up in a window that happens to open.
     fn layer_keeps_keyboard(&mut self) -> bool {
-        let Some(layer) = crate::backend::topmost_exclusive_layer(self) else { return false };
+        if crate::backend::topmost_exclusive_layer(self).is_none() {
+            return false;
+        }
         if !self.is_locked()
+            && let Some(layer) = crate::backend::panel_for_the_keyboard(self, None)
             && let Some(keyboard) = self.seat.get_keyboard()
         {
             keyboard.set_focus(
