@@ -2729,6 +2729,15 @@ DRILLS = [
         r"only_a_time_that_came_while_held_starts_again",
     ),
     Drill(
+        "comp-vblank-watchdog-keeps-dispatch-timer-free",
+        "steady vblank rendering keeps dispatch(None) and recovers a genuinely lost flip (#520)",
+        "crates/neodesk-comp/src/drm.rs",
+        "    if elapsed >= limit {",
+        "    if false && elapsed >= limit {",
+        (CARGO, "test", "-p", "neodesk-comp", "--locked", "--lib", "vblank_watchdog_ignores_healthy"),
+        r"vblank_watchdog_ignores_healthy_flips_and_recovers_a_lost_flip",
+    ),
+    Drill(
         "comp-a-press-only-lights-the-screens",
         "the press that lights the screens reaches no app",
         "crates/neodesk-comp/src/screens_off.rs",
