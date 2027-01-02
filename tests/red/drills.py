@@ -4950,6 +4950,15 @@ DRILLS = [
         ),
         r"declared_command_aliases_resolve_to_console_binary_not_gui_launcher",
     ),
+    Drill(
+        "public-download-links-match-version",
+        "README and install docs ISO download and checksum links stay in sync with Cargo.toml version (#498)",
+        "README.md",
+        "/neodesk-os-online-",
+        "/neodesk-os-online-0.2.0-",
+        _pytest("tests/unit/test_public_claims.py", "-k", "test_download_links_and_checksums_match_current_version"),
+        r"FAILED .*test_download_links_and_checksums_match_current_version",
+    ),
 ]
 
 
