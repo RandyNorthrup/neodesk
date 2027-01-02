@@ -1,0 +1,229 @@
+From: Randy Northrup <randy.northrup@gmail.com>
+Date: Fri, 1 Jan 2027 15:39:46 -0800
+Subject: [PATCH] winewayland: A tray icon waits for the desktop's tray.
+
+With no StatusNotifierWatcher on the session bus, NIM_ADD was handed back to
+explorer, which put the icon into a window of its own and left it there, also
+when a tray started later. An icon that is added while the desktop's tray is
+between two starts was lost that way.
+
+The icon now goes on the bus in any case. control_filter already announces
+every icon to a watcher that appears, which is all that was missing.
+
+Tested with packaging/wine/tests/tray-host.py.
+
+Signed-off-by: Randy Northrup <randy.northrup@gmail.com>
+---
+ dlls/winewayland.drv/wayland_sni.c | 107 +++++++++++------------------
+ 1 file changed, 42 insertions(+), 65 deletions(-)
+
+diff --git a/dlls/winewayland.drv/wayland_sni.c b/dlls/winewayland.drv/wayland_sni.c
+index a0ec639..5d699f0 100644
+--- a/dlls/winewayland.drv/wayland_sni.c
++++ b/dlls/winewayland.drv/wayland_sni.c
+@@ -29,8 +29,8 @@
+  * item there:
+  *
+  *  - explorer hands NIM_ADD to the driver first (pNotifyIcon) and only creates its own icon when the driver returns
+- *    -1. With no StatusNotifierWatcher on the session bus (plain GNOME, a bare compositor), no libdbus, or the kill
+- *    switch, this returns -1 and the floating window remains the way to reach the icon.
++ *    -1, which is without libdbus or a session bus, or with the kill switch. With no StatusNotifierWatcher on the
++ *    bus the icon waits there: the desktop's tray may start later, or be between two starts.
+  *  - one private D-Bus connection per icon, registered as org.kde.StatusNotifierItem-<pid>-<n> at /StatusNotifierItem,
+  *    the form every watcher accepts;
+  *  - the icon is the HICON's pixels (IconPixmap, ARGB32 in network byte order), the tooltip szTip, NIS_HIDDEN takes
+@@ -43,7 +43,7 @@
+  *  - balloons (NIF_INFO) go to org.freedesktop.Notifications, with NIN_BALLOONSHOW, NIN_BALLOONUSERCLICK,
+  *    NIN_BALLOONTIMEOUT and NIN_BALLOONHIDE back to the application;
+  *  - icons whose owner window is gone are removed (Windows leaves them until the pointer passes over them);
+- *  - when the watcher restarts (plasmashell restart), every item registers again.
++ *  - when the watcher starts or restarts (plasmashell restart), every item registers again.
+  *
+  * The application's own context menu (TrackPopupMenu from its hidden window) needs two winewayland fixes that come
+  * with this: window.c shows a popup menu whose owner is an unmapped root as its own toplevel (it was an invisible
+@@ -54,8 +54,7 @@
+  * sni-dbusmenu, below and in dlls/win32u/menu.c). Not covered: any other menu (a Qt menu, the application's own
+  * window) still appears where the compositor puts it, since Wayland does not let a client place a toplevel (KWin:
+  * the middle of the screen, with a taskbar entry while it is open), and a click outside such a menu closes it only
+- * when the focus leaves the application. Icons already in explorer's floating
+- * window when a watcher appears stay there. Keyboard selection (NIN_KEYSELECT). X11 sessions keep winex11's XEmbed
++ * when the focus leaves the application. Keyboard selection (NIN_KEYSELECT). X11 sessions keep winex11's XEmbed
+  * docking, which places menus at the icon.
+  * Kill switch NEUTRON_SNI=0. */
+ 
+@@ -95,7 +94,6 @@ WINE_DEFAULT_DEBUG_CHANNEL(systray);
+     DO_FUNC(dbus_bus_add_match); \
+     DO_FUNC(dbus_bus_get_private); \
+     DO_FUNC(dbus_bus_get_unique_name); \
+-    DO_FUNC(dbus_bus_name_has_owner); \
+     DO_FUNC(dbus_bus_request_name); \
+     DO_FUNC(dbus_connection_add_filter); \
+     DO_FUNC(dbus_connection_close); \
+@@ -228,7 +226,6 @@ static pthread_mutex_t sni_mutex = PTHREAD_MUTEX_INITIALIZER;
+ static struct list sni_icons = LIST_INIT( sni_icons );
+ static UINT sni_next_handle = 1;
+ static DBusConnection *sni_control;   /* watcher tracking and notifications */
+-static BOOL sni_watcher_present;
+ static int sni_wake[2] = { -1, -1 };
+ static BOOL sni_ready;
+ static pthread_once_t sni_once = PTHREAD_ONCE_INIT;
+@@ -1634,13 +1631,12 @@ static BOOL menu_timeouts(void)
+     return active;
+ }
+ 
+-/* put the item on the bus and announce it to the watcher; called without sni_mutex */
++/* put the item on the bus; called without sni_mutex */
+ static DBusConnection *register_item( UINT handle, const char *name )
+ {
+     static const DBusObjectPathVTable vtable = { .message_function = item_message };
+     static const DBusObjectPathVTable menu_vtable = { .message_function = menu_message };
+     DBusConnection *conn;
+-    DBusMessage *msg;
+     DBusError error;
+ 
+     p_dbus_error_init( &error );
+@@ -1662,19 +1658,41 @@ static DBusConnection *register_item( UINT handle, const char *name )
+         p_dbus_connection_unref( conn );
+         return NULL;
+     }
+-
+-    if ((msg = p_dbus_message_new_method_call( WATCHER_NAME, WATCHER_PATH, WATCHER_NAME, "RegisterStatusNotifierItem" )))
+-    {
+-        p_dbus_message_append_args( msg, DBUS_TYPE_STRING, &name, DBUS_TYPE_INVALID );
+-        p_dbus_message_set_no_reply( msg, TRUE );
+-        p_dbus_connection_send( conn, msg, NULL );
+-        p_dbus_message_unref( msg );
+-    }
+-    p_dbus_connection_flush( conn );
+-    TRACE( "registered %s\n", name );
+     return conn;
+ }
+ 
++/* tell the watcher about an item that is on the bus; called with sni_mutex */
++static void announce_item( struct sni_icon *icon )
++{
++    const char *name = icon->name;
++    DBusMessage *msg;
++
++    if (!(msg = p_dbus_message_new_method_call( WATCHER_NAME, WATCHER_PATH, WATCHER_NAME, "RegisterStatusNotifierItem" )))
++        return;
++    p_dbus_message_append_args( msg, DBUS_TYPE_STRING, &name, DBUS_TYPE_INVALID );
++    p_dbus_message_set_no_reply( msg, TRUE );
++    p_dbus_connection_send( icon->conn, msg, NULL );
++    p_dbus_message_unref( msg );
++    p_dbus_connection_flush( icon->conn );
++    icon->menu.registered_at = sni_ticks();
++    TRACE( "announced %s\n", name );
++}
++
++/* put the item on the bus and announce it. Without a watcher the announcement reaches nobody, and control_filter
++ * repeats it when one appears; called without sni_mutex */
++static BOOL show_item( struct sni_icon *icon )
++{
++    DBusConnection *conn = register_item( icon->handle, icon->name );
++
++    if (!conn) return FALSE;
++    pthread_mutex_lock( &sni_mutex );
++    icon->conn = conn;
++    announce_item( icon );
++    pthread_mutex_unlock( &sni_mutex );
++    sni_wakeup();
++    return TRUE;
++}
++
+ static void close_connection( DBusConnection *conn )
+ {
+     if (!conn) return;
+@@ -1824,27 +1842,12 @@ static DBusHandlerResult control_filter( DBusConnection *conn, DBusMessage *msg,
+         {
+             BOOL present = new_owner && new_owner[0];
+             TRACE( "watcher %s\n", present ? "appeared" : "went away" );
+-            pthread_mutex_lock( &sni_mutex );
+-            sni_watcher_present = present;
+-            pthread_mutex_unlock( &sni_mutex );
+             if (present)
+             {
+                 /* a new watcher knows nothing of our items: announce them again */
+                 pthread_mutex_lock( &sni_mutex );
+                 LIST_FOR_EACH_ENTRY( icon, &sni_icons, struct sni_icon, entry )
+-                {
+-                    DBusMessage *reg;
+-                    const char *n = icon->name;
+-                    if (!icon->conn) continue;
+-                    if (!(reg = p_dbus_message_new_method_call( WATCHER_NAME, WATCHER_PATH, WATCHER_NAME,
+-                                                                "RegisterStatusNotifierItem" ))) continue;
+-                    p_dbus_message_append_args( reg, DBUS_TYPE_STRING, &n, DBUS_TYPE_INVALID );
+-                    p_dbus_message_set_no_reply( reg, TRUE );
+-                    p_dbus_connection_send( icon->conn, reg, NULL );
+-                    p_dbus_message_unref( reg );
+-                    p_dbus_connection_flush( icon->conn );
+-                    icon->menu.registered_at = sni_ticks();
+-                }
++                    if (icon->conn) announce_item( icon );
+                 pthread_mutex_unlock( &sni_mutex );
+             }
+         }
+@@ -1898,9 +1901,7 @@ static void sni_init_once(void)
+     p_dbus_bus_add_match( sni_control, "type='signal',interface='" NOTIFY_NAME "',member='NotificationClosed'", &error );
+     p_dbus_error_free( &error );
+     p_dbus_connection_add_filter( sni_control, control_filter, NULL, NULL );
+-    sni_watcher_present = p_dbus_bus_name_has_owner( sni_control, WATCHER_NAME, NULL );
+     if (pipe2( sni_wake, O_CLOEXEC | O_NONBLOCK )) sni_wake[0] = sni_wake[1] = -1;
+-    TRACE( "ready, watcher %s\n", sni_watcher_present ? "present" : "absent" );
+     sni_ready = TRUE;
+ }
+ 
+@@ -2155,15 +2156,6 @@ LRESULT WAYLAND_NotifyIcon( HWND hwnd, UINT msg, NOTIFYICONDATAW *nid )
+     {
+     case NIM_ADD:
+         if (icon) return FALSE;
+-        pthread_mutex_lock( &sni_mutex );
+-        if (!sni_watcher_present)
+-        {
+-            /* nothing would show it: let explorer's own tray window take it */
+-            pthread_mutex_unlock( &sni_mutex );
+-            TRACE( "no StatusNotifierWatcher, icon %u of %p goes to explorer\n", nid->uID, nid->hWnd );
+-            return -1;
+-        }
+-        pthread_mutex_unlock( &sni_mutex );
+         if (!(icon = calloc( 1, sizeof(*icon) ))) return FALSE;
+         icon->owner = nid->hWnd;
+         icon->id = nid->uID;
+@@ -2175,18 +2167,10 @@ LRESULT WAYLAND_NotifyIcon( HWND hwnd, UINT msg, NOTIFYICONDATAW *nid )
+         snprintf( icon->name, sizeof(icon->name), "org.kde.StatusNotifierItem-%u-%u", (UINT)getpid(), icon->handle );
+         list_add_tail( &sni_icons, &icon->entry );
+         pthread_mutex_unlock( &sni_mutex );
+-        if (!icon->hidden)
++        if (!icon->hidden && !show_item( icon ))
+         {
+-            if (!(conn = register_item( icon->handle, icon->name )))
+-            {
+-                delete_icon( icon );
+-                return -1;
+-            }
+-            pthread_mutex_lock( &sni_mutex );
+-            icon->conn = conn;
+-            icon->menu.registered_at = sni_ticks();
+-            pthread_mutex_unlock( &sni_mutex );
+-            sni_wakeup();
++            delete_icon( icon );
++            return -1;
+         }
+         TRACE( "added %s for %p id %u (%s)\n", icon->name, icon->owner, icon->id, debugstr_a(icon->tip) );
+         break;
+@@ -2210,14 +2194,7 @@ LRESULT WAYLAND_NotifyIcon( HWND hwnd, UINT msg, NOTIFYICONDATAW *nid )
+                 pthread_mutex_unlock( &sni_mutex );
+                 close_connection( conn );
+             }
+-            else if ((conn = register_item( icon->handle, icon->name )))
+-            {
+-                pthread_mutex_lock( &sni_mutex );
+-                icon->conn = conn;
+-                icon->menu.registered_at = sni_ticks();
+-                pthread_mutex_unlock( &sni_mutex );
+-                sni_wakeup();
+-            }
++            else show_item( icon );
+             break;
+         }
+         if (icon_changed) emit_signal( conn, "NewIcon", NULL );
