@@ -4674,8 +4674,30 @@ impl NeoDeskComp {
             self.tile_workspace(&workspace, area, output_rect);
         }
         self.sync_output_scales();
+        self.sync_x11_tray_work_areas();
         self.sync_idle_inhibitors();
         self.needs_redraw = true;
+    }
+
+    /// Push each output's full bounds and usable work area (excluding panels/bars) into the X11
+    /// system tray host so tray menu clicks land flush outside the bar rather than behind it.
+    pub(crate) fn sync_x11_tray_work_areas(&self) {
+        let Some(tray) = &self.x11_tray else {
+            return;
+        };
+        let areas = self
+            .outputs
+            .iter()
+            .filter_map(|output| {
+                let geo = self.space.output_geometry(output)?;
+                let usable = self.usable_area_of(output).unwrap_or(geo);
+                Some(crate::x11_tray::OutputWorkArea {
+                    output: (geo.loc.x, geo.loc.y, geo.size.w, geo.size.h),
+                    usable: (usable.loc.x, usable.loc.y, usable.size.w, usable.size.h),
+                })
+            })
+            .collect();
+        tray.set_work_areas(areas);
     }
 
     /// Clamp `rect` to truly fixed-size client dialog bounds (`min_size == max_size`), letting every

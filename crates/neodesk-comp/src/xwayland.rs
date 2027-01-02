@@ -82,6 +82,7 @@ pub fn start_xwayland(state: &mut NeoDeskComp) -> Result<bool, String> {
                         Ok(tray) => {
                             comp.x11_tray = Some(tray);
                             comp.sync_xwayland_client_scale();
+                            comp.sync_x11_tray_work_areas();
                         }
                         Err(err) => crate::log_line(&format!("X11 system tray host did not start: {err}")),
                     }

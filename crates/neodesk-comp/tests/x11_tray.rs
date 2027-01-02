@@ -23,6 +23,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use neodesk_core::compositor::neodesk::{NeoDeskComp, Reply, Request};
+use wayland_client::protocol::{wl_compositor, wl_output, wl_registry, wl_surface};
+use wayland_client::{Connection as WlConnection, Dispatch, QueueHandle, delegate_noop};
+use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_layer_surface_v1};
 use x11rb::connection::Connection as _;
 use x11rb::protocol::Event as X11Event;
 use x11rb::protocol::xproto::{
@@ -202,6 +205,91 @@ fn paint_solid(x11: &RustConnection, win: u32, gc: u32, rgb: u32) -> TestResult 
     Ok(())
 }
 
+#[derive(Default)]
+struct TopBarClient {
+    compositor: Option<wl_compositor::WlCompositor>,
+    layer_shell: Option<zwlr_layer_shell_v1::ZwlrLayerShellV1>,
+    output: Option<wl_output::WlOutput>,
+    configured: bool,
+}
+
+impl Dispatch<wl_registry::WlRegistry, ()> for TopBarClient {
+    fn event(
+        state: &mut Self,
+        reg: &wl_registry::WlRegistry,
+        event: wl_registry::Event,
+        (): &(),
+        _: &WlConnection,
+        qh: &QueueHandle<Self>,
+    ) {
+        if let wl_registry::Event::Global { name, interface, version } = event {
+            match interface.as_str() {
+                "wl_compositor" => state.compositor = Some(reg.bind(name, version.min(4), qh, ())),
+                "zwlr_layer_shell_v1" => state.layer_shell = Some(reg.bind(name, version.min(4), qh, ())),
+                "wl_output" if state.output.is_none() => state.output = Some(reg.bind(name, version.min(3), qh, ())),
+                _ => {}
+            }
+        }
+    }
+}
+
+impl Dispatch<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, ()> for TopBarClient {
+    fn event(
+        state: &mut Self,
+        surface: &zwlr_layer_surface_v1::ZwlrLayerSurfaceV1,
+        event: zwlr_layer_surface_v1::Event,
+        (): &(),
+        _: &WlConnection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let zwlr_layer_surface_v1::Event::Configure { serial, .. } = event {
+            surface.ack_configure(serial);
+            state.configured = true;
+        }
+    }
+}
+
+delegate_noop!(TopBarClient: ignore wl_compositor::WlCompositor);
+delegate_noop!(TopBarClient: ignore wl_surface::WlSurface);
+delegate_noop!(TopBarClient: ignore wl_output::WlOutput);
+delegate_noop!(TopBarClient: ignore zwlr_layer_shell_v1::ZwlrLayerShellV1);
+
+struct TopBarGuard {
+    _conn: WlConnection,
+    _surface: wl_surface::WlSurface,
+    _layer: zwlr_layer_surface_v1::ZwlrLayerSurfaceV1,
+}
+
+fn reserve_top_bar(socket_path: &Path, height: u32) -> Result<TopBarGuard, Box<dyn Error>> {
+    let stream = UnixStream::connect(socket_path)?;
+    let conn = WlConnection::from_socket(stream)?;
+    let mut queue = conn.new_event_queue::<TopBarClient>();
+    let qh = queue.handle();
+    let _reg = conn.display().get_registry(&qh, ());
+    let mut state = TopBarClient::default();
+    queue.roundtrip(&mut state)?;
+    let comp = state.compositor.clone().ok_or("missing wl_compositor")?;
+    let shell = state.layer_shell.clone().ok_or("missing zwlr_layer_shell_v1")?;
+    let surface = comp.create_surface(&qh, ());
+    let layer = shell.get_layer_surface(
+        &surface,
+        state.output.as_ref(),
+        zwlr_layer_shell_v1::Layer::Top,
+        "neodesk-bar".to_owned(),
+        &qh,
+        (),
+    );
+    layer.set_anchor(
+        zwlr_layer_surface_v1::Anchor::Top | zwlr_layer_surface_v1::Anchor::Left | zwlr_layer_surface_v1::Anchor::Right,
+    );
+    layer.set_size(0, height);
+    layer.set_exclusive_zone(i32::try_from(height)?);
+    surface.commit();
+    queue.roundtrip(&mut state)?;
+    assert!(state.configured, "top bar layer surface was not configured");
+    Ok(TopBarGuard { _conn: conn, _surface: surface, _layer: layer })
+}
+
 #[test]
 #[allow(clippy::too_many_lines)] // full end-to-end X11 -> XEmbed -> SNI -> click -> restart -> cleanup scenario
 fn x11_tray_docks_publishes_clicks_repaints_reregisters_and_cleans_up() -> TestResult {
@@ -238,6 +326,8 @@ fn x11_tray_docks_publishes_clicks_repaints_reregisters_and_cleans_up() -> TestR
     let _comp_guard = ChildGuard(comp);
 
     assert!(wait_for_socket(&ipc_sock, Duration::from_secs(15)), "neodesk-comp IPC socket never came up");
+    // Reserve a 32 px top bar exclusive zone so tray click coordinates must clamp into the usable area (y >= 32).
+    let _bar_guard = reserve_top_bar(&rt.join("wayland-x11-tray-test"), 32)?;
     let (x11, screen_num) = connect_x11(comp_pid)?;
     let root = x11.setup().roots[screen_num].root;
     let root_depth = x11.setup().roots[screen_num].root_depth;
@@ -348,7 +438,8 @@ fn x11_tray_docks_publishes_clicks_repaints_reregisters_and_cleans_up() -> TestR
     };
     assert!(windows.is_empty(), "tray container or icon leaked onto desktop windows: {windows:?}");
 
-    // 6) Call Activate (button 1) and ContextMenu (button 3) over D-Bus and verify X11 button events arrive.
+    // 6) Call Activate (button 1) and ContextMenu (button 3) with y=14 inside the 32 px top bar and verify
+    //    X11 button events arrive inside the usable work area (root_y >= 32, never covered by the bar).
     zbus::block_on(async {
         probe_bus
             .call_method(Some(sni_name.as_str()), ITEM_PATH, Some(ITEM_IFACE), "Activate", &(400_i32, 14_i32))
@@ -360,13 +451,17 @@ fn x11_tray_docks_publishes_clicks_repaints_reregisters_and_cleans_up() -> TestR
     })?;
     let mut pressed = Vec::new();
     let mut released = Vec::new();
+    let mut press_root_ys = Vec::new();
     let click_deadline = Instant::now() + Duration::from_secs(10);
     while (!pressed.contains(&1) || !pressed.contains(&3) || !released.contains(&1) || !released.contains(&3))
         && Instant::now() < click_deadline
     {
         if let Some(ev) = x11.poll_for_event()? {
             match ev {
-                X11Event::ButtonPress(b) if b.event == icon_win => pressed.push(b.detail),
+                X11Event::ButtonPress(b) if b.event == icon_win => {
+                    pressed.push(b.detail);
+                    press_root_ys.push(b.root_y);
+                }
                 X11Event::ButtonRelease(b) if b.event == icon_win => released.push(b.detail),
                 _ => {}
             }
@@ -376,6 +471,10 @@ fn x11_tray_docks_publishes_clicks_repaints_reregisters_and_cleans_up() -> TestR
     }
     assert!(pressed.contains(&1) && released.contains(&1), "left click not delivered: {pressed:?}/{released:?}");
     assert!(pressed.contains(&3) && released.contains(&3), "right click not delivered: {pressed:?}/{released:?}");
+    assert!(
+        press_root_ys.iter().all(|&y| y == 32),
+        "clicks inside 32 px top bar must land on first usable row (y=32), got {press_root_ys:?}"
+    );
 
     // 7) Repaint icon bright yellow and verify DamageNotify updates IconPixmap on D-Bus.
     paint_solid(&x11, icon_win, gc, 0x00_ff_ee_10)?;
@@ -424,5 +523,65 @@ fn x11_tray_docks_publishes_clicks_repaints_reregisters_and_cleans_up() -> TestR
         thread::sleep(Duration::from_millis(50));
     }
     assert!(vanished, "StatusNotifierItem bus name remained after X11 icon window was destroyed");
+
+    // 10) Dock a second icon, take over _NET_SYSTEM_TRAY_S0 (SelectionClear), and verify the surviving
+    //     client icon is reparented back to the root window rather than destroyed with its container.
+    let icon2 = x11.generate_id()?;
+    x11.create_window(
+        root_depth,
+        icon2,
+        root,
+        0,
+        0,
+        24,
+        24,
+        0,
+        WindowClass::INPUT_OUTPUT,
+        root_visual,
+        &CreateWindowAux::new().event_mask(EventMask::STRUCTURE_NOTIFY),
+    )?;
+    x11.change_property32(PropMode::REPLACE, icon2, xembed_info_atom, xembed_info_atom, &[0, 1])?;
+    let dock2 =
+        ClientMessageEvent::new(32, tray_owner, opcode_atom, [CURRENT_TIME, SYSTEM_TRAY_REQUEST_DOCK, icon2, 0, 0]);
+    x11.send_event(false, tray_owner, EventMask::NO_EVENT, dock2)?;
+    x11.flush()?;
+    let _sni2 = reg2_rx.recv_timeout(Duration::from_secs(10))?;
+
+    let rival = x11.generate_id()?;
+    x11.create_window(
+        root_depth,
+        rival,
+        root,
+        -1,
+        -1,
+        1,
+        1,
+        0,
+        WindowClass::INPUT_OUTPUT,
+        root_visual,
+        &CreateWindowAux::new().override_redirect(1),
+    )?;
+    x11.set_selection_owner(rival, sel_atom, CURRENT_TIME)?;
+    x11.flush()?;
+
+    let mut reparented_to_root = false;
+    let clear_deadline = Instant::now() + Duration::from_secs(10);
+    while !reparented_to_root && Instant::now() < clear_deadline {
+        if let Some(ev) = x11.poll_for_event()? {
+            if let X11Event::ReparentNotify(r) = ev
+                && r.window == icon2
+                && r.parent == root
+            {
+                reparented_to_root = true;
+            }
+        } else {
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+    assert!(reparented_to_root, "surviving icon was not reparented back to root on SelectionClear");
+    assert!(
+        x11.get_geometry(icon2)?.reply().is_ok(),
+        "surviving icon window was destroyed along with tray container on SelectionClear"
+    );
     Ok(())
 }

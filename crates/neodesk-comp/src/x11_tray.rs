@@ -59,6 +59,15 @@ const ITEM_PATH: &str = "/StatusNotifierItem";
 /// Single ARGB32 icon frame in network byte order (`[A, R, G, B]` per pixel), matching `StatusNotifierItem.IconPixmap`.
 type SniPixmap = (i32, i32, Vec<u8>);
 
+/// Logical output geometry and usable work area (excluding panels/bars) used to anchor X11 tray clicks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OutputWorkArea {
+    /// Full logical output rectangle `(x, y, width, height)`.
+    pub output: (i32, i32, i32, i32),
+    /// Usable logical work area `(x, y, width, height)` outside exclusive bars/panels.
+    pub usable: (i32, i32, i32, i32),
+}
+
 /// Handle to the background X11 system tray host tied to the active `XWayland` server.
 #[derive(Debug)]
 pub struct X11TrayHost {
@@ -68,6 +77,7 @@ pub struct X11TrayHost {
     commands: Arc<Mutex<VecDeque<X11Command>>>,
     owned_windows: Arc<Mutex<HashSet<Window>>>,
     scale: Arc<AtomicU32>,
+    work_areas: Arc<Mutex<Vec<OutputWorkArea>>>,
 }
 
 impl X11TrayHost {
@@ -124,6 +134,7 @@ impl X11TrayHost {
         let owned_windows = Arc::new(Mutex::new(HashSet::from([selection_win])));
         let commands = Arc::new(Mutex::new(VecDeque::new()));
         let scale = Arc::new(AtomicU32::new(1));
+        let work_areas = Arc::new(Mutex::new(Vec::new()));
         let (dbus_tx, dbus_rx) = mpsc::unbounded();
 
         let wake =
@@ -149,6 +160,7 @@ impl X11TrayHost {
             commands: Arc::clone(&commands),
             owned_windows: Arc::clone(&owned_windows),
             scale: Arc::clone(&scale),
+            work_areas: Arc::clone(&work_areas),
             dbus_tx,
             icons: HashMap::new(),
             containers: HashMap::new(),
@@ -158,7 +170,7 @@ impl X11TrayHost {
             worker.run();
         })?;
 
-        Ok(Self { conn, selection_win, wake_atom: atoms.wake, commands, owned_windows, scale })
+        Ok(Self { conn, selection_win, wake_atom: atoms.wake, commands, owned_windows, scale, work_areas })
     }
 
     /// Returns `true` if `window` is a tray selection/container window or an embedded tray icon
@@ -172,6 +184,14 @@ impl X11TrayHost {
     /// the bar into X11 root coordinates and default icon sizes.
     pub fn set_scale(&self, scale: u32) {
         self.scale.store(scale.clamp(1, 4), Ordering::Release);
+    }
+
+    /// Update the per-output usable work areas (excluding panels/bars) so tray click coordinates
+    /// land just outside the bar rather than behind it.
+    pub fn set_work_areas(&self, areas: Vec<OutputWorkArea>) {
+        if let Ok(mut guard) = self.work_areas.lock() {
+            *guard = areas;
+        }
     }
 }
 
@@ -290,6 +310,7 @@ struct X11Worker {
     commands: Arc<Mutex<VecDeque<X11Command>>>,
     owned_windows: Arc<Mutex<HashSet<Window>>>,
     scale: Arc<AtomicU32>,
+    work_areas: Arc<Mutex<Vec<OutputWorkArea>>>,
     dbus_tx: mpsc::UnboundedSender<DbusCommand>,
     icons: HashMap<Window, DockedIcon>,
     containers: HashMap<Window, Window>,
@@ -344,14 +365,14 @@ impl X11Worker {
             }
             Event::DestroyNotify(ev) => {
                 if self.icons.contains_key(&ev.window) {
-                    self.undock_icon(ev.window);
+                    self.undock_icon(ev.window, false);
                 }
             }
             Event::ReparentNotify(ev) => {
                 if let Some(icon) = self.icons.get(&ev.window)
                     && ev.parent != icon.container
                 {
-                    self.undock_icon(ev.window);
+                    self.undock_icon(ev.window, false);
                 }
             }
             Event::UnmapNotify(ev) => {
@@ -530,13 +551,20 @@ impl X11Worker {
             self.dbus_tx.unbounded_send(DbusCommand::Add { win: client_win, id, title, active: wants_mapped, pixmap });
     }
 
-    fn undock_icon(&mut self, client_win: Window) {
+    fn undock_icon(&mut self, client_win: Window, reparent_to_root: bool) {
         let Some(icon) = self.icons.remove(&client_win) else {
             return;
         };
         self.containers.remove(&icon.container);
         self.damages.remove(&icon.damage);
         let _ = self.conn.damage_destroy(icon.damage);
+        if reparent_to_root {
+            // Per XEmbed, return surviving client windows to the root before destroying our container
+            // so SelectionClear / tray shutdown never destroys the application's icon window.
+            let _ = self.conn.unmap_window(client_win);
+            let _ = self.conn.reparent_window(client_win, self.root, 0, 0);
+            let _ = self.conn.change_save_set(SetMode::DELETE, client_win);
+        }
         let _ = self.conn.destroy_window(icon.container);
         let _ = self.conn.flush();
         if let Ok(mut owned) = self.owned_windows.lock() {
@@ -631,18 +659,18 @@ impl X11Worker {
             return;
         };
         let scale = self.scale.load(Ordering::Acquire).clamp(1, 4);
-        let (root_x, root_y, container_x, container_y) = scale_click_point(
-            logical_x,
-            logical_y,
-            scale,
-            icon.width,
-            icon.height,
-            self.screen_width,
-            self.screen_height,
-        );
-        // Place and temporarily make the redirected container input-hittable at the bar icon's screen
-        // coordinates so toolkits (GTK 3 XI2, Qt, Wine) receive real pointer/button events and anchor
-        // popup menus under the bar icon.
+        let (screen_w, screen_h) = self
+            .conn
+            .get_geometry(self.root)
+            .ok()
+            .and_then(|c| c.reply().ok())
+            .map_or((self.screen_width, self.screen_height), |g| (g.width, g.height));
+        let areas = self.work_areas.lock().map_or_default(|g| g.clone());
+        let (root_x, root_y, container_x, container_y) =
+            scale_click_point(logical_x, logical_y, scale, icon.width, icon.height, screen_w, screen_h, &areas);
+        // Place and temporarily make the redirected container input-hittable at the edge of the usable
+        // work area so toolkits (GTK 3 XI2, Java AWT, Qt, Wine) receive real pointer/button events and
+        // open popup menus flush outside the bar rather than behind it.
         let _ = self.conn.configure_window(
             icon.container,
             &ConfigureWindowAux::new().x(i32::from(container_x)).y(i32::from(container_y)).stack_mode(StackMode::ABOVE),
@@ -650,32 +678,29 @@ impl X11Worker {
         let _ = self.conn.xfixes_set_window_shape_region(icon.container, shape::SK::INPUT, 0, 0, NONE);
         let _ = self.conn.flush();
 
-        let target_x = container_x.saturating_add(i16::try_from(icon.width / 2).unwrap_or(0));
-        let target_y = container_y.saturating_add(i16::try_from(icon.height / 2).unwrap_or(0));
-
         let xtest_ok = self.has_xtest
             && self
                 .conn
-                .xtest_fake_input(MOTION_NOTIFY_EVENT, 0, CURRENT_TIME, self.root, target_x, target_y, 0)
+                .xtest_fake_input(MOTION_NOTIFY_EVENT, 0, CURRENT_TIME, self.root, root_x, root_y, 0)
                 .ok()
                 .and_then(|c| c.check().ok())
                 .is_some()
             && self
                 .conn
-                .xtest_fake_input(BUTTON_PRESS_EVENT, button, CURRENT_TIME, self.root, target_x, target_y, 0)
+                .xtest_fake_input(BUTTON_PRESS_EVENT, button, CURRENT_TIME, self.root, root_x, root_y, 0)
                 .ok()
                 .and_then(|c| c.check().ok())
                 .is_some()
             && self
                 .conn
-                .xtest_fake_input(BUTTON_RELEASE_EVENT, button, CURRENT_TIME, self.root, target_x, target_y, 0)
+                .xtest_fake_input(BUTTON_RELEASE_EVENT, button, CURRENT_TIME, self.root, root_x, root_y, 0)
                 .ok()
                 .and_then(|c| c.check().ok())
                 .is_some();
 
         if !xtest_ok {
-            let event_x = i16::try_from(icon.width / 2).unwrap_or(0);
-            let event_y = i16::try_from(icon.height / 2).unwrap_or(0);
+            let event_x = root_x.saturating_sub(container_x);
+            let event_y = root_y.saturating_sub(container_y);
             let enter = EnterNotifyEvent {
                 response_type: ENTER_NOTIFY_EVENT,
                 detail: NotifyDetail::NONLINEAR,
@@ -749,7 +774,7 @@ impl X11Worker {
     fn cleanup(mut self) {
         let windows: Vec<Window> = self.icons.keys().copied().collect();
         for win in windows {
-            self.undock_icon(win);
+            self.undock_icon(win, true);
         }
         let _ = self.conn.destroy_window(self.selection_win);
         let _ = self.conn.xfixes_destroy_region(self.empty_region);
@@ -897,6 +922,12 @@ fn read_wm_class(conn: &RustConnection, win: Window, atom: Atom) -> (Option<Stri
     (instance, class)
 }
 
+fn is_internal_wrapper_name(name: &str) -> bool {
+    name.eq_ignore_ascii_case("explorer.exe")
+        || name.eq_ignore_ascii_case("wine")
+        || name.eq_ignore_ascii_case("JavaEmbeddedFrame")
+}
+
 fn build_icon_identity(
     win: Window,
     net_name: Option<String>,
@@ -904,14 +935,16 @@ fn build_icon_identity(
     instance: Option<String>,
     class: Option<String>,
 ) -> (String, String) {
-    let raw_class = class.as_deref().or(instance.as_deref()).unwrap_or("").to_owned();
-    let is_compat_host = raw_class.eq_ignore_ascii_case("explorer.exe") || raw_class.eq_ignore_ascii_case("wine");
-    let title = net_name
-        .or(wm_name)
-        .or_else(|| (!is_compat_host).then_some(class).flatten())
-        .or_else(|| (!is_compat_host).then_some(instance).flatten())
+    let clean = |v: Option<String>| v.filter(|s| !s.is_empty() && !is_internal_wrapper_name(s));
+    let clean_class = clean(class);
+    let clean_instance = clean(instance);
+    let raw_class = clean_class.as_deref().or(clean_instance.as_deref()).unwrap_or("").to_owned();
+    let title = clean(net_name)
+        .or_else(|| clean(wm_name))
+        .or(clean_class)
+        .or(clean_instance)
         .unwrap_or_else(|| "Background app".to_owned());
-    let slug_src = if !is_compat_host && !raw_class.is_empty() {
+    let slug_src = if !raw_class.is_empty() {
         raw_class.as_str()
     } else if title != "Background app" {
         title.as_str()
@@ -1045,9 +1078,32 @@ fn decode_net_wm_icon(words: &[u32]) -> Option<SniPixmap> {
     Some((i32::try_from(w).ok()?, i32::try_from(h).ok()?, bytes))
 }
 
+fn pick_work_area(logical_x: i32, logical_y: i32, work_areas: &[OutputWorkArea]) -> Option<OutputWorkArea> {
+    work_areas
+        .iter()
+        .copied()
+        .find(|a| {
+            let (ox, oy, ow, oh) = a.output;
+            ow > 0
+                && oh > 0
+                && logical_x >= ox
+                && logical_x < ox.saturating_add(ow)
+                && logical_y >= oy
+                && logical_y < oy.saturating_add(oh)
+        })
+        .or_else(|| work_areas.first().copied())
+}
+
 /// Convert logical bar click coordinates `(logical_x, logical_y)` into X11 root coordinates and
 /// clamped container placement `(root_x, root_y, container_x, container_y)`.
+///
+/// When `work_areas` excludes a top or bottom bar, the pointer target is clamped to the first pixel
+/// row inside the usable work area and the hidden icon container is anchored so its outer edge
+/// touches that row: pointer-anchored menus (Java AWT, Wine) start flush against the bar and
+/// icon-bottom-anchored menus (GTK 3) start one pixel beyond it, while `(root_x, root_y)` stays
+/// inside the container bounds so `XTest` hits the embedded client icon.
 #[must_use]
+#[allow(clippy::too_many_arguments)] // pure geometry helper tested directly in unit tests
 fn scale_click_point(
     logical_x: i32,
     logical_y: i32,
@@ -1056,16 +1112,40 @@ fn scale_click_point(
     icon_h: u16,
     screen_w: u16,
     screen_h: u16,
+    work_areas: &[OutputWorkArea],
 ) -> (i16, i16, i16, i16) {
     let scale_i = i32::try_from(scale.clamp(1, 4)).unwrap_or(1);
     let root_max_x = i32::from(screen_w).saturating_sub(1).max(0);
     let root_max_y = i32::from(screen_h).saturating_sub(1).max(0);
-    let rx = logical_x.saturating_mul(scale_i).clamp(0, root_max_x);
-    let ry = logical_y.saturating_mul(scale_i).clamp(0, root_max_y);
     let box_max_x = i32::from(screen_w.saturating_sub(icon_w));
     let box_max_y = i32::from(screen_h.saturating_sub(icon_h));
+    let scaled_x = logical_x.saturating_mul(scale_i);
+    let scaled_y = logical_y.saturating_mul(scale_i);
+
+    let (rx, ry, from_above, from_below) = if let Some(area) = pick_work_area(logical_x, logical_y, work_areas)
+        && area.usable.2 > 0
+        && area.usable.3 > 0
+    {
+        let (ux, uy, uw, uh) = area.usable;
+        let min_x = ux.saturating_mul(scale_i);
+        let max_x = ux.saturating_add(uw).saturating_mul(scale_i).saturating_sub(1).max(min_x);
+        let min_y = uy.saturating_mul(scale_i);
+        let max_y = uy.saturating_add(uh).saturating_mul(scale_i).saturating_sub(1).max(min_y);
+        let rx = scaled_x.clamp(min_x, max_x).clamp(0, root_max_x);
+        let ry = scaled_y.clamp(min_y, max_y).clamp(0, root_max_y);
+        (rx, ry, scaled_y < min_y, scaled_y > max_y)
+    } else {
+        (scaled_x.clamp(0, root_max_x), scaled_y.clamp(0, root_max_y), false, false)
+    };
+
     let cx = (rx - i32::from(icon_w) / 2).clamp(0, box_max_x);
-    let cy = (ry - i32::from(icon_h) / 2).clamp(0, box_max_y);
+    let cy = if from_above {
+        (ry + 1 - i32::from(icon_h)).clamp(0, box_max_y)
+    } else if from_below {
+        ry.clamp(0, box_max_y)
+    } else {
+        (ry - i32::from(icon_h) / 2).clamp(0, box_max_y)
+    };
     (
         i16::try_from(rx).unwrap_or(0),
         i16::try_from(ry).unwrap_or(0),
@@ -1439,9 +1519,19 @@ mod tests {
         assert_eq!(embed_size_from_hints(1, 1, Some((22, 22)), 1), (22, 22));
         assert_eq!(embed_size_from_hints(200, 200, None, 1), (24, 24));
 
-        assert_eq!(scale_click_point(500, 14, 1, 24, 24, 1280, 800), (500, 14, 488, 2));
-        assert_eq!(scale_click_point(500, 14, 2, 48, 48, 2560, 1600), (1000, 28, 976, 4));
-        assert_eq!(scale_click_point(0, 0, 1, 24, 24, 1280, 800), (0, 0, 0, 0));
+        assert_eq!(scale_click_point(500, 14, 1, 24, 24, 1280, 800, &[]), (500, 14, 488, 2));
+        assert_eq!(scale_click_point(500, 14, 2, 48, 48, 2560, 1600, &[]), (1000, 28, 976, 4));
+        assert_eq!(scale_click_point(0, 0, 1, 24, 24, 1280, 800, &[]), (0, 0, 0, 0));
+
+        // Top bar (32 px): click inside bar clamps to first usable row (y=32) and anchors container bottom there.
+        let top_bar = [OutputWorkArea { output: (0, 0, 1920, 1080), usable: (0, 32, 1920, 1048) }];
+        assert_eq!(scale_click_point(1600, 14, 1, 24, 24, 1920, 1080, &top_bar), (1600, 32, 1588, 9));
+        // Top bar at 2x HiDPI: logical y=32 -> physical y=64, 48x48 container bottom row is 64 (y=17..65).
+        assert_eq!(scale_click_point(1600, 14, 2, 48, 48, 3840, 2160, &top_bar), (3200, 64, 3176, 17));
+
+        // Bottom bar (32 px): click inside bottom bar clamps to last usable row (y=1047) and anchors container top there.
+        let bottom_bar = [OutputWorkArea { output: (0, 0, 1920, 1080), usable: (0, 0, 1920, 1048) }];
+        assert_eq!(scale_click_point(1600, 1064, 1, 24, 24, 1920, 1080, &bottom_bar), (1600, 1047, 1588, 1047));
     }
 
     #[test]
@@ -1470,5 +1560,15 @@ mod tests {
         assert_eq!(host_title, "Background app");
         assert!(!host_id.to_ascii_lowercase().contains("wine"));
         assert!(!host_id.to_ascii_lowercase().contains("explorer"));
+
+        let (java_id, java_title) = build_icon_identity(
+            400,
+            Some("JavaEmbeddedFrame".to_owned()),
+            Some("JavaEmbeddedFrame".to_owned()),
+            Some("JavaTray".to_owned()),
+            Some("JavaTray".to_owned()),
+        );
+        assert_eq!(java_id, "tray-JavaTray");
+        assert_eq!(java_title, "JavaTray");
     }
 }
