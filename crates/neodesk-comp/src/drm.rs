@@ -19,7 +19,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use neodesk_core::compositor::monitors::{EdidInfo, MonitorStore, parse_edid};
 use neodesk_core::compositor::neodesk::WireMode;
@@ -53,7 +53,8 @@ use smithay::input::pointer::CursorImageStatus;
 use smithay::input::tablet::{TabletDescriptor, TabletSeatTrait};
 use smithay::output::Output;
 use smithay::reexports::calloop::generic::Generic;
-use smithay::reexports::calloop::{EventLoop, Interest, Mode, PostAction};
+use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
+use smithay::reexports::calloop::{EventLoop, Interest, LoopHandle, Mode, PostAction};
 use smithay::reexports::drm::control::connector::{self, Interface, State as ConnectorState};
 use smithay::reexports::drm::control::{Device as ControlDevice, Mode as DrmMode, ModeTypeFlags, crtc};
 use smithay::reexports::input::{AccelProfile, ClickMethod, Device as InputDevice, DeviceCapability, Led, Libinput};
@@ -1430,6 +1431,49 @@ const VBLANK_TIMEOUTS_BEFORE_RESET: u32 = 6;
 /// Consecutive refused frames after which an output is torn down and lit again from scratch.
 const FAILED_FRAMES_BEFORE_RESET: u32 = 30;
 
+/// What the persistent page-flip watchdog timer does when it expires.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WatchdogAction {
+    /// No output is waiting for a page flip; drop the timer so idle stays at 0 Hz.
+    Disarm,
+    /// At least one in-flight flip is still within `limit`; wake again when it would expire.
+    Wait(std::time::Duration),
+    /// At least one in-flight flip exceeded `limit`; recover stalled outputs now.
+    Recover,
+}
+
+fn vblank_watchdog_decision(
+    earliest_submitted: Option<std::time::Instant>,
+    now: std::time::Instant,
+    limit: std::time::Duration,
+) -> WatchdogAction {
+    let Some(submitted) = earliest_submitted else {
+        return WatchdogAction::Disarm;
+    };
+    let elapsed = now.saturating_duration_since(submitted);
+    if elapsed >= limit {
+        WatchdogAction::Recover
+    } else {
+        WatchdogAction::Wait(limit.saturating_sub(elapsed).max(std::time::Duration::from_millis(1)))
+    }
+}
+
+/// Event-loop poll timeout for the bare-metal DRM loop.
+///
+/// Waiting on a healthy kernel page flip intentionally returns `None`: stalled flips are watched by
+/// a single persistent `calloop::timer::Timer`, so steady-state rendering sleeps in
+/// `event_loop.dispatch(None, ...)` without re-arming a kernel `timerfd` on every commit (#520).
+fn drm_dispatch_timeout(has_greeter: bool, state: &mut NeoDeskComp) -> Option<std::time::Duration> {
+    let needs_frame_tick = has_greeter
+        || state.needs_redraw
+        || state.has_pending_tile_locations()
+        || state.has_active_window_transitions()
+        || !state.protocols.pending_captures.is_empty()
+        || !state.pending_file_captures.is_empty()
+        || !state.protocols.pending_screencopies.is_empty();
+    needs_frame_tick.then_some(crate::FRAME_INTERVAL)
+}
+
 /// Return `true` when the kernel DRM connector has the `"non-desktop"` property set to non-zero
 /// (characteristic of direct-mode VR headsets such as Valve Index, HTC Vive, Bigscreen Beyond, and PSVR2).
 fn connector_is_non_desktop(device: &DrmDevice, conn: connector::Handle) -> bool {
@@ -1520,6 +1564,8 @@ struct DrmRuntime {
     input_generation: u64,
     last_leds: Option<Led>,
     active: bool,
+    /// Whether the single persistent page-flip watchdog `calloop::timer::Timer` is currently armed.
+    vblank_watchdog_armed: bool,
 }
 
 impl DrmRuntime {
@@ -2081,37 +2127,7 @@ impl DrmRuntime {
         }
         // Recover any CRTC whose kernel VBlank stalled (e.g. USB DisplayLink hiccup or DP-MST link reset)
         // so an output can never freeze permanently.
-        let now = std::time::Instant::now();
-        let mut watchdog_resets: Vec<(u64, crtc::Handle)> = Vec::new();
-        for (&dev_id, gpu) in &mut self.devices {
-            for (&crtc_handle, active) in &mut gpu.crtcs {
-                if active.waiting_vblank
-                    && active.vblank_submitted_at.is_some_and(|t| now.saturating_duration_since(t) >= VBLANK_WATCHDOG)
-                {
-                    active.vblank_timeouts = active.vblank_timeouts.saturating_add(1);
-                    if active.vblank_timeouts == 1 || active.vblank_timeouts == VBLANK_TIMEOUTS_BEFORE_RESET {
-                        log_drm(&format!(
-                            "vblank watchdog recovered {} ({} consecutive timeout(s))",
-                            active.connector_name, active.vblank_timeouts
-                        ));
-                    }
-                    let _ = active.drm_output.frame_submitted();
-                    active.pending_buffers.clear();
-                    active.waiting_vblank = false;
-                    active.vblank_submitted_at = None;
-                    if let Some(mut fb) = active.pending_presentation.take() {
-                        fb.discarded();
-                    }
-                    active.pending_redraw = true;
-                    if active.vblank_timeouts >= VBLANK_TIMEOUTS_BEFORE_RESET {
-                        watchdog_resets.push((dev_id, crtc_handle));
-                    }
-                }
-            }
-        }
-        if !watchdog_resets.is_empty() {
-            self.reset_failed_outputs(&watchdog_resets, state);
-        }
+        self.recover_stalled_vblanks(std::time::Instant::now(), state);
         let any_crtc_dirty =
             self.devices.values().any(|g| g.crtcs.values().any(|a| !a.waiting_vblank && a.pending_redraw));
         if !any_crtc_dirty
@@ -2307,6 +2323,86 @@ impl DrmRuntime {
 
     fn any_waiting_vblank(&self) -> bool {
         self.devices.values().any(|g| g.crtcs.values().any(|a| a.waiting_vblank))
+    }
+
+    fn earliest_vblank_submitted(&self) -> Option<std::time::Instant> {
+        self.devices
+            .values()
+            .flat_map(|g| g.crtcs.values())
+            .filter(|a| a.waiting_vblank)
+            .filter_map(|a| a.vblank_submitted_at)
+            .min()
+    }
+
+    fn recover_stalled_vblanks(&mut self, now: std::time::Instant, state: &mut NeoDeskComp) {
+        let mut watchdog_resets: Vec<(u64, crtc::Handle)> = Vec::new();
+        for (&dev_id, gpu) in &mut self.devices {
+            for (&crtc_handle, active) in &mut gpu.crtcs {
+                if active.waiting_vblank
+                    && active.vblank_submitted_at.is_some_and(|t| now.saturating_duration_since(t) >= VBLANK_WATCHDOG)
+                {
+                    active.vblank_timeouts = active.vblank_timeouts.saturating_add(1);
+                    if active.vblank_timeouts == 1 || active.vblank_timeouts == VBLANK_TIMEOUTS_BEFORE_RESET {
+                        log_drm(&format!(
+                            "vblank watchdog recovered {} ({} consecutive timeout(s))",
+                            active.connector_name, active.vblank_timeouts
+                        ));
+                    }
+                    let _ = active.drm_output.frame_submitted();
+                    active.pending_buffers.clear();
+                    active.waiting_vblank = false;
+                    active.vblank_submitted_at = None;
+                    if let Some(mut fb) = active.pending_presentation.take() {
+                        fb.discarded();
+                    }
+                    active.pending_redraw = true;
+                    if active.vblank_timeouts >= VBLANK_TIMEOUTS_BEFORE_RESET {
+                        watchdog_resets.push((dev_id, crtc_handle));
+                    }
+                }
+            }
+        }
+        if !watchdog_resets.is_empty() {
+            self.reset_failed_outputs(&watchdog_resets, state);
+        }
+    }
+
+    /// Arm the single persistent page-flip watchdog timer once while any output is waiting for a
+    /// kernel `VBlank`, leaving it untouched across healthy flips so commits incur zero `timerfd` churn.
+    fn arm_vblank_watchdog(runtime: &Rc<RefCell<Self>>, loop_handle: &LoopHandle<'static, NeoDeskComp>) {
+        if runtime.borrow().vblank_watchdog_armed {
+            return;
+        }
+        let weak: Weak<RefCell<Self>> = Rc::downgrade(runtime);
+        if loop_handle
+            .insert_source(Timer::from_duration(VBLANK_WATCHDOG), move |_, (), state| {
+                let Some(rt_rc) = weak.upgrade() else {
+                    return TimeoutAction::Drop;
+                };
+                let mut rt = rt_rc.borrow_mut();
+                let now = std::time::Instant::now();
+                match vblank_watchdog_decision(rt.earliest_vblank_submitted(), now, VBLANK_WATCHDOG) {
+                    WatchdogAction::Disarm => {
+                        rt.vblank_watchdog_armed = false;
+                        TimeoutAction::Drop
+                    }
+                    WatchdogAction::Wait(remaining) => TimeoutAction::ToDuration(remaining),
+                    WatchdogAction::Recover => {
+                        rt.recover_stalled_vblanks(now, state);
+                        match vblank_watchdog_decision(rt.earliest_vblank_submitted(), now, VBLANK_WATCHDOG) {
+                            WatchdogAction::Wait(remaining) => TimeoutAction::ToDuration(remaining),
+                            WatchdogAction::Disarm | WatchdogAction::Recover => {
+                                rt.vblank_watchdog_armed = false;
+                                TimeoutAction::Drop
+                            }
+                        }
+                    }
+                }
+            })
+            .is_ok()
+        {
+            runtime.borrow_mut().vblank_watchdog_armed = true;
+        }
     }
 
     /// Tear down outputs the kernel kept refusing frames for and light their connectors again from scratch.
@@ -2913,6 +3009,7 @@ pub fn run_drm(config: &CompConfig) -> Result<(), String> {
         input_generation: state.input_generation,
         last_leds: None,
         active: session.is_active(),
+        vblank_watchdog_armed: false,
     }));
 
     // Open a render-capable primary boot GPU first (then any remaining render-capable hardware GPUs, then
@@ -2981,24 +3078,14 @@ pub fn run_drm(config: &CompConfig) -> Result<(), String> {
             rt.render_all(&mut state);
             rt.any_waiting_vblank()
         };
+        if waiting_vblank {
+            DrmRuntime::arm_vblank_watchdog(&runtime, &state.loop_handle);
+        }
         // Flush frame callbacks and surface events emitted during render_all before sleeping in epoll.
         let _ = display.borrow_mut().flush_clients();
-        // True event-driven epoll sleep when idle (0 unnecessary 60 Hz wakeups); poll only while a
-        // frame, synchronized resize deadline, capture, screencopy, or greeter child needs timely ticks.
-        let idle_timeout = if greeter_child.is_some()
-            || state.needs_redraw
-            || state.has_pending_tile_locations()
-            || state.has_active_window_transitions()
-            || !state.protocols.pending_captures.is_empty()
-            || !state.pending_file_captures.is_empty()
-            || !state.protocols.pending_screencopies.is_empty()
-        {
-            Some(crate::FRAME_INTERVAL)
-        } else if waiting_vblank {
-            Some(std::time::Duration::from_millis(50))
-        } else {
-            None
-        };
+        // True event-driven epoll sleep when idle or waiting on a healthy page flip (0 per-commit
+        // timerfd re-arms); poll only while a short-lived animation, resize, capture, or greeter runs.
+        let idle_timeout = drm_dispatch_timeout(greeter_child.is_some(), &mut state);
         let _ = event_loop.dispatch(idle_timeout, &mut state);
     }
 
@@ -3190,5 +3277,81 @@ mod tests {
         assert!(!should_draw_window_decorations(true, false, true));
         assert!(!should_draw_window_decorations(false, true, true));
         assert!(!should_draw_window_decorations(false, false, false));
+    }
+
+    #[test]
+    fn drm_dispatch_timeout_stays_none_during_steady_vblank_rendering() {
+        let loop_inst: EventLoop<'static, NeoDeskComp> = EventLoop::try_new().expect("event loop");
+        let display: Display<NeoDeskComp> = Display::new().expect("display");
+        let mut state = NeoDeskComp::new(
+            display.handle(),
+            loop_inst.handle(),
+            loop_inst.get_signal(),
+            "wayland-test".to_owned(),
+            Path::new("/tmp/test-ctrl.sock").to_path_buf(),
+            Path::new("/tmp/test-ev.sock").to_path_buf(),
+        );
+        state.needs_redraw = false;
+        assert_eq!(drm_dispatch_timeout(false, &mut state), None);
+        assert_eq!(drm_dispatch_timeout(true, &mut state), Some(crate::FRAME_INTERVAL));
+        state.needs_redraw = true;
+        assert_eq!(drm_dispatch_timeout(false, &mut state), Some(crate::FRAME_INTERVAL));
+    }
+
+    #[test]
+    fn vblank_watchdog_ignores_healthy_flips_and_recovers_a_lost_flip() {
+        use std::time::{Duration, Instant};
+
+        struct Probe {
+            submitted: Option<Instant>,
+            recovered: u32,
+            armed: bool,
+        }
+
+        let limit = Duration::from_millis(40);
+        let t0 = Instant::now();
+        assert_eq!(vblank_watchdog_decision(None, t0, limit), WatchdogAction::Disarm);
+        assert_eq!(
+            vblank_watchdog_decision(Some(t0), t0 + Duration::from_millis(16), limit),
+            WatchdogAction::Wait(Duration::from_millis(24))
+        );
+        assert_eq!(vblank_watchdog_decision(Some(t0), t0 + limit, limit), WatchdogAction::Recover);
+
+        // Drive a real calloop EventLoop with dispatch(None, ...): healthy flips never trigger recovery,
+        // a stalled flip recovers once after `limit`, and going idle disarms cleanly.
+        let mut loop_inst: EventLoop<'static, Probe> = EventLoop::try_new().expect("event loop");
+        let mut probe = Probe { submitted: Some(Instant::now()), recovered: 0, armed: true };
+        loop_inst
+            .handle()
+            .insert_source(Timer::from_duration(limit), move |_, (), p: &mut Probe| {
+                let now = Instant::now();
+                match vblank_watchdog_decision(p.submitted, now, limit) {
+                    WatchdogAction::Disarm => {
+                        p.armed = false;
+                        TimeoutAction::Drop
+                    }
+                    WatchdogAction::Wait(remaining) => TimeoutAction::ToDuration(remaining),
+                    WatchdogAction::Recover => {
+                        p.recovered += 1;
+                        p.submitted = None;
+                        p.armed = false;
+                        TimeoutAction::Drop
+                    }
+                }
+            })
+            .expect("insert watchdog timer");
+
+        // Healthy phase: refresh submitted timestamp before `limit` elapses -> zero recoveries.
+        std::thread::sleep(Duration::from_millis(20));
+        probe.submitted = Some(Instant::now());
+        std::thread::sleep(Duration::from_millis(25));
+        loop_inst.dispatch(Some(Duration::ZERO), &mut probe).expect("dispatch healthy");
+        assert_eq!(probe.recovered, 0, "healthy page flips must never trip the vblank watchdog");
+        assert!(probe.armed, "watchdog stays armed while a fresh flip is in flight");
+
+        // Lost-flip phase: sleep inside dispatch(None, ...) with no other wakeups -> recovers automatically.
+        loop_inst.dispatch(None, &mut probe).expect("dispatch lost flip");
+        assert_eq!(probe.recovered, 1, "a lost page flip must recover even with dispatch(None)");
+        assert!(!probe.armed, "watchdog disarms cleanly once no flip is waiting");
     }
 }
