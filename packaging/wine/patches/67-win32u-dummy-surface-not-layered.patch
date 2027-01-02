@@ -1,4 +1,4 @@
-From: NeoDesk OS <dev@neodesk.local>
+From: Randy Northrup <randy.northrup@gmail.com>
 Subject: [PATCH] win32u: do not treat dummy_surface as an initialized layered surface
 
 In get_window_surface(), a brand-new top-level window receives the static

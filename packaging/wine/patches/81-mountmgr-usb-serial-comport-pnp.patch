@@ -1,4 +1,4 @@
-From: NeoDesk OS <dev@neodesk.local>
+From: Randy Northrup <randy.northrup@gmail.com>
 Subject: [PATCH 81] mountmgr.sys: register volatile USB serial PnP & COM port device interfaces
 
 Read Linux sysfs USB metadata (idVendor, idProduct, bcdDevice, bNumInterfaces,

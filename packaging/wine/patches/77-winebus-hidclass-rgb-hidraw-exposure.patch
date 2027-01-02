@@ -1,4 +1,4 @@
-From: Randy Northrup <randy@neodesk.org>
+From: Randy Northrup <randy.northrup@gmail.com>
 Subject: [PATCH 77] winebus.sys + hidclass.sys: expose RGB/vendor-control hidraw mice & keyboards without duplicate input
 
 Expose physical USB/Bluetooth hidraw mouse and keyboard interfaces that carry

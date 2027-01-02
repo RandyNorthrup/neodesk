@@ -1,0 +1,187 @@
+# The projects NeoDesk is built on, read by upstreams.py every day (.github/workflows/upstreams.yml).
+# Crates, Python packages and GitHub actions are Dependabot's work (.github/dependabot.yml), except crates that
+# NeoDesk changes (third-party/).
+#
+# github = "owner/name", or gitlab = "server/group/name", or crate = "name" (versions from crates.io).
+# ours      where NeoDesk's version is written: [file, expression with the version as its group].
+# arch      instead of `ours`: NeoDesk uses this Arch package, "repository/architecture/name".
+# loaded    instead of `ours`: loaded in its newest version when somebody needs it.
+# versions  which tags are versions, with the version as the group. Without it, the project's commits are followed.
+# tests     which of these versions are test versions (GitHub's pre-releases always are).
+# words     titles of pull requests to show have one of these words. An empty list shows all, no list shows none
+#           (for projects with hundreds of them a week).
+
+[[project]]
+name = "neutron-wine"
+github = "Nico-LaFoucate/neutron-wine"
+ours = ["packaging/wine/PKGBUILD", '^_neutron_ver=(\S+)$']
+versions = '^v(\d[\d.-]*)$'
+words = []
+
+[[project]]
+name = "Wine"
+gitlab = "gitlab.winehq.org/wine/wine"
+ours = ["packaging/wine/PKGBUILD", '^_neutron_ver=(\d+\.\d+)']
+versions = '^wine-(\d[\w.-]*)$'
+tests = 'rc'
+words = ["wayland", "win32u", "user32", "uxtheme", "comctl32", "comdlg32", "shell32", "explorer", "ntsync", "server:", "dcomp", "dwmapi", "systray", "msi:"]
+
+[[project]]
+name = "Wine-Staging"
+gitlab = "gitlab.winehq.org/wine/wine-staging"
+ours = ["packaging/wine/PKGBUILD", '^_neutron_ver=(\d+\.\d+)']
+versions = '^v(\d[\w.-]*)$'
+tests = 'rc'
+
+[[project]]
+name = "DXVK"
+github = "doitsujin/dxvk"
+loaded = "newest release"
+versions = '^v(\d[\d.]*)$'
+words = ["wayland", "wsi", "dcomp", "composition", "shared", "intel", "anv"]
+
+[[project]]
+name = "VKD3D-Proton"
+github = "HansKristian-Work/vkd3d-proton"
+loaded = "newest release"
+versions = '^v(\d[\w.]*)$'
+words = ["wayland", "swapchain", "dcomp", "composition", "shared", "intel", "anv"]
+
+[[project]]
+name = "GE-Proton"
+github = "GloriousEggroll/proton-ge-custom"
+loaded = "newest release"
+versions = '^GE-Proton(\d+-\d+)$'
+words = []
+
+[[project]]
+name = "WineASIO"
+github = "wineasio/wineasio"
+ours = ["packaging/wine/PKGBUILD", '^_wineasio_ver=(\S+)$']
+versions = '^v(\d[\d.]*)$'
+words = []
+
+[[project]]
+name = "Smithay"
+github = "Smithay/smithay"
+ours = ["Cargo.toml", '^smithay = .* rev = "(\w+)"']
+words = []
+
+[[project]]
+name = "wayland-backend"
+crate = "wayland-backend"
+ours = ["third-party/wayland-backend/Cargo.toml", '^version = "(\S+)"$']
+tests = '-'
+
+[[project]]
+name = "wayland-rs"
+github = "Smithay/wayland-rs"
+loaded = "crates, by Dependabot"
+words = []
+
+[[project]]
+name = "Wayland protocols"
+gitlab = "gitlab.freedesktop.org/wayland/wayland-protocols"
+arch = "extra/any/wayland-protocols"
+versions = '^(\d[\d.]*)$'
+words = []
+
+[[project]]
+name = "Xwayland"
+gitlab = "gitlab.freedesktop.org/xorg/xserver"
+arch = "extra/x86_64/xorg-xwayland"
+versions = '^xwayland-(\d[\d.]*)$'
+tests = '\.99\.|\.9\d\d'
+words = ["xwayland"]
+
+[[project]]
+name = "GTK"
+gitlab = "gitlab.gnome.org/GNOME/gtk"
+ours = ["packaging/gtk4/PKGBUILD", '^pkgver=(\S+)$']
+versions = '^(4\.\d[\d.]*)$'
+tests = '^4\.\d*[13579]\.'
+words = ["wayland", "a11y", "accessib", "at-spi", "focus", "popover", "tooltip", "menu", "scroll", "touch", "gpu", "vulkan", "reclip", "cache", "leak", "crash", "window"]
+
+[[project]]
+name = "gtk4-layer-shell"
+github = "wmww/gtk4-layer-shell"
+arch = "extra/x86_64/gtk4-layer-shell"
+versions = '^v(\d[\d.]*)$'
+words = []
+
+[[project]]
+name = "gtk-rs (GTK 4)"
+github = "gtk-rs/gtk4-rs"
+loaded = "crates, by Dependabot"
+words = []
+
+[[project]]
+name = "zbus"
+github = "z-galaxy/zbus"
+loaded = "crates, by Dependabot"
+words = ["object server", "objectserver", "connection", "signal", "race", "lost", "deadlock", "hang"]
+
+[[project]]
+name = "Mesa"
+gitlab = "gitlab.freedesktop.org/mesa/mesa"
+ours = ["packaging/mesa/PKGBUILD", '^pkgver=(\S+)$']
+versions = '^mesa-(\d[\w.-]*)$'
+tests = 'rc'
+words = ["rusticl", "iris", "brw", "anv", "wsi/wayland", "nir: inline"]
+
+[[project]]
+name = "ggml"
+github = "ggml-org/ggml"
+ours = ["packaging/ggml-rpc/PKGBUILD", '^pkgver=(\S+)$']
+versions = '^v(\d[\d.]*)$'
+words = ["rpc"]
+
+[[project]]
+name = "llama.cpp"
+github = "ggml-org/llama.cpp"
+ours = ["packaging/ggml-rpc/PKGBUILD", '^_llama_ver=(\S+)$']
+versions = '^v(\d[\d.]*)$'
+
+[[project]]
+name = "PowerShell"
+github = "PowerShell/PowerShell"
+ours = ["packaging/powershell/PKGBUILD", '^pkgver=(\S+)$']
+versions = '^v(\d[\w.-]*)$'
+tests = 'rc|preview'
+
+[[project]]
+name = "Plangothic"
+github = "Fitzgerald-Porthmouth-Koenigsegg/Plangothic_Project"
+ours = ["packaging/plangothic/PKGBUILD", '^pkgver=(\S+)$']
+versions = '^V(\d[\d.]*)$'
+
+[[project]]
+name = "Win11 icon theme"
+github = "yeyushengfan258/Win11-icon-theme"
+ours = ["packaging/win11-icons/PKGBUILD", '^_commit=(\w+)$']
+words = []
+
+[[project]]
+name = "Darling"
+github = "darlinghq/darling"
+loaded = "our package, its recipe is not on main yet (#185)"
+versions = '^v(0\.1\.\d{8})$'
+
+[[project]]
+name = "Android Translation Layer"
+gitlab = "gitlab.com/android_translation_layer/android_translation_layer"
+loaded = "our package, its recipe is not on main yet (#204)"
+words = []
+
+# Where else NeoDesk has reports open: answers there are shown as well as in the GitHub projects above.
+[reports]
+by = "RandyNorthrup"
+also = [
+	"Nico-LaFoucate/Neutron",
+	"containers/bubblewrap",
+	"darlinghq/darlingserver",
+	"jlevere/msdelta",
+	"le-birnes/LinDobe",
+	"refi64/zypak",
+	"rust-lang/cc-rs",
+]

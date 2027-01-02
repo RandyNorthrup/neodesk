@@ -1,4 +1,4 @@
-From: Randy Northrup <randy@neodesk.org>
+From: Randy Northrup <randy.northrup@gmail.com>
 Subject: [PATCH 73] winebus.sys: include USB/Bluetooth HID compatible IDs for hidapi >= 0.14
 
 Modern Windows HID applications statically linking hidapi >= 0.14 (such as

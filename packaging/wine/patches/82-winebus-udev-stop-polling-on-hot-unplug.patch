@@ -1,4 +1,4 @@
-From: NeoDesk OS <dev@neodesk.local>
+From: Randy Northrup <randy.northrup@gmail.com>
 Subject: [PATCH 82] winebus.sys: stop polling hidraw/udev fds immediately on POLLHUP/POLLERR/ENODEV
 
 When a USB or virtual uhid HID device disconnects, Linux signals POLLHUP|POLLERR

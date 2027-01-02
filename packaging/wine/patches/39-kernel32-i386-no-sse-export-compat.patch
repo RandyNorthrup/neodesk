@@ -1,4 +1,4 @@
-From: NeoDesk OS <dev@neodesk.local>
+From: Randy Northrup <randy.northrup@gmail.com>
 Subject: [PATCH] kernel32: disable i386 SSE codegen to prevent legacy 32-bit protector disassembler crashes
 
 When Wine is cross-compiled with `--with-mingw=clang`, Clang auto-vectorizes

@@ -23,7 +23,7 @@ independently confirmed on Intel Iris Xe (RPL-P, Gen12, Mesa 26.3.2) across
 10/10 combinations of R8_UI and RGBA8_UI with sub-buffer origins from 128 B
 to 64 KiB, plus live Adobe Premiere Pro 2027 OpenCL timeline rendering.
 
-Signed-off-by: Randy Northrup <randy@neodesk.dev>
+Signed-off-by: Randy Northrup <randy.northrup@gmail.com>
 ---
 --- a/src/gallium/drivers/iris/iris_state.c	2026-12-16 13:05:27.296849586 -0800
 +++ b/src/gallium/drivers/iris/iris_state.c	2026-12-16 13:06:02.636026566 -0800

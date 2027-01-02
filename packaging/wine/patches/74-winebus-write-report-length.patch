@@ -1,4 +1,4 @@
-From: Randy Northrup <randy@neodesk.org>
+From: Randy Northrup <randy.northrup@gmail.com>
 Subject: [PATCH 74] winebus.sys: return full OutputReportByteLength on IOCTL_HID_WRITE_REPORT with reportId != 0
 
 In dlls/hidclass.sys/device.c, hid_device_xfer_report() sets
