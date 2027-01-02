@@ -94,6 +94,7 @@ class FakeLogind:
         self._lock = threading.Lock()
         self._entries: list[tuple[int, str, str, str, str]] = []
         self._locked_hint = False
+        self.lock_requests = 0
         self._last_block = ""
         self._context = GLib.MainContext.new()
         self._loop = GLib.MainLoop.new(self._context, False)
@@ -243,7 +244,7 @@ class FakeLogind:
         invocation: Gio.DBusMethodInvocation,
     ) -> None:
         if method == "Lock":
-            self.set_locked(locked=True)
+            self.lock_requests += 1  # as logind: the hint changes when a lock screen says so, not before
             invocation.return_value(None)
 
     def _on_session_prop(
@@ -769,6 +770,7 @@ def test_portal_inhibit_screensaver_create_monitor_and_settings_power(tmp_path: 
                         CALL_TIMEOUT_MS,
                         None,
                     )
+                    assert wait_for(lambda: logind.lock_requests == 1), "logind was not asked to lock the session"
                     (active_after_request,) = session_bus.call_sync(
                         SCREENSAVER_BUS,
                         SCREENSAVER_PATH,
