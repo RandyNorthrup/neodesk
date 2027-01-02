@@ -208,8 +208,11 @@ fn run_power(main_loop: &glib::MainLoop, state_file: PathBuf, lid_file: PathBuf)
             let (Some(source), Some(awake)) = (source.upgrade(), awake.upgrade()) else { return };
             let state = awake.state.get().map(|s| json!({"until": s.until, "lid": s.lid, "choice": s.choice}));
             let info: Vec<Value> = battery::info_of(&source).into_iter().map(|(k, v)| json!([k, v])).collect();
+            let peripherals: Vec<Value> =
+                source.peripherals.borrow().iter().map(|p| json!([p.name, p.kind, p.percentage, p.charging])).collect();
             emit(&json!({
                 "battery": props_json(&source.battery.borrow()),
+                "peripherals": peripherals,
                 "on_battery": source.on_battery.get(),
                 "profile": source.profile.borrow().clone(),
                 "awake": state,

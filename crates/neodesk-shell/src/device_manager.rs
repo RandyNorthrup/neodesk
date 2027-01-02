@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 
 use gtk::prelude::*;
 use neodesk_core::devices::{DeviceCategory, DeviceEntry, DeviceHealth, DeviceInventory, InputKind};
+use neodesk_core::helper;
 use neodesk_core::responsive::{self, Orientation};
 use serde_json::{Value, json};
 
@@ -1238,11 +1239,10 @@ fn run_helper(args: &[&str]) -> Result<String, String> {
     let out =
         Command::new(PKEXEC).arg(HELPER).args(args).stdin(Stdio::null()).output().map_err(|err| err.to_string())?;
     let stdout = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_owned();
     if out.status.success() {
         Ok(stdout)
     } else {
-        Err(if stderr.is_empty() { format!("exit status {}", out.status) } else { stderr })
+        Err(helper::reason(out.status.code(), &out.stderr).unwrap_or_else(|| format!("exit status {}", out.status)))
     }
 }
 

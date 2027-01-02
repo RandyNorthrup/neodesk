@@ -21,11 +21,13 @@ mod frames;
 #[cfg(test)]
 mod gpu_test;
 pub mod handlers;
+mod held_pictures;
 mod hover;
 pub mod input_prefs;
 pub mod ipc;
 pub mod layout;
 mod menus;
+pub mod night_light;
 pub mod protocols;
 mod screens_off;
 pub mod smooth_scroll;
@@ -36,6 +38,8 @@ mod takeover;
 pub mod touch;
 pub mod virtual_keyboard;
 pub mod x11_active;
+pub mod x11_address;
+pub mod x11_server;
 pub mod x11_tray;
 pub mod xwayland;
 
@@ -98,6 +102,11 @@ pub(crate) fn log_line(msg: &str) {
     if !QUIET_STDIO.load(Ordering::Relaxed) {
         let _ = std::io::Write::write_all(&mut std::io::stderr(), format!("neodesk-comp: {msg}\n").as_bytes());
     }
+}
+
+/// A line for the journal, in a quiet session too: something the user would miss does not work.
+pub(crate) fn problem_line(msg: &str) {
+    let _ = std::io::Write::write_all(&mut std::io::stderr(), format!("neodesk-comp: {msg}\n").as_bytes());
 }
 
 /// Which display backend `neodesk-comp` runs on.

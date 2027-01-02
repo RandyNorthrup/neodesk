@@ -16,6 +16,7 @@ adaptive collapsible sidebars in Notes and App Store on compact/portrait layouts
 from __future__ import annotations
 
 import re
+import struct
 import subprocess
 from pathlib import Path
 
@@ -25,6 +26,7 @@ from tests import cargo_target
 from tests.ui import shell_driver
 from tests.ui.shell_driver import wait_for
 from tests.ui.shell_goldens import CONFIG
+from tests.ui.test_viewer_native import _make_png
 
 ROOT = Path(__file__).resolve().parents[2]
 BUILD_TIMEOUT_S = 1800
@@ -54,6 +56,10 @@ def responsive_apps_built() -> None:
             "-p",
             "neodesk-view",
             "-p",
+            "neodesk-player",
+            "-p",
+            "neodesk-compat",
+            "-p",
             "neodesk-shell",
             "--bin",
             "neodesk-calculator",
@@ -69,6 +75,10 @@ def responsive_apps_built() -> None:
             "neodesk-edit",
             "--bin",
             "neodesk-view",
+            "--bin",
+            "neodesk-player",
+            "--bin",
+            "neodesk-compat",
             "--bin",
             "neodesk-shell",
             "--example",
@@ -380,4 +390,68 @@ def test_camera_and_edit_fit_portrait_and_zoomed(
         assert wait_for(lambda: "Save" in _showing_buttons(shell)), f"edit never opened: {shell.output()[-1500:]}"
         btns = _showing_buttons(shell)
         _assert_inside_viewport(btns["Save"], logical_w, logical_h, "Edit Save")
+        _assert_no_gtk_complaints(shell)
+
+
+# A tile beside another window, a whole screen, a portrait one, a zoomed one: every app looks different in some of them.
+WINDOW_SIZES = ((1280, 800), (480, 900), (1400, 900), (640, 400), (950, 500), (400, 700), (1280, 800), (950, 500))
+
+
+def _windows_program() -> bytes:
+    """The headers of a 64-bit Windows program with a window; it has nothing to run."""
+    start = b"MZ".ljust(0x3C, b"\0") + struct.pack("<I", 0x40)
+    optional = struct.pack("<H", 0x20B).ljust(68, b"\0") + struct.pack("<H", 2)
+    return start + b"PE\0\0" + struct.pack("<HHIIIHH", 0x8664, 0, 0, 0, 0, 0xF0, 0x22) + optional.ljust(0xF0, b"\0")
+
+
+def _window_size(shell: shell_driver.Shell) -> tuple[int, int]:
+    """The size of the app's widest window, without its shadow; nothing while it has none."""
+    frames = [_extents(n)[2:] for n in _showing_nodes(shell) if n.get("role") in {"frame", "window", "dialog"}]
+    return max(frames, default=(0, 0))
+
+
+def _has_size(shell: shell_driver.Shell, size: tuple[int, int]) -> bool:
+    """Whether the app's window gets ``size``; asked until it does or the app ends."""
+    wait_for(lambda: _window_size(shell) == size or shell.process.poll() is not None)
+    return _window_size(shell) == size
+
+
+@pytest.mark.parametrize(
+    ("program", "words"),
+    [
+        ("neodesk-calculator", []),
+        ("neodesk-camera", ["--demo"]),
+        ("neodesk-compat", ["--vr-hub"]),
+        ("neodesk-compat", ["{home}/setup.exe"]),
+        ("neodesk-edit", []),
+        ("neodesk-notes", []),
+        ("neodesk-player", []),
+        ("neodesk-setup", []),
+        ("neodesk-store", []),
+        ("neodesk-store", ["--msstore-app"]),
+        ("neodesk-view", ["{home}/picture.png"]),
+    ],
+)
+def test_apps_live_through_every_window_size(tmp_path: Path, program: str, words: list[str]) -> None:
+    """An app opens in a small tile and follows its window through every shape and back, without one complaint."""
+    files = tmp_path / "files"
+    files.mkdir()
+    (files / "setup.exe").write_bytes(_windows_program())
+    (files / "picture.png").write_bytes(_make_png(640, 360, (40, 90, 160)))
+    with shell_driver.running(
+        tmp_path,
+        command=[str(cargo_target.debug() / program), *(word.format(home=files) for word in words)],
+        ready_line="\0never\0",
+        wait=False,
+        sway_config="output HEADLESS-1 resolution 950x500 scale 1\ndefault_border none\n",
+        extra_env={"XDG_DATA_DIRS": "/usr/share"},
+        # The installer's window gets Wine ready for its app, which takes longer than this test and outlives it.
+        programs={"wine": "#!/bin/sh\nexit 1\n", "wineboot": "#!/bin/sh\nexit 1\n"},
+    ) as shell:
+        assert _has_size(shell, (950, 500)), f"never opened: {shell.output()[-1500:]}"
+        for size in WINDOW_SIZES:
+            shell.resize_screen(*size)
+            followed = _has_size(shell, size)
+            assert shell.process.poll() is None, f"ended at {size}: {shell.output()[-1500:]}"
+            assert followed, f"{_window_size(shell)} in a tile of {size}: {shell.output()[-1500:]}"
         _assert_no_gtk_complaints(shell)

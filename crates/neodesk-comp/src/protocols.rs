@@ -520,27 +520,6 @@ pub fn identity_gamma_lut(target_len: usize) -> (Vec<u16>, Vec<u16>, Vec<u16>) {
     (ramp.clone(), ramp.clone(), ramp)
 }
 
-/// Compute a gentle warm overlay RGBA (`[r, g, b, a]`) approximating a Night Light LUT for display-only
-/// outputs (`DisplayLink` `evdi`, virtual CRTCs) whose DRM driver lacks hardware CRTC gamma LUT support.
-/// Returns `None` when the LUT is effectively neutral/identity.
-#[must_use]
-pub fn gamma_fallback_tint_rgba(lut: &[u16]) -> Option<[f32; 4]> {
-    if lut.len() < 6 || !lut.len().is_multiple_of(3) {
-        return None;
-    }
-    let n = lut.len() / 3;
-    let r_end = f32::from(lut[n - 1]) / f32::from(u16::MAX);
-    let g_end = f32::from(lut[2 * n - 1]) / f32::from(u16::MAX);
-    let b_end = f32::from(lut[3 * n - 1]) / f32::from(u16::MAX);
-    let warmth = (r_end - b_end).clamp(0.0, 1.0);
-    if warmth < 0.03 {
-        return None;
-    }
-    let alpha = (warmth * 0.28).clamp(0.04, 0.24);
-    let g_tint = (0.35 + 0.35 * g_end).clamp(0.35, 0.72);
-    Some([1.0, g_tint, 0.0, alpha])
-}
-
 fn find_output_by_wl(outputs: &[Output], wl: &WlOutput) -> Option<Output> {
     outputs.iter().find(|o| o.owns(wl)).cloned()
 }

@@ -16,6 +16,7 @@ use std::time::Duration;
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell as _};
+use neodesk_core::backdrop;
 use neodesk_core::biometric::{
     BiometricKind, BiometricStatus, T2_SEP_LOCKED_MESSAGE, TOUCHID_STATUS_PATH, classify_biometric_kind,
     greeter_biometric_prompt, greeter_empty_password_error, greeter_placeholder, read_dmi_vendor,
@@ -328,7 +329,7 @@ fn build_secondary_backdrop_window(
         .build();
     configure_layer_fullscreen(&win, Some(monitor), KeyboardMode::None, "neodesk-greeter-backdrop");
 
-    let overlay = build_backdrop(wallpaper);
+    let overlay = build_backdrop(wallpaper, Some(monitor));
     let scrim = gtk::Box::new(gtk::Orientation::Vertical, 0);
     scrim.add_css_class("greeter-scrim");
     scrim.set_hexpand(true);
@@ -473,7 +474,7 @@ impl GreeterWindow {
 
         let resolved_wallpaper =
             cfg.resolved_wallpaper().map_or_else(|| cfg.wallpaper.clone(), |p| p.to_string_lossy().into_owned());
-        let overlay = build_backdrop(&resolved_wallpaper);
+        let overlay = build_backdrop(&resolved_wallpaper, primary.as_ref());
         let scrim = gtk::Box::new(gtk::Orientation::Vertical, 0);
         scrim.add_css_class("greeter-scrim");
         scrim.set_hexpand(true);
@@ -901,27 +902,29 @@ fn guest_allows_empty_login(username: &str, has_pin: bool) -> bool {
     username == "guest" && !has_pin
 }
 
-fn build_backdrop(wallpaper: &str) -> gtk::Overlay {
+fn build_backdrop(wallpaper: &str, monitor: Option<&gdk::Monitor>) -> gtk::Overlay {
     let overlay = gtk::Overlay::new();
     let path = Path::new(wallpaper);
     if !wallpaper.is_empty() && path.is_file() {
-        let picture = gtk::Picture::for_filename(path);
         // NeoDesk's built-in Arc Burst Eclipse wallpapers sit on pure #000000 black, so Contain guarantees zero
         // emblem clipping across every screen shape (32:9 ultrawide through portrait) with seamless black margins.
-        if neodesk_core::theme::is_builtin_theme_wallpaper(path) {
-            picture.set_content_fit(gtk::ContentFit::Contain);
+        let fit = if neodesk_core::theme::is_builtin_theme_wallpaper(path) {
             overlay.add_css_class("greeter-builtin-backdrop");
+            gtk::ContentFit::Contain
         } else {
-            picture.set_content_fit(gtk::ContentFit::Cover);
-        }
+            gtk::ContentFit::Cover
+        };
+        let shown = backdrop::load(path, fit, monitor.map_or((0, 0), backdrop::screen_size));
+        let picture = gtk::Picture::builder().content_fit(fit).build();
+        picture.set_paintable(shown.map(backdrop::Image::into_texture).ok().as_ref());
         picture.set_hexpand(true);
         picture.set_vexpand(true);
         overlay.set_child(Some(&picture));
     } else {
-        let backdrop = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        backdrop.set_hexpand(true);
-        backdrop.set_vexpand(true);
-        overlay.set_child(Some(&backdrop));
+        let filler = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        filler.set_hexpand(true);
+        filler.set_vexpand(true);
+        overlay.set_child(Some(&filler));
     }
     overlay
 }

@@ -236,6 +236,11 @@ class NativePower:
         return dict(self._state().get("battery", {}))
 
     @property
+    def peripherals(self) -> list[tuple[str, str, int, bool]]:
+        """Name, kind, charge in percent and whether it charges, of each mouse, headset and so on."""
+        return [(name, kind, charge, charging) for name, kind, charge, charging in self._state().get("peripherals", [])]
+
+    @property
     def on_battery(self) -> bool | None:
         return self._state().get("on_battery")
 

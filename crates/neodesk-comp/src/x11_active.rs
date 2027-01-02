@@ -73,6 +73,12 @@ impl ActiveForX11 {
         Ok(Self { conn, stand_in, wanted })
     }
 
+    /// The connection, for other questions to this X server.
+    #[must_use]
+    pub fn connection(&self) -> Arc<RustConnection> {
+        Arc::clone(&self.conn)
+    }
+
     /// The keyboard is with `window`, or with no X11 window.
     pub fn set(&self, window: Option<&X11Surface>) {
         let wanted = window.map_or(self.stand_in, X11Surface::window_id);

@@ -10,12 +10,16 @@ Both ISOs are QEMU-verified to boot silently (zero GRUB, zero kernel/VT text fla
 
 | Edition | Size | Best For | Direct Download |
 |---|---:|---|---|
-| **Direct Online Live ISO** | **1.6 GiB** | Fast download directly from GitHub Releases (bootstraps the latest signed `[neodesk]` packages & gaming/console stack online) | [Latest Releases](https://github.com/RandyNorthrup/neodesk/releases/latest) |
-| **Full Offline Live ISO** | **4.2 GiB** | Air-gapped / 100% offline installs (all kernels, GPU drivers, Steam, Wine & emulators preloaded) | [`neodesk-os-0.2.0-x86_64.iso`](https://pub-892d3117c73547cd9810eb3cced6b052.r2.dev/releases/v0.2.0/neodesk-os-0.2.0-x86_64.iso) *(Cloudflare R2)* |
+| **Direct Online Live ISO** | **1.7 GiB** | Fast download directly from GitHub Releases (bootstraps the latest signed `[neodesk]` packages & gaming/console stack online) | [`neodesk-os-online-0.2.11-x86_64.iso`](https://github.com/RandyNorthrup/neodesk/releases/download/v0.2.11/neodesk-os-online-0.2.11-x86_64.iso) *(GitHub Releases; see also [Latest Releases](https://github.com/RandyNorthrup/neodesk/releases/latest))* |
+| **Full Offline Live ISO** | **5.3 GiB** | Air-gapped / 100% offline installs (all kernels, GPU drivers, Steam, Wine & emulators preloaded) | [`neodesk-os-0.2.11-x86_64.iso`](https://pub-892d3117c73547cd9810eb3cced6b052.r2.dev/releases/v0.2.11/neodesk-os-0.2.11-x86_64.iso) *(Cloudflare R2)* |
 
-Verify your download against [`SHA512SUMS`](https://github.com/RandyNorthrup/neodesk/releases/latest):
+Verify the Online ISO against GitHub Releases [`ISO-SHA512SUMS`](https://github.com/RandyNorthrup/neodesk/releases/download/v0.2.11/ISO-SHA512SUMS), or verify either ISO against Cloudflare R2 [`SHA512SUMS`](https://pub-892d3117c73547cd9810eb3cced6b052.r2.dev/releases/v0.2.11/SHA512SUMS):
 
 ```sh
+# Online ISO (GitHub Releases)
+sha512sum -c --ignore-missing ISO-SHA512SUMS
+
+# Full Offline ISO or both ISOs (Cloudflare R2)
 sha512sum -c --ignore-missing SHA512SUMS
 ```
 
@@ -23,8 +27,8 @@ Or build your own signed repository and either ISO locally:
 
 ```sh
 just repo
-just iso-online   # <2.0 GiB Direct Online Live ISO
-just iso          # 4.2 GiB Full Offline Live ISO
+just iso-online   # Direct Online Live ISO
+just iso          # Full Offline Live ISO
 ```
 
 Try the centered Sand frosted-glass installer safely without modifying disks via `neodesk-installer --demo`.

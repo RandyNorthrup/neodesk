@@ -2791,6 +2791,96 @@ DRILLS = [
         r"only_a_time_that_came_while_held_starts_again",
     ),
     Drill(
+        "comp-vblank-watchdog-keeps-dispatch-timer-free",
+        "steady vblank rendering keeps dispatch(None) and recovers a genuinely lost flip (#520)",
+        "crates/neodesk-comp/src/drm.rs",
+        "    if elapsed >= limit {",
+        "    if false && elapsed >= limit {",
+        (CARGO, "test", "-p", "neodesk-comp", "--locked", "--lib", "vblank_watchdog_ignores_healthy"),
+        r"vblank_watchdog_ignores_healthy_flips_and_recovers_a_lost_flip",
+    ),
+    Drill(
+        "comp-held-pictures-leave-a-program-a-buffer",
+        "a program without VSync has a buffer to draw in while a frame is on its way (#521)",
+        "crates/neodesk-comp/src/held_pictures.rs",
+        " && self.plain && self.taken != Some(frame)\n",
+        " && self.plain\n",
+        (CARGO, "test", "-p", "neodesk-comp", "--locked", "--lib", "held_pictures"),
+        r"no_picture_is_held_next_to_one_that_was_taken",
+    ),
+    Drill(
+        "comp-held-pictures-only-without-vsync",
+        "the pictures of a program that waits for the screen are never held (#521)",
+        "crates/neodesk-comp/src/held_pictures.rs",
+        "        self.pictures = 0;\n        self.steady = false;\n",
+        "",
+        (CARGO, "test", "-p", "neodesk-comp", "--locked", "--lib", "held_pictures"),
+        r"a_program_that_rested_starts_anew",
+    ),
+    Drill(
+        "comp-chosen-picture-is-kept-apart",
+        "the picture for the next frame is taken before the ones that came after it (#521)",
+        "crates/neodesk-comp/src/held_pictures.rs",
+        "            buffer: attributes.buffer.take(),\n",
+        "            buffer: None,\n",
+        (CARGO, "test", "-p", "neodesk-comp", "--locked", "--lib", "held_pictures"),
+        r"the_chosen_picture_is_taken_before_the_ones_that_came_after_it",
+    ),
+    Drill(
+        "comp-replaced-picture-leaves-its-damage",
+        "where a picture changed that is never shown, the next one is drawn as well (#521)",
+        "crates/neodesk-comp/src/held_pictures.rs",
+        "        newest.damage.append(&mut self.damage);\n",
+        "        self.damage.clear();\n",
+        (CARGO, "test", "-p", "neodesk-comp", "--locked", "--lib", "held_pictures"),
+        r"what_the_chosen_picture_changed_is_drawn_with_the_one_that_replaces_it",
+    ),
+    Drill(
+        "backdrop-no-larger-than-it-is-shown",
+        "a wallpaper takes no more graphics memory than the screen needs (#523)",
+        "crates/neodesk-core/src/backdrop.rs",
+        "    Ok(Image::Pixels(smaller(&pixels, shown).unwrap_or(pixels)))\n",
+        "    Ok(Image::Pixels(smaller(&pixels, shown).filter(|_| false).unwrap_or(pixels)))\n",
+        (CARGO, "test", "-p", "neodesk-core", "--locked", "--features", "gtk", "--lib", "backdrop"),
+        r"an_image_file_is_loaded_no_larger_than_it_is_shown",
+    ),
+    Drill(
+        "backdrop-counts-pixels-by-their-part",
+        "a smaller wallpaper is the mean of what each pixel covers, so that fine lines stay (#523)",
+        "crates/neodesk-core/src/backdrop.rs",
+        "(end.min((at + 1) * to) - start.max(at * to)) as f32 / from as f32;",
+        "(end.min((at + 1) * to) - start.max(at * to)).min(1) as f32 * to as f32 / from as f32;",
+        (CARGO, "test", "-p", "neodesk-core", "--locked", "--features", "gtk", "--lib", "backdrop"),
+        r"a_smaller_image_has_the_means_of_what_it_covers",
+    ),
+    Drill(
+        "comp-fullscreen-enables-primary-plane-scanout",
+        "unobstructed fullscreen windows enable ALLOW_PRIMARY_PLANE_SCANOUT_ANY for direct scanout (#521)",
+        "crates/neodesk-comp/src/drm.rs",
+        "        FrameFlags::DEFAULT.union(FrameFlags::ALLOW_PRIMARY_PLANE_SCANOUT_ANY)",
+        "        FrameFlags::DEFAULT",
+        (CARGO, "test", "-p", "neodesk-comp", "--locked", "--lib", "drm_frame_flags_allow_any_scanout"),
+        r"drm_frame_flags_allow_any_scanout_for_fullscreen_but_never_display_only_or_sw_gamma",
+    ),
+    Drill(
+        "comp-night-light-has-the-colors-of-a-table",
+        "without a color table Night Light multiplies the picture, so that black stays black (#542)",
+        "crates/neodesk-comp/src/night_light.rs",
+        "gl.BlendFunc(ffi::DST_COLOR, ffi::ZERO)",
+        "gl.BlendFunc(ffi::ONE, ffi::ONE_MINUS_SRC_COLOR)",
+        (CARGO, "test", "-p", "neodesk-comp", "--locked", "--lib", "night_light::tests"),
+        r"every_color_is_as_with_a_color_table",
+    ),
+    Drill(
+        "comp-night-light-draws-only-what-changed",
+        "Night Light without a color table doesn't draw the whole screen again for every frame (#542)",
+        "crates/neodesk-comp/src/night_light.rs",
+        "TintElement { id: self.id.clone(), ",
+        "TintElement { id: Id::new(), ",
+        (CARGO, "test", "-p", "neodesk-comp", "--locked", "--lib", "night_light::tests"),
+        r"only_what_changed_is_drawn_again",
+    ),
+    Drill(
         "comp-a-press-only-lights-the-screens",
         "the press that lights the screens reaches no app",
         "crates/neodesk-comp/src/screens_off.rs",
@@ -3137,6 +3227,15 @@ DRILLS = [
         "    let shown = percent;",
         (CARGO, "test", "-p", "neodesk-bar", "--locked", "--lib", "flyouts::sound::tests"),
         r"muted_slider_snaps_to_zero_and_keeps_prior_level",
+    ),
+    Drill(
+        "bar-battery-of-a-silent-device",
+        "the battery stays in the bar while one of UPower's devices doesn't answer (#550)",
+        "crates/neodesk-bar/src/power.rs",
+        "        if !self.every_device_answered()\n",
+        "        if !self.upower_scanned.get()\n",
+        (CARGO, "test", "-p", "neodesk-bar", "--locked", "--lib", "power::tests"),
+        r"until_every_device_has_answered_the_kernel_says_how_full_the_battery_is",
     ),
     Drill(
         "bar-battery-session-actions",
@@ -3994,6 +4093,26 @@ DRILLS = [
         r"osk_start_position_pre_map_setup_and_fast_path_avoid_post_open_movement",
     ),
     Drill(
+        "window-size-between-styles",
+        "apps change their look for a new window size at the start of a frame, never while GTK lays the window out",
+        "crates/neodesk-core/src/window_size.rs",
+        "            window.add_tick_callback(move |window, _| {\n"
+        "                waiting.set(false);\n"
+        "                let size = size_of(window);\n"
+        "                if told.replace(size) != size {\n"
+        "                    adapt(size.0, size.1);\n"
+        "                }\n"
+        "                glib::ControlFlow::Break\n"
+        "            });",
+        "            waiting.set(false);\n"
+        "            let size = size_of(&window);\n"
+        "            if told.replace(size) != size {\n"
+        "                adapt(size.0, size.1);\n"
+        "            }",
+        _pytest("tests/ui/test_responsive_apps.py", "-k", "every_window_size and camera"),
+        r"Trying to measure GtkLabel",
+    ),
+    Drill(
         "keyboard-responsive-form-factor",
         "On-Screen Keyboard adapts layout form factor between Landscape, Portrait, and PortraitTall by live dimensions",
         "crates/neodesk-shell/src/keyboard/layout.rs",
@@ -4068,6 +4187,69 @@ DRILLS = [
         "            let _ = states.cached_state.get::<XWaylandShellCachedState>().pending().serial;\n",
         (CARGO, "test", "-p", "neodesk-comp", "--locked", "--test", "headless_compositor"),
         r"x11_windows_take_no_more_memory_while_they_draw",
+    ),
+    Drill(
+        "neodesk-comp-xwayland-waits-for-a-program",
+        "Xwayland does not run before an X11 program needs it (#514)",
+        "crates/neodesk-comp/src/x11_server.rs",
+        "    comp.x11.address = Some(address);\n",
+        "    comp.x11.address = Some(address);\n    start(comp);\n",
+        (CARGO, "test", "-p", "neodesk-comp", "--locked", "--test", "x11_server"),
+        r"the_server_runs_only_while_a_program_needs_it",
+    ),
+    Drill(
+        "neodesk-comp-unused-xwayland-ends",
+        "Xwayland ends after the last X11 program has left (#514)",
+        "crates/neodesk-comp/src/x11_server.rs",
+        "                Ok(false) => alone += 1,\n",
+        "                Ok(false) => alone = 0,\n",
+        (CARGO, "test", "-p", "neodesk-comp", "--locked", "--test", "x11_server"),
+        r"the_server_runs_only_while_a_program_needs_it",
+    ),
+    Drill(
+        "neodesk-comp-x11-after-a-crash",
+        "X11 programs start again after Xwayland crashed (#488)",
+        "crates/neodesk-comp/src/x11_server.rs",
+        "        let _ = comp.loop_handle.enable(token);\n",
+        "        let _ = token;\n",
+        (CARGO, "test", "-p", "neodesk-comp", "--locked", "--test", "x11_server"),
+        r"programs_start_again_after_a_crash_of_the_server",
+    ),
+    Drill(
+        "neodesk-comp-every-x-server-has-a-tray",
+        "the tray icons of X11 programs have a place in each run of Xwayland (#474, #514)",
+        "crates/neodesk-comp/src/x11_server.rs",
+        "            comp.x11_tray = Some(tray);\n",
+        "            drop(tray);\n",
+        (CARGO, "test", "-p", "neodesk-comp", "--locked", "--test", "x11_server"),
+        r"programs_start_again_after_a_crash_of_the_server",
+    ),
+    Drill(
+        "neodesk-comp-x11-in-a-new-container",
+        "X11 programs find the session where no X server has run yet (#514)",
+        "crates/neodesk-comp/src/x11_address.rs",
+        "    match fs::create_dir(&sockets) {\n",
+        "    match fs::metadata(&sockets).map(drop) {\n",
+        (CARGO, "test", "-p", "neodesk-comp", "--locked", "--lib", "x11_address"),
+        r"a_new_container_gets_a_folder_for_everybodys_sockets",
+    ),
+    Drill(
+        "neodesk-comp-x11-sockets-are-safe-from-others",
+        "no other user can put an X11 socket of their own in our place (#514)",
+        "crates/neodesk-comp/src/x11_address.rs",
+        " && only_own_files {\n",
+        " && (only_own_files || true) {\n",
+        (CARGO, "test", "-p", "neodesk-comp", "--locked", "--lib", "x11_address"),
+        r"a_folder_where_others_can_replace_the_socket_is_refused",
+    ),
+    Drill(
+        "neodesk-comp-no-x11-program-waits-in-vain",
+        "a program hears that Xwayland can't start instead of waiting for it (#488)",
+        "crates/neodesk-comp/src/x11_server.rs",
+        "        // They would only start it again, and it would fail again.\n        address.refuse_waiting();\n",
+        "        let _ = address;\n",
+        (CARGO, "test", "-p", "neodesk-comp", "--locked", "--test", "x11_server"),
+        r"a_server_that_fails_keeps_nobody_waiting",
     ),
     Drill(
         "neodesk-comp-dialogs-beside-each-other",
@@ -4655,6 +4837,15 @@ DRILLS = [
         r"luks2_command_enforces_cnsa2_aes256_xts_sha512_argon2id",
     ),
     Drill(
+        "installer-no-nvidia-driver-without-a-card",
+        "a PC without an NVIDIA card isn't left with a driver that every app opens at its start (#525)",
+        "crates/neodesk-installer/src/live.rs",
+        '        None => ("-Rns", installed_driver_packages(installed)),',
+        '        None => ("-Rns", Vec::new()),',
+        (CARGO, "test", "-p", "neodesk-installer", "--locked", "--lib", "live::tests"),
+        r"a_pc_without_an_nvidia_card_keeps_none_of_its_drivers",
+    ),
+    Drill(
         "installer-live-guard-refuses-host",
         "neodesk-installer refuses bare-metal disk writes outside a live ISO or without root privileges",
         "crates/neodesk-installer/src/live.rs",
@@ -4662,6 +4853,24 @@ DRILLS = [
         "    if false && !live_markers.iter().any(|p| p.exists()) {",
         (CARGO, "test", "-p", "neodesk-installer", "--locked", "--lib", "live::tests"),
         r"live_iso_guard_refuses_host_machine_and_non_root",
+    ),
+    Drill(
+        "compat-a-new-app-never-starts-another-one",
+        "An older shortcut on the desktop is never taken for the app that was just installed",
+        "crates/neodesk-compat-core/src/prefix.rs",
+        "        if shared && !arrived_since(&lnk_path, since) {",
+        "        if false && shared && !arrived_since(&lnk_path, since) {",
+        (CARGO, "test", "-p", "neodesk-compat-core", "--locked", "--lib", "shortcuts_of_other_apps"),
+        r"shortcuts_of_other_apps_on_the_desktop_are_never_taken_for_the_new_app",
+    ),
+    Drill(
+        "compat-a-store-app-starts-what-its-package-names",
+        "An app from the Microsoft Store starts the program that its package names, not one with a fitting name",
+        "crates/neodesk-compat/src/pkgmgr.rs",
+        "    let primary = named_by_package\n        .or_else(",
+        "    let _ = named_by_package;\n    let primary = None\n        .or_else(",
+        (CARGO, "test", "-p", "neodesk-compat", "--locked", "--lib", "old_shortcut_tests"),
+        r"a_store_app_starts_the_program_that_its_package_names",
     ),
     Drill(
         "bench-os-enforces-budgets",
@@ -4689,6 +4898,360 @@ DRILLS = [
         '"',
         (CARGO, "test", "-p", "neodesk-core", "--locked", "--lib", "theme::render::neodesk_css::tests"),
         r"tooltips_use_top_level_theme_rules_and_meet_aa_contrast_in_every_theme",
+    ),
+    Drill(
+        "rom-disc-content-beats-folder-hint",
+        "deep disc-image magic beats parent folder hints when identifying optical ROMs (#524)",
+        "crates/neodesk-compat-core/src/rom.rs",
+        "        if let Some(sys) = deep_xbox {\n            return Some((sys, None));\n        }\n",
+        "        let _ = deep_xbox;\n",
+        (
+            CARGO,
+            "test",
+            "-p",
+            "neodesk-compat-core",
+            "--locked",
+            "--lib",
+            "rom::tests::path_hints_require_whole_words_prefer_closest_folder_and_yield_to_disc_content",
+        ),
+        r"path_hints_require_whole_words_prefer_closest_folder_and_yield_to_disc_content",
+    ),
+    Drill(
+        "rom-path-hint-closest-folder-first",
+        "ROM folder path hints prefer the closest folder to the file over ancestor folders (#524)",
+        "crates/neodesk-compat-core/src/rom.rs",
+        "    for component in path.parent()?.components().rev() {",
+        "    for component in path.parent()?.components() {",
+        (
+            CARGO,
+            "test",
+            "-p",
+            "neodesk-compat-core",
+            "--locked",
+            "--lib",
+            "rom::tests::path_hints_require_whole_words_prefer_closest_folder_and_yield_to_disc_content",
+        ),
+        r"path_hints_require_whole_words_prefer_closest_folder_and_yield_to_disc_content",
+    ),
+    Drill(
+        "rom-path-hint-whole-words-only",
+        "ROM folder path hints match whole words instead of substrings inside usernames or temp dirs (#524)",
+        "crates/neodesk-compat-core/src/rom.rs",
+        "    !phrase.is_empty() && words.windows(phrase.len()).any(|win| win.iter().zip(phrase).all(|(w, p)| w == p))",
+        (
+            "    !phrase.is_empty() && words.windows(phrase.len())"
+            ".any(|win| win.iter().zip(phrase).all(|(w, p)| w.contains(p)))"
+        ),
+        (
+            CARGO,
+            "test",
+            "-p",
+            "neodesk-compat-core",
+            "--locked",
+            "--lib",
+            "rom::tests::path_hints_require_whole_words_prefer_closest_folder_and_yield_to_disc_content",
+        ),
+        r"path_hints_require_whole_words_prefer_closest_folder_and_yield_to_disc_content",
+    ),
+    Drill(
+        "compat-choco-gui-shortcut-beats-cli-command",
+        "a GUI Start Menu shortcut (7zFM, Git GUI, Python IDLE) beats a CLI command binary for the launcher (#515)",
+        "crates/neodesk-compat/src/pkgmgr.rs",
+        "    let active_pool: Vec<(&DiscoveredCandidate, Option<&pe::PeInfo>)> = if gui_shortcuts.is_empty() {\n"
+        "        inspected.iter().map(|(c, i)| (*c, i.as_ref())).collect()\n"
+        "    } else {\n"
+        "        gui_shortcuts\n"
+        "    };",
+        "    let _ = &gui_shortcuts;\n"
+        "    let active_pool: Vec<(&DiscoveredCandidate, Option<&pe::PeInfo>)> =\n"
+        "        inspected.iter().map(|(c, i)| (*c, i.as_ref())).collect();",
+        (
+            CARGO,
+            "test",
+            "-p",
+            "neodesk-compat",
+            "--locked",
+            "--lib",
+            "pkgmgr::primary_launcher_selection_tests",
+        ),
+        r"git_selects_gui_shortcut_and_keeps_git_cli_shim",
+    ),
+    Drill(
+        "compat-shortcut-prefers-plain-entry-and-keeps-args",
+        "Start Menu shortcut discovery prefers the plain shortcut (VLC) and keeps quoted args (Python IDLE) (#515)",
+        "crates/neodesk-compat-core/src/prefix.rs",
+        "                if key < occupied.get().0 {\n"
+        "                    occupied.insert((key, candidate));\n"
+        "                }",
+        "                let _ = (&key, candidate);",
+        (
+            CARGO,
+            "test",
+            "-p",
+            "neodesk-compat-core",
+            "--locked",
+            "--lib",
+            "prefix::tests::shortcut_discovery_prefers_plain_shortcut_and_preserves_quoted_args",
+        ),
+        r"shortcut_discovery_prefers_plain_shortcut_and_preserves_quoted_args",
+    ),
+    Drill(
+        "compat-windows-args-keep-apostrophes",
+        "split_windows_args follows Windows double-quote rules and keeps apostrophes literal (#515)",
+        "crates/neodesk-compat-core/src/pkgmgr.rs",
+        "            '\"' => {",
+        "            '\"' | '\\'' => {",
+        (
+            CARGO,
+            "test",
+            "-p",
+            "neodesk-compat-core",
+            "--locked",
+            "--lib",
+            "pkgmgr::tests::splits_windows_args_preserving_quotes",
+        ),
+        r"splits_windows_args_preserving_quotes",
+    ),
+    Drill(
+        "compat-command-alias-uses-console-not-gui",
+        "declared CLI command aliases (e.g. python3) fall back to the console binary, not the GUI launcher (#515)",
+        "crates/neodesk-compat/src/pkgmgr.rs",
+        "                .or_else(|| cli_fallback.clone())\n"
+        "                .unwrap_or_else(|| primary_exe.to_path_buf());",
+        "                .unwrap_or_else(|| {\n"
+        "                    let _ = &cli_fallback;\n"
+        "                    primary_exe.to_path_buf()\n"
+        "                });",
+        (
+            CARGO,
+            "test",
+            "-p",
+            "neodesk-compat",
+            "--locked",
+            "--lib",
+            "pkgmgr::primary_launcher_selection_tests",
+        ),
+        r"declared_command_aliases_resolve_to_console_binary_not_gui_launcher",
+    ),
+    Drill(
+        "public-download-links-match-version",
+        "README and install docs ISO download and checksum links stay in sync with Cargo.toml version (#498)",
+        "README.md",
+        "/neodesk-os-online-",
+        "/neodesk-os-online-0.2.0-",
+        _pytest("tests/unit/test_public_claims.py", "-k", "test_download_links_and_checksums_match_current_version"),
+        r"FAILED .*test_download_links_and_checksums_match_current_version",
+    ),
+    Drill(
+        "msstore-paid-app-refuses-install",
+        "install_msstore_product refuses paid and subscription Store-billed (9*) products (#503)",
+        "crates/neodesk-compat/src/msstore.rs",
+        "ensure_product_is_free_for_install(product_id: &str, pricing: &MsStorePricing) -> Result<(), String> {\n"
+        "    if is_publisher_managed_desktop_product(product_id) || pricing.is_free {",
+        "ensure_product_is_free_for_install(product_id: &str, pricing: &MsStorePricing) -> Result<(), String> {\n"
+        "    let _ = (product_id, pricing);\n"
+        "    if true {",
+        (
+            CARGO,
+            "test",
+            "-p",
+            "neodesk-compat",
+            "--locked",
+            "--lib",
+            "msstore::tests::refuses_recorded_paid_store_products_and_accepts_free_win32_and_msix",
+        ),
+        r"refuses_recorded_paid_store_products_and_accepts_free_win32_and_msix",
+    ),
+    Drill(
+        "msstore-paid-app-shows-buy-on-website",
+        "Microsoft Store window shows Buy on Microsoft's website for Store-billed paid apps (#503)",
+        "crates/neodesk-store/src/msstore_app.rs",
+        "    if msstore::requires_store_purchase(card) {\n"
+        "        let url = msstore::msstore_web_url(&card.product_id);",
+        "    if false && msstore::requires_store_purchase(card) {\n"
+        "        let url = msstore::msstore_web_url(&card.product_id);",
+        (
+            CARGO,
+            "test",
+            "-p",
+            "neodesk-store",
+            "--locked",
+            "--bin",
+            "neodesk-store",
+            "msstore_app::tests::paid_product_shows_buy_on_microsoft_website_and_ownership_note",
+        ),
+        r"paid_product_shows_buy_on_microsoft_website_and_ownership_note",
+    ),
+    Drill(
+        "compat-installer-rejects-failed-msiexec-exit-code",
+        "failed msiexec / installer exit codes (such as 1603 -> POSIX 67) are rejected instead of swallowed (#539)",
+        "crates/neodesk-compat/src/pkgmgr.rs",
+        "fn is_valid_installer_exit_code(exit_code: i32, accepted: &[i32]) -> bool {\n"
+        "    let valid = if accepted.is_empty() { &[0, 3010, 1641][..] } else { accepted };",
+        "fn is_valid_installer_exit_code(exit_code: i32, accepted: &[i32]) -> bool {\n"
+        "    let _ = (exit_code, accepted);\n"
+        "    if true {\n"
+        "        return true;\n"
+        "    }\n"
+        "    let valid = if accepted.is_empty() { &[0, 3010, 1641][..] } else { accepted };",
+        (
+            CARGO,
+            "test",
+            "-p",
+            "neodesk-compat",
+            "--locked",
+            "--lib",
+            "pkgmgr::primary_launcher_selection_tests::valid_installer_exit_code_handles_wine_8bit_truncation_and_rejects_msi_failure",
+        ),
+        r"valid_installer_exit_code_handles_wine_8bit_truncation_and_rejects_msi_failure",
+    ),
+    Drill(
+        "compat-nodejs-sibling-cmd-shims-and-failed-upgrade-keeps-existing",
+        "failed upgrades never uninstall existing apps and console packages keep sibling .cmd shims (#539)",
+        "crates/neodesk-compat/src/pkgmgr.rs",
+        "fn cleanup_failed_install_if_new(dirs: &XdgDirs, app_id: &str, existed_before: bool) {\n"
+        "    if !existed_before {",
+        "fn cleanup_failed_install_if_new(dirs: &XdgDirs, app_id: &str, existed_before: bool) {\n"
+        "    let _ = existed_before;\n"
+        "    if true {",
+        (
+            CARGO,
+            "test",
+            "-p",
+            "neodesk-compat",
+            "--locked",
+            "--lib",
+            "pkgmgr::primary_launcher_selection_tests::failed_install_preserves_previously_installed_package_and_cleans_up_fresh_install",
+        ),
+        r"failed_install_preserves_previously_installed_package_and_cleans_up_fresh_install",
+    ),
+    Drill(
+        "compat-uninstall-waits-for-who-writes",
+        "an app is not removed while something writes into its folder (#545)",
+        "crates/neodesk-compat-core/src/prefix.rs",
+        ("    folder.lock()?;\n"),
+        "",
+        (
+            CARGO,
+            "test",
+            "-p",
+            "neodesk-compat-core",
+            "--locked",
+            "--lib",
+            "prefix::tests::an_app_is_removed_as_a_whole_also_while_something_writes_to_it",
+        ),
+        r"an_app_is_removed_as_a_whole_also_while_something_writes_to_it",
+    ),
+    Drill(
+        "compat-removed-app-gets-no-types",
+        "the types of an app that is just removed are not written (#545)",
+        "crates/neodesk-compat/src/open_files.rs",
+        "    let _lock = lock_app(&prefix).map_err(unknown)?;",
+        "",
+        (
+            CARGO,
+            "test",
+            "-p",
+            "neodesk-compat",
+            "--locked",
+            "--lib",
+            "open_files::tests::an_app_that_is_just_removed_gets_no_types",
+        ),
+        r"an_app_that_is_just_removed_gets_no_types",
+    ),
+    Drill(
+        "compat-installer-has-time-while-it-works",
+        "an installer is only stopped when it does nothing, however long it takes (#539)",
+        "crates/neodesk-compat/src/pkgmgr.rs",
+        ("            if has_worked(&work, &now) {\n"),
+        ("            if work.is_empty() && has_worked(&work, &now) {\n"),
+        (
+            CARGO,
+            "test",
+            "-p",
+            "neodesk-compat",
+            "--locked",
+            "--lib",
+            "pkgmgr::primary_launcher_selection_tests::an_installer_may_take_as_long_as_it_works",
+        ),
+        r"an_installer_may_take_as_long_as_it_works",
+    ),
+    Drill(
+        "compat-choco-needed-version",
+        "a package that another one needs is installed in the version that is asked for (#539)",
+        "crates/neodesk-compat/src/pkgmgr.rs",
+        ".filter(|lowest| !lowest.is_empty() && !is_open)",
+        ".filter(|lowest| !lowest.is_empty() && is_open)",
+        (
+            CARGO,
+            "test",
+            "-p",
+            "neodesk-compat",
+            "--locked",
+            "--lib",
+            "pkgmgr::primary_launcher_selection_tests::a_needed_package_gets_the_version_that_is_asked_for",
+        ),
+        r"a_needed_package_gets_the_version_that_is_asked_for",
+    ),
+    Drill(
+        "compat-choco-scripts-see-windows",
+        "install scripts of Chocolatey packages find the registry, files and folders as on Windows (#539)",
+        "data/os/powershell/neodesk-choco-helpers.psm1",
+        ("        @('System.Environment', [NeoDesk.Windows.Environment]),\n"),
+        "",
+        (
+            CARGO,
+            "test",
+            "-p",
+            "neodesk-compat",
+            "--locked",
+            "--lib",
+            "pkgmgr::primary_launcher_selection_tests::scripts_of_chocolatey_packages_find_what_they_find_on_windows",
+        ),
+        r"scripts_of_chocolatey_packages_find_what_they_find_on_windows",
+    ),
+    Drill(
+        "msstore-get-updates-checks-real-updates",
+        "Microsoft Store Get updates button checks for real Store updates instead of only reloading (#504)",
+        "crates/neodesk-store/src/msstore_app.rs",
+        "        refresh_btn.connect_clicked(move |_| {\n"
+        "            if let Some(win) = weak_r.upgrade() {\n"
+        "                win.check_updates_async();\n"
+        "            }\n"
+        "        });",
+        "        refresh_btn.connect_clicked(move |_| {\n"
+        "            if let Some(win) = weak_r.upgrade() {\n"
+        "                win.refresh_async();\n"
+        "            }\n"
+        "        });",
+        _pytest("tests/ui/test_msstore_updates.py", "-k", "test_library_get_updates_invokes_compat"),
+        r"FAILED .*test_library_get_updates_invokes_compat",
+    ),
+    Drill(
+        "winget-upgrade-covers-msstore-apps",
+        "winget upgrade and --all route msstore-* packages to Microsoft Store update checks instead of failing (#504)",
+        "crates/neodesk-compat/src/pkgmgr.rs",
+        "fn classify_winget_upgrade_source(pkg_id: &str) -> WingetUpgradeSource {\n"
+        "    if let Some(pid) = crate::msstore::extract_msstore_product_id(pkg_id) {\n"
+        "        WingetUpgradeSource::MicrosoftStore(pid)\n"
+        "    } else {\n"
+        "        WingetUpgradeSource::WingetCatalog\n"
+        "    }\n"
+        "}",
+        "fn classify_winget_upgrade_source(pkg_id: &str) -> WingetUpgradeSource {\n"
+        "    let _ = pkg_id;\n"
+        "    WingetUpgradeSource::WingetCatalog\n"
+        "}",
+        (
+            CARGO,
+            "test",
+            "-p",
+            "neodesk-compat",
+            "--locked",
+            "--lib",
+            "pkgmgr::primary_launcher_selection_tests::winget_upgrade_routes_msstore_packages_and_matches_product_ids",
+        ),
+        r"winget_upgrade_routes_msstore_packages_and_matches_product_ids",
     ),
 ]
 

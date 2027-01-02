@@ -5,13 +5,14 @@
 //! cached artwork/logos), Microsoft Account sign-in status, and Google Play installed app discovery
 //! for **App Store** and the **Microsoft Store** window (`#121`, `#136`).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use neodesk_compat_core::pkgmgr::{PackageLedger, PkgSource, package_ledger_path};
 use neodesk_compat_core::prefix::{load_manifest, prefix_dir, sanitize_app_id};
-use neodesk_core::paths;
+use neodesk_core::{paths, process};
 use serde_json::Value;
 
 use crate::catalog::{AppEntry, PackageSource};
@@ -405,6 +406,60 @@ pub fn valid_msstore_id(id: &str) -> bool {
     (8..=24).contains(&t.len()) && t.bytes().all(|b| b.is_ascii_alphanumeric())
 }
 
+/// Canonical Microsoft Store web product page URL (`https://apps.microsoft.com/detail/<ID>`).
+#[must_use]
+pub fn msstore_web_url(product_id: &str) -> String {
+    format!("https://apps.microsoft.com/detail/{}", product_id.trim().to_ascii_uppercase())
+}
+
+/// Return `true` for desktop (`XP*`) listings provided, updated, and billed directly by their
+/// publisher rather than by the Microsoft Store (`#503`).
+#[must_use]
+pub fn is_publisher_managed_desktop_product(product_id: &str) -> bool {
+    product_id.trim().to_ascii_uppercase().starts_with("XP")
+}
+
+/// Return `true` when the Microsoft Store itself sells the product (non-free `9*` products,
+/// including priced apps and Game Pass `"Included"` titles). Publisher-managed `XP*` desktop apps
+/// are always directly installable like in the real Windows 11 Microsoft Store.
+#[must_use]
+pub fn requires_store_purchase(card: &StoreProductCard) -> bool {
+    !card.is_free && !is_publisher_managed_desktop_product(&card.product_id)
+}
+
+/// Publisher-managed notice shown beneath the **Install** button on `XP*` detail pages, matching
+/// the Windows 11 Microsoft Store.
+#[must_use]
+pub fn publisher_managed_note(card: &StoreProductCard) -> Option<String> {
+    if !is_publisher_managed_desktop_product(&card.product_id) {
+        return None;
+    }
+    let publisher = card.publisher.trim();
+    if publisher.is_empty() {
+        Some("The publisher provides, updates, and manages install location".to_owned())
+    } else {
+        Some(format!("{publisher} provides, updates, and manages install location"))
+    }
+}
+
+/// Return `true` only when Microsoft Store pricing fields positively confirm a free download.
+///
+/// Paid Win32 (`XP*`) listings report `"DisplayPrice": "Paid"` with `"Price": 0.0`, and subscription
+/// titles report `"DisplayPrice": "Included"` with `"Price": 0.0`, so numeric `0.0` alone must never
+/// override a non-free display price label.
+#[must_use]
+pub fn is_store_price_free(display_price: &str, price: Option<f64>) -> bool {
+    if price.is_some_and(|p| !p.is_finite() || p > 0.0) {
+        return false;
+    }
+    let trimmed = display_price.trim();
+    if trimmed.is_empty() {
+        price == Some(0.0)
+    } else {
+        trimmed.eq_ignore_ascii_case("Free") || trimmed.eq_ignore_ascii_case("Free+")
+    }
+}
+
 /// Canonical NeoDesk `app_id` for a Microsoft Store product.
 #[must_use]
 pub fn msstore_app_id(product_id: &str) -> String {
@@ -708,7 +763,7 @@ pub fn parse_reco_chart(val: &Value) -> Vec<StoreProductCard> {
         } else {
             raw_price.to_owned()
         };
-        let is_free = display_price.eq_ignore_ascii_case("Free") || price_num == Some(0.0);
+        let is_free = is_store_price_free(&display_price, price_num);
         let (average_rating, rating_count_label) = parse_rating_pair(
             item.get("averageRating").and_then(Value::as_f64),
             None,
@@ -793,7 +848,7 @@ pub fn parse_v9_search(val: &Value, default_game: bool) -> Vec<StoreProductCard>
         } else {
             raw_price.to_owned()
         };
-        let is_free = display_price.eq_ignore_ascii_case("Free") || price_num == Some(0.0);
+        let is_free = is_store_price_free(&display_price, price_num);
         let count_str = item.get("RatingsCount").and_then(Value::as_str);
         let count_num = item.get("RatingsCount").and_then(Value::as_u64);
         let (average_rating, rating_count_label) =
@@ -857,8 +912,14 @@ pub fn parse_v9_product_detail(val: &Value, product_id: &str) -> Option<StorePro
         .unwrap_or(if is_game { "Games" } else { "Apps" })
         .trim()
         .to_owned();
-    let display_price = p.get("DisplayPrice").and_then(Value::as_str).unwrap_or("Free").trim().to_owned();
-    let is_free = display_price.eq_ignore_ascii_case("Free") || p.get("Price").and_then(Value::as_f64) == Some(0.0);
+    let raw_price = p.get("DisplayPrice").and_then(Value::as_str).unwrap_or("").trim();
+    let price_num = p.get("Price").and_then(Value::as_f64);
+    let display_price = if raw_price.is_empty() {
+        if price_num == Some(0.0) { "Free".to_owned() } else { String::new() }
+    } else {
+        raw_price.to_owned()
+    };
+    let is_free = is_store_price_free(&display_price, price_num);
     let rating_count = p.get("RatingCount").and_then(Value::as_u64).unwrap_or(0);
     let (average_rating, rating_count_label) =
         parse_rating_pair(p.get("AverageRating").and_then(Value::as_f64), Some(rating_count), None);
@@ -1194,6 +1255,17 @@ pub fn search_live(query: &str) -> Vec<AppEntry> {
 #[must_use]
 pub fn list_installed_msstore() -> Vec<AppEntry> {
     let Ok(dirs) = paths::resolve() else { return Vec::new() };
+    let ledger_versions: HashMap<String, String> =
+        PackageLedger::load(&package_ledger_path(&dirs)).ok().map_or_default(|ledger| {
+            ledger
+                .list(Some(PkgSource::Winget))
+                .into_iter()
+                .filter_map(|p| {
+                    let pid = p.id.to_ascii_lowercase().strip_prefix("msstore-")?.to_ascii_uppercase();
+                    if p.version.trim().is_empty() { None } else { Some((pid, p.version.clone())) }
+                })
+                .collect()
+        });
     let prefixes_dir = dirs.data_home.join("neodesk/compat/windows");
     let Ok(read) = fs::read_dir(prefixes_dir) else { return Vec::new() };
     let mut out = Vec::new();
@@ -1209,12 +1281,13 @@ pub fn list_installed_msstore() -> Vec<AppEntry> {
                 .find(|a| a.product_id.eq_ignore_ascii_case(&pid))
                 .map_or_else(|| "org.neodesk.MicrosoftStore".to_owned(), |a| a.icon.to_owned())
         });
+        let version = ledger_versions.get(&pid).cloned().unwrap_or_else(|| "Installed".to_owned());
         out.push(AppEntry {
             package: pid,
             title: manifest.name,
             summary: "Installed from Microsoft Store".to_owned(),
             repo: "microsoft-store".to_owned(),
-            version: "Installed".to_owned(),
+            version,
             source: PackageSource::MicrosoftStore,
             installed: true,
             system: false,
@@ -1223,6 +1296,80 @@ pub fn list_installed_msstore() -> Vec<AppEntry> {
     }
     out.sort_by_key(|e| e.title.to_lowercase());
     out
+}
+
+/// An available Microsoft Store app update returned by `neodesk-compat --check-msstore-updates --json` (`#504`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoreAppUpdate {
+    /// Canonical uppercase Microsoft Store Product ID (`XP*` or `9*`).
+    pub product_id: String,
+    /// Display name of the app.
+    pub name: String,
+    /// Currently installed version recorded locally.
+    pub installed_version: String,
+    /// Newer available version reported by Microsoft Store.
+    pub available_version: String,
+}
+
+/// Structured result of checking installed Microsoft Store apps for updates (`#504`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StoreUpdateCheckReport {
+    /// RFC 3339 UTC timestamp from `neodesk-compat`.
+    pub checked_at_utc: String,
+    /// Number of installed Microsoft Store apps checked.
+    pub checked_count: usize,
+    /// Apps that have a newer version available.
+    pub updates: Vec<StoreAppUpdate>,
+    /// Per-app non-fatal lookup warnings.
+    pub errors: Vec<String>,
+}
+
+/// Parse the JSON emitted by `neodesk-compat --check-msstore-updates --json`.
+#[must_use]
+pub fn parse_msstore_update_report(val: &Value) -> StoreUpdateCheckReport {
+    let checked_at_utc = val.get("checked_at_utc").and_then(Value::as_str).unwrap_or("").trim().to_owned();
+    let checked_count = usize::try_from(val.get("checked_count").and_then(Value::as_u64).unwrap_or(0)).unwrap_or(0);
+    let mut updates = Vec::new();
+    if let Some(arr) = val.get("updates").and_then(Value::as_array) {
+        for item in arr {
+            let pid = item.get("product_id").and_then(Value::as_str).unwrap_or("").trim().to_ascii_uppercase();
+            if !valid_msstore_id(&pid) {
+                continue;
+            }
+            let name = item.get("name").and_then(Value::as_str).unwrap_or(&pid).trim().to_owned();
+            let installed_version =
+                item.get("installed_version").and_then(Value::as_str).unwrap_or("").trim().to_owned();
+            let available_version =
+                item.get("available_version").and_then(Value::as_str).unwrap_or("").trim().to_owned();
+            if available_version.is_empty() {
+                continue;
+            }
+            updates.push(StoreAppUpdate { product_id: pid, name, installed_version, available_version });
+        }
+    }
+    let errors = val.get("errors").and_then(Value::as_array).map_or_default(|arr| {
+        arr.iter().filter_map(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned).collect()
+    });
+    StoreUpdateCheckReport { checked_at_utc, checked_count, updates, errors }
+}
+
+/// Invoke `neodesk-compat --check-msstore-updates --json` to check every installed Microsoft Store app for updates.
+///
+/// # Errors
+/// Returns a user-facing error if `neodesk-compat` fails to run or returns invalid JSON.
+pub fn check_msstore_updates_cli() -> Result<StoreUpdateCheckReport, String> {
+    let out = Command::new("neodesk-compat")
+        .args(["--check-msstore-updates", "--json"])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|err| format!("could not run update check: {err}"))?;
+    if !out.status.success() {
+        let reason = process::said(&out.stderr);
+        return Err(if reason.is_empty() { "update check did not finish".to_owned() } else { reason });
+    }
+    let val: Value =
+        serde_json::from_slice(&out.stdout).map_err(|err| format!("could not read update check response: {err}"))?;
+    Ok(parse_msstore_update_report(&val))
 }
 
 /// List all installed Google Play / Android apps from `$XDG_DATA_HOME/applications/neodesk-android-*.desktop`.
@@ -1476,5 +1623,100 @@ mod tests {
                 app.product_id
             );
         }
+    }
+
+    #[test]
+    fn paid_and_subscription_store_products_are_never_marked_free() {
+        // Recorded paid MSIX product (Crosshair X, $4.99).
+        let paid_msix = json!({
+            "Payload": {
+                "ProductId": "9P8PRDD1ZM6L",
+                "Title": "Crosshair X",
+                "PublisherName": "CenterPoint Gaming",
+                "DisplayPrice": "$4.99",
+                "Price": 4.99,
+                "Categories": ["Utilities & tools"]
+            }
+        });
+        let det = parse_v9_product_detail(&paid_msix, "9P8PRDD1ZM6L").expect("paid detail");
+        assert!(!det.card.is_free);
+        assert!(requires_store_purchase(&det.card));
+        assert_eq!(publisher_managed_note(&det.card), None);
+        assert_eq!(det.card.display_price, "$4.99");
+        assert_eq!(msstore_web_url(&det.card.product_id), "https://apps.microsoft.com/detail/9P8PRDD1ZM6L");
+
+        // Recorded publisher-managed Win32 XP* product (Adobe Photoshop reports DisplayPrice "Paid"
+        // with Price 0.0): keeps its "Paid" tag, stays directly installable, and shows the
+        // publisher-managed notice like the real Windows 11 Store.
+        let paid_xp = json!({
+            "Payload": {
+                "ProductId": "XPFD4T9N395QN6",
+                "Title": "Adobe Photoshop",
+                "PublisherName": "ADOBE INC.",
+                "DisplayPrice": "Paid",
+                "Price": 0.0,
+                "Categories": ["Photo & video"]
+            }
+        });
+        let det_xp = parse_v9_product_detail(&paid_xp, "XPFD4T9N395QN6").expect("paid xp detail");
+        assert!(!det_xp.card.is_free, "DisplayPrice=Paid with Price=0.0 keeps its Paid label");
+        assert!(!requires_store_purchase(&det_xp.card), "XP* desktop apps install directly");
+        assert_eq!(det_xp.card.display_price, "Paid");
+        assert_eq!(
+            publisher_managed_note(&det_xp.card).as_deref(),
+            Some("ADOBE INC. provides, updates, and manages install location")
+        );
+
+        // Recorded Game Pass subscription game ("Included" with Price 0.0) requires Store purchase.
+        let sub_msix = json!({
+            "Payload": {
+                "ProductId": "9NXP44L49SHJ",
+                "Title": "Minecraft",
+                "PublisherName": "Mojang",
+                "DisplayPrice": "Included",
+                "Price": 0.0,
+                "Categories": ["Action & adventure"]
+            }
+        });
+        let det_sub = parse_v9_product_detail(&sub_msix, "9NXP44L49SHJ").expect("sub detail");
+        assert!(!det_sub.card.is_free);
+        assert!(requires_store_purchase(&det_sub.card));
+        assert!(!is_store_price_free("Included", Some(0.0)));
+        assert!(is_store_price_free("Free", Some(0.0)));
+        assert!(is_store_price_free("Free+", Some(0.0)));
+        assert!(!is_store_price_free("", None));
+    }
+
+    #[test]
+    fn parses_msstore_update_check_json_report() {
+        let payload = json!({
+            "checked_at_utc": "2027-01-02T11:35:00Z",
+            "checked_count": 2,
+            "updates": [
+                {
+                    "product_id": "9wzdncrfhvn5",
+                    "name": "Windows Calculator",
+                    "installed_version": "2021.2400.0.0",
+                    "available_version": "2021.2607.0.0",
+                    "kind": "msix"
+                },
+                {
+                    "product_id": "XPDM1ZW6815MQM",
+                    "name": "VLC",
+                    "installed_version": "3.0.20",
+                    "available_version": "3.0.21",
+                    "kind": "win32"
+                }
+            ],
+            "errors": []
+        });
+        let rep = parse_msstore_update_report(&payload);
+        assert_eq!(rep.checked_count, 2);
+        assert_eq!(rep.checked_at_utc, "2027-01-02T11:35:00Z");
+        assert_eq!(rep.updates.len(), 2);
+        assert_eq!(rep.updates[0].product_id, "9WZDNCRFHVN5");
+        assert_eq!(rep.updates[0].available_version, "2021.2607.0.0");
+        assert_eq!(rep.updates[1].product_id, "XPDM1ZW6815MQM");
+        assert_eq!(rep.updates[1].available_version, "3.0.21");
     }
 }

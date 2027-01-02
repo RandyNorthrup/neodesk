@@ -1201,8 +1201,7 @@ pub fn inspect_rom_path(path: &Path) -> Option<RomInspection> {
         }
     }
 
-    let (system, internal_title) =
-        detect_system_and_title(path, &ext, file_name, &header, file_size).or_else(|| deep_xbox.map(|s| (s, None)))?;
+    let (system, internal_title) = detect_system_and_title(path, &ext, file_name, &header, file_size, deep_xbox)?;
     let spec = system_spec(system);
     let fallback_title = if system == ConsoleSystem::PlayStation3 { ps3_folder_title(path) } else { None };
     let display_name = internal_title
@@ -1233,7 +1232,7 @@ pub fn inspect_rom_bytes(file_name: &str, header: &[u8]) -> Option<RomInspection
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     let base_name = path.file_name().and_then(|n| n.to_str()).unwrap_or(file_name);
     let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("Console Game");
-    let (system, internal_title) = detect_system_and_title(path, &ext, base_name, header, None)?;
+    let (system, internal_title) = detect_system_and_title(path, &ext, base_name, header, None, None)?;
     let spec = system_spec(system);
     let fallback_title = if system == ConsoleSystem::PlayStation3 { ps3_folder_title(path) } else { None };
     let display_name = internal_title
@@ -1309,6 +1308,7 @@ fn detect_system_and_title(
     file_name: &str,
     data: &[u8],
     file_size: Option<u64>,
+    deep_xbox: Option<ConsoleSystem>,
 ) -> Option<(ConsoleSystem, Option<String>)> {
     // 1. Unambiguous magic headers first (works even on renamed/ambiguous files like .iso/.bin/.rom)
     if data.starts_with(b"NES\x1a") {
@@ -1430,6 +1430,11 @@ fn detect_system_and_title(
             }
             return Some((ConsoleSystem::Xbox, None));
         }
+        // Deep disc-image magic probed beyond the initial 512 KiB header (Xbox 360 XGD3/XGD2 and
+        // Original Xbox Redump partitions) must win over parent folder names.
+        if let Some(sys) = deep_xbox {
+            return Some((sys, None));
+        }
         // Fallback: infer from parent folder name (e.g. ~/ROMs/ps2/game.iso or ~/ROMs/dreamcast/game.chd)
         if let Some(sys) = infer_system_from_path_hint(path) {
             return Some((sys, None));
@@ -1468,13 +1473,24 @@ fn detect_system_and_title(
     None
 }
 
+fn segment_words(segment: &str) -> Vec<String> {
+    segment.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_ascii_lowercase).collect()
+}
+
+fn words_match_phrase(words: &[String], phrase: &[&str]) -> bool {
+    !phrase.is_empty() && words.windows(phrase.len()).any(|win| win.iter().zip(phrase).all(|(w, p)| w == p))
+}
+
 fn is_sega_rom_folder(path: &Path) -> bool {
-    path.parent().is_some_and(|p| {
-        let lower = p.to_string_lossy().to_ascii_lowercase();
-        lower.contains("genesis")
-            || lower.contains("megadrive")
-            || lower.contains("mega-drive")
-            || lower.contains("roms")
+    const SEGA_HINTS: &[&[&str]] = &[&["genesis"], &["megadrive"], &["mega", "drive"], &["roms"]];
+    path.parent().is_some_and(|parent| {
+        parent.components().rev().any(|component| {
+            let std::path::Component::Normal(seg) = component else {
+                return false;
+            };
+            let words = segment_words(&seg.to_string_lossy());
+            SEGA_HINTS.iter().any(|phrase| words_match_phrase(&words, phrase))
+        })
     })
 }
 
@@ -1497,45 +1513,51 @@ fn extract_title_for_system(system: ConsoleSystem, data: &[u8]) -> Option<String
 }
 
 fn infer_system_from_path_hint(path: &Path) -> Option<ConsoleSystem> {
-    let hint = path.parent()?.to_string_lossy().to_ascii_lowercase();
-    let pairs: &[(&str, ConsoleSystem)] = &[
-        ("ps3", ConsoleSystem::PlayStation3),
-        ("playstation 3", ConsoleSystem::PlayStation3),
-        ("ps2", ConsoleSystem::PlayStation2),
-        ("playstation 2", ConsoleSystem::PlayStation2),
-        ("ps1", ConsoleSystem::PlayStation1),
-        ("psx", ConsoleSystem::PlayStation1),
-        ("playstation 1", ConsoleSystem::PlayStation1),
-        ("playstation", ConsoleSystem::PlayStation1),
-        ("psp", ConsoleSystem::Psp),
-        ("dreamcast", ConsoleSystem::Dreamcast),
-        ("saturn", ConsoleSystem::Saturn),
-        ("segacd", ConsoleSystem::SegaCd),
-        ("sega-cd", ConsoleSystem::SegaCd),
-        ("sega cd", ConsoleSystem::SegaCd),
-        ("megacd", ConsoleSystem::SegaCd),
-        ("gamecube", ConsoleSystem::GameCube),
-        ("game cube", ConsoleSystem::GameCube),
-        ("gc", ConsoleSystem::GameCube),
-        ("wiiu", ConsoleSystem::WiiU),
-        ("wii u", ConsoleSystem::WiiU),
-        ("wii", ConsoleSystem::Wii),
-        ("pcecd", ConsoleSystem::PcEngineCd),
-        ("tgcd", ConsoleSystem::PcEngineCd),
-        ("3do", ConsoleSystem::ThreeDo),
-        ("xbox 360", ConsoleSystem::Xbox360),
-        ("xbox-360", ConsoleSystem::Xbox360),
-        ("xbox360", ConsoleSystem::Xbox360),
-        ("xbox", ConsoleSystem::Xbox),
-        ("neogeo", ConsoleSystem::NeoGeo),
-        ("neo geo", ConsoleSystem::NeoGeo),
-        ("arcade", ConsoleSystem::Arcade),
-        ("mame", ConsoleSystem::Arcade),
-        ("fbneo", ConsoleSystem::Arcade),
+    const HINTS: &[(&[&str], ConsoleSystem)] = &[
+        (&["ps3"], ConsoleSystem::PlayStation3),
+        (&["playstation", "3"], ConsoleSystem::PlayStation3),
+        (&["ps2"], ConsoleSystem::PlayStation2),
+        (&["playstation", "2"], ConsoleSystem::PlayStation2),
+        (&["ps1"], ConsoleSystem::PlayStation1),
+        (&["psx"], ConsoleSystem::PlayStation1),
+        (&["playstation", "1"], ConsoleSystem::PlayStation1),
+        (&["playstation"], ConsoleSystem::PlayStation1),
+        (&["psp"], ConsoleSystem::Psp),
+        (&["dreamcast"], ConsoleSystem::Dreamcast),
+        (&["saturn"], ConsoleSystem::Saturn),
+        (&["segacd"], ConsoleSystem::SegaCd),
+        (&["sega", "cd"], ConsoleSystem::SegaCd),
+        (&["megacd"], ConsoleSystem::SegaCd),
+        (&["gamecube"], ConsoleSystem::GameCube),
+        (&["game", "cube"], ConsoleSystem::GameCube),
+        (&["gc"], ConsoleSystem::GameCube),
+        (&["wiiu"], ConsoleSystem::WiiU),
+        (&["wii", "u"], ConsoleSystem::WiiU),
+        (&["wii"], ConsoleSystem::Wii),
+        (&["pcecd"], ConsoleSystem::PcEngineCd),
+        (&["tgcd"], ConsoleSystem::PcEngineCd),
+        (&["3do"], ConsoleSystem::ThreeDo),
+        (&["xbox", "360"], ConsoleSystem::Xbox360),
+        (&["xbox360"], ConsoleSystem::Xbox360),
+        (&["xbox"], ConsoleSystem::Xbox),
+        (&["neogeo"], ConsoleSystem::NeoGeo),
+        (&["neo", "geo"], ConsoleSystem::NeoGeo),
+        (&["arcade"], ConsoleSystem::Arcade),
+        (&["mame"], ConsoleSystem::Arcade),
+        (&["fbneo"], ConsoleSystem::Arcade),
     ];
-    for &(tok, sys) in pairs {
-        if hint.split('/').any(|seg| seg == tok || seg.contains(tok)) {
-            return Some(sys);
+    for component in path.parent()?.components().rev() {
+        let std::path::Component::Normal(seg) = component else {
+            continue;
+        };
+        let words = segment_words(&seg.to_string_lossy());
+        if words.is_empty() {
+            continue;
+        }
+        for &(phrase, sys) in HINTS {
+            if words_match_phrase(&words, phrase) {
+                return Some(sys);
+            }
         }
     }
     None
@@ -3321,13 +3343,17 @@ mod tests {
         assert_eq!(inspect_rom_bytes("eboot.pbp", b"raw").expect("pbp").system, ConsoleSystem::PlayStation1);
 
         let tmp = tempfile::tempdir().expect("tempdir");
+        // Put the test files under a folder whose random-looking name contains "gc" so this test
+        // always catches substring path-hint regressions instead of depending on tempdir's name.
+        let work = tmp.path().join("tmpgc123");
+        fs::create_dir_all(&work).expect("mkdir work");
 
         // Nonexistent path with unambiguous extension still inspects cleanly
-        let missing_snes = inspect_rom_path(&tmp.path().join("Chrono_Trigger_(USA).sfc")).expect("missing sfc");
+        let missing_snes = inspect_rom_path(&work.join("Chrono_Trigger_(USA).sfc")).expect("missing sfc");
         assert_eq!(missing_snes.system, ConsoleSystem::Snes);
 
         // Disk-backed PS3_DISC.SFB uses ps3_folder_title fallback
-        let ps3_dir = tmp.path().join("Uncharted_2_(USA)");
+        let ps3_dir = work.join("Uncharted_2_(USA)");
         fs::create_dir_all(&ps3_dir).expect("mkdir ps3");
         let sfb_path = ps3_dir.join("PS3_DISC.SFB");
         fs::write(&sfb_path, b"SFB").expect("write sfb");
@@ -3336,7 +3362,7 @@ mod tests {
         assert_eq!(sfb_disk.display_name, "Uncharted 2");
 
         // Sparse >760 MiB PLAYSTATION ISO without UDF triggers exceeds_cd -> PS2
-        let dvd_iso = tmp.path().join("big_dvd.iso");
+        let dvd_iso = work.join("big_dvd.iso");
         {
             let mut f = File::create(&dvd_iso).expect("create dvd");
             f.write_all(b"PLAYSTATION").expect("write marker");
@@ -3345,7 +3371,7 @@ mod tests {
         assert_eq!(inspect_rom_path(&dvd_iso).expect("ps2 dvd").system, ConsoleSystem::PlayStation2);
 
         // Sparse Xbox 360 XGD3 (0x0209_0000), XGD2 (0x0FDA_0000), Original Xbox Redump (0x1831_0000), and non-Xbox ISO
-        let xgd3_iso = tmp.path().join("halo3.iso");
+        let xgd3_iso = work.join("halo3.iso");
         {
             let mut f = File::create(&xgd3_iso).expect("create xgd3");
             f.seek(SeekFrom::Start(0x0209_0000)).expect("seek xgd3");
@@ -3353,7 +3379,7 @@ mod tests {
         }
         assert_eq!(inspect_rom_path(&xgd3_iso).expect("xgd3").system, ConsoleSystem::Xbox360);
 
-        let xgd2_iso = tmp.path().join("gears.iso");
+        let xgd2_iso = work.join("gears.iso");
         {
             let mut f = File::create(&xgd2_iso).expect("create xgd2");
             f.seek(SeekFrom::Start(0x0FDA_0000)).expect("seek xgd2");
@@ -3363,7 +3389,7 @@ mod tests {
         let xgd2_sz = xgd2_reader.metadata().expect("meta").len();
         assert_eq!(probe_xbox_iso_magic(&mut xgd2_reader, xgd2_sz), Some(ConsoleSystem::Xbox360));
 
-        let redump_iso = tmp.path().join("fable.iso");
+        let redump_iso = work.join("fable.iso");
         {
             let mut f = File::create(&redump_iso).expect("create redump");
             f.seek(SeekFrom::Start(0x1831_0000)).expect("seek redump");
@@ -3371,9 +3397,104 @@ mod tests {
         }
         assert_eq!(inspect_rom_path(&redump_iso).expect("redump").system, ConsoleSystem::Xbox);
 
-        let plain_iso = tmp.path().join("linux.iso");
+        let plain_iso = work.join("linux.iso");
         fs::write(&plain_iso, b"CD001_PLAIN_ISO").expect("write plain iso");
         assert!(inspect_rom_path(&plain_iso).is_none());
+    }
+
+    #[test]
+    fn path_hints_require_whole_words_prefer_closest_folder_and_yield_to_disc_content() {
+        use std::io::Write as _;
+
+        // Whole-word folder hints match standalone words and multi-word phrases.
+        for (sample_path, expected) in [
+            ("/roms/GC/windwaker.iso", ConsoleSystem::GameCube),
+            ("/roms/Nintendo GC games/windwaker.iso", ConsoleSystem::GameCube),
+            ("/roms/gc-isos/metroid.iso", ConsoleSystem::GameCube),
+            ("/roms/Game Cube/smash.iso", ConsoleSystem::GameCube),
+            ("/roms/Wii U/botw.iso", ConsoleSystem::WiiU),
+            ("/roms/Xbox-360/halo.iso", ConsoleSystem::Xbox360),
+            ("/roms/Sega CD/sonic.iso", ConsoleSystem::SegaCd),
+            ("/roms/PlayStation 2 (USA)/ffx.iso", ConsoleSystem::PlayStation2),
+            ("/roms/Neo Geo/mslug.zip", ConsoleSystem::NeoGeo),
+        ] {
+            assert_eq!(infer_system_from_path_hint(Path::new(sample_path)), Some(expected), "{sample_path}");
+        }
+
+        // Substrings inside longer words (usernames, temp dirs, unrelated names) must NOT match.
+        for sample_path in [
+            "/home/magcarter/Games/halo3.iso",
+            "/tmp/.tmpgc9a1b/disc.iso",
+            "/home/hawaii/linux.iso",
+            "/home/ps10/disc.iso",
+            "/home/ps2fan/disc.iso",
+            "/home/pspice/disc.iso",
+            "/home/3doc/disc.iso",
+            "/home/mametools/archive.zip",
+            "/home/xboxlive/disc.iso",
+        ] {
+            assert_eq!(infer_system_from_path_hint(Path::new(sample_path)), None, "{sample_path}");
+        }
+        assert!(!is_sega_rom_folder(Path::new("/home/chroms/README.md")));
+
+        // Closest parent folder wins over ancestor folders higher up in the path.
+        assert_eq!(
+            infer_system_from_path_hint(Path::new("/home/ps3/roms/gamecube/game.iso")),
+            Some(ConsoleSystem::GameCube)
+        );
+        assert_eq!(
+            infer_system_from_path_hint(Path::new("/roms/xbox/ps2/disc.iso")),
+            Some(ConsoleSystem::PlayStation2)
+        );
+        assert_eq!(
+            infer_system_from_path_hint(Path::new("/roms/gc/dreamcast/game.iso")),
+            Some(ConsoleSystem::Dreamcast)
+        );
+        assert_eq!(
+            infer_system_from_path_hint(Path::new("/roms/ps2/Action/disc.iso")),
+            Some(ConsoleSystem::PlayStation2)
+        );
+
+        // Real disc content always wins over a conflicting folder name, even an exact "gc" folder.
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let gc_dir = tmp.path().join("gc");
+        fs::create_dir_all(&gc_dir).expect("mkdir gc");
+
+        let xgd3_in_gc = gc_dir.join("halo3.iso");
+        {
+            let mut f = File::create(&xgd3_in_gc).expect("create xgd3 in gc");
+            f.seek(SeekFrom::Start(0x0209_0000)).expect("seek xgd3");
+            f.write_all(b"MICROSOFT*XBOX*MEDIA").expect("write xgd3");
+        }
+        assert_eq!(inspect_rom_path(&xgd3_in_gc).expect("xgd3 in gc").system, ConsoleSystem::Xbox360);
+
+        let xgd2_in_gc = gc_dir.join("gears.iso");
+        {
+            let mut f = File::create(&xgd2_in_gc).expect("create xgd2 in gc");
+            f.seek(SeekFrom::Start(0x0FDA_0000)).expect("seek xgd2");
+            f.write_all(b"MICROSOFT*XBOX*MEDIA").expect("write xgd2");
+        }
+        assert_eq!(inspect_rom_path(&xgd2_in_gc).expect("xgd2 in gc").system, ConsoleSystem::Xbox360);
+
+        let xbox_in_gc = gc_dir.join("fable.iso");
+        {
+            let mut f = File::create(&xbox_in_gc).expect("create xbox in gc");
+            f.seek(SeekFrom::Start(0x1831_0000)).expect("seek xbox");
+            f.write_all(b"MICROSOFT*XBOX*MEDIA").expect("write xbox");
+        }
+        assert_eq!(inspect_rom_path(&xbox_in_gc).expect("xbox in gc").system, ConsoleSystem::Xbox);
+
+        // An empty/unidentified ISO in an exact "gc" folder still falls back to GameCube,
+        // while one in "/home/magcarter/Games" is rejected as non-ROM.
+        let unlabeled_gc = gc_dir.join("mystery.iso");
+        fs::write(&unlabeled_gc, b"CD001_RAW").expect("write unlabeled gc");
+        assert_eq!(inspect_rom_path(&unlabeled_gc).expect("gc fallback").system, ConsoleSystem::GameCube);
+
+        let magcarter = tmp.path().join("magcarter/Games");
+        fs::create_dir_all(&magcarter).expect("mkdir magcarter");
+        let plain = magcarter.join("ubuntu.iso");
+        fs::write(&plain, b"CD001_PLAIN_ISO").expect("write plain");
+        assert!(inspect_rom_path(&plain).is_none());
     }
 
     #[test]

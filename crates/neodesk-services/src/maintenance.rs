@@ -19,6 +19,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use neodesk_core::helper;
 use neodesk_core::paths::XdgDirs;
 
 const HELPER_PATH: &str = "/usr/lib/neodesk/neodesk-helper";
@@ -1112,19 +1113,16 @@ fn run_helper(args: &[&str]) -> Result<String, String> {
         .output()
         .map_err(|err| format!("Could not launch neodesk-helper: {err}"))?;
     let stdout = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_owned();
     if out.status.success() {
-        Ok(stdout)
-    } else {
-        let msg = if !stderr.is_empty() {
-            stderr.strip_prefix("neodesk-helper: ").unwrap_or(&stderr).to_owned()
-        } else if !stdout.is_empty() {
-            stdout
-        } else {
-            format!("Action failed or was canceled (exit {}).", out.status.code().unwrap_or(1))
-        };
-        Err(msg)
+        return Ok(stdout);
     }
+    Err(helper::reason(out.status.code(), &out.stderr).unwrap_or_else(|| {
+        if stdout.is_empty() {
+            format!("Action failed or was canceled (exit {}).", out.status.code().unwrap_or(1))
+        } else {
+            stdout
+        }
+    }))
 }
 
 #[cfg(test)]

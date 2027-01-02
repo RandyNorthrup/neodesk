@@ -12,9 +12,10 @@ use gtk::prelude::*;
 use gtk::{gdk, glib, pango};
 use neodesk_core::app_theme;
 use neodesk_core::appmenu::{AppMenuRegistration, MenuEntry, MenuSection};
-use neodesk_core::helper;
 use neodesk_core::responsive::{self, WidthTier};
 use neodesk_core::theme::render::neodesk_css::APP_CHROME_CLASS;
+use neodesk_core::window_size;
+use neodesk_core::{helper, process};
 
 use crate::catalog::{self, AppEntry, Category, PackageDetail, PackageSource, PendingUpdate, RepoIndex, msstore};
 use crate::odrs::{self, AppStorefrontMedia, OdrsRatingsIndex};
@@ -582,37 +583,10 @@ impl StoreWindow {
         });
 
         let weak = Rc::downgrade(self);
-        self.window.connect_realize(move |win| {
-            if let Some(surface) = win.surface() {
-                let st = weak.clone();
-                let last = Cell::new((0_i32, 0_i32));
-                surface.connect_layout(move |surf, w, h| {
-                    let (eff_w, eff_h) = surf.display().monitor_at_surface(surf).map_or((w, h), |mon| {
-                        let g = mon.geometry();
-                        (w.min(g.width().max(320)), h.min(g.height().max(300)))
-                    });
-                    if eff_w > 0 && eff_h > 0 && last.get() != (eff_w, eff_h) {
-                        last.set((eff_w, eff_h));
-                        if let Some(store) = st.upgrade() {
-                            store.apply_responsive_layout(eff_w, eff_h);
-                        }
-                    }
-                });
+        window_size::follow(&self.window, move |w, h| {
+            if let Some(store) = weak.upgrade() {
+                store.apply_responsive_layout(w, h);
             }
-        });
-        let weak_map = Rc::downgrade(self);
-        self.window.connect_map(move |win| {
-            let w_ref = win.clone();
-            let st = weak_map.clone();
-            glib::idle_add_local_once(move || {
-                if let Some(store) = st.upgrade() {
-                    let w = w_ref.width();
-                    let h = w_ref.height();
-                    if w > 0 && h > 0 {
-                        store.apply_responsive_layout(w, h);
-                    }
-                }
-            });
         });
     }
 
@@ -627,12 +601,7 @@ impl StoreWindow {
         self.window_height.set(h);
         let tier = WidthTier::for_width(w);
         let orient = responsive::Orientation::for_size(w, h);
-        for cls in responsive::ALL_LAYOUT_CLASSES {
-            self.window.remove_css_class(cls);
-        }
-        self.window.add_css_class(tier.css_class());
-        self.window.add_css_class(responsive::Density::for_size(w, h).css_class());
-        self.window.add_css_class(orient.css_class());
+        window_size::set_classes(&self.window, tier, responsive::Density::for_size(w, h), orient);
 
         let collapsible = w < 780 || orient == responsive::Orientation::Portrait;
         self.sidebar_toggle_btn.set_visible(collapsible);
@@ -821,7 +790,7 @@ impl StoreWindow {
                     (msg, false)
                 }
                 Ok(out) => {
-                    let err = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+                    let err = process::said(&out.stderr);
                     let msg = if err.is_empty() { "Action could not be completed".to_owned() } else { err };
                     (msg, true)
                 }

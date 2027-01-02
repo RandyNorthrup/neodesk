@@ -12,6 +12,7 @@ use neodesk_core::app_theme;
 use neodesk_core::appmenu::{AppMenuRegistration, MenuEntry, MenuSection};
 use neodesk_core::responsive::{self, Density};
 use neodesk_core::theme::render::neodesk_css::APP_CHROME_CLASS;
+use neodesk_core::window_size;
 
 use crate::engine::{
     AngleMode, CATEGORIES, ProgOp, Radix, SimpleDate, WordSize, convert_unit, date_difference, evaluate, format_number,
@@ -503,12 +504,12 @@ fn make_layout_updater(
         card.set_margin_top(my);
         card.set_margin_bottom(my);
 
-        for cls in responsive::ALL_LAYOUT_CLASSES {
-            win.remove_css_class(cls);
-        }
-        win.add_css_class(density.css_class());
-        win.add_css_class(responsive::WidthTier::for_width(w).css_class());
-        win.add_css_class(responsive::Orientation::for_size(w, h).css_class());
+        window_size::set_classes(
+            &win,
+            responsive::WidthTier::for_width(w),
+            density,
+            responsive::Orientation::for_size(w, h),
+        );
     })
 }
 
@@ -649,38 +650,10 @@ fn wire_surface_resize(
     apply_layout: &Rc<dyn Fn(i32, i32)>,
     last_size: &Rc<Cell<(i32, i32)>>,
 ) {
-    let layout = Rc::clone(apply_layout);
-    let size = Rc::clone(last_size);
-    window.connect_realize(move |win| {
-        if let Some(surface) = win.surface() {
-            let apply = Rc::clone(&layout);
-            let sz = Rc::clone(&size);
-            surface.connect_layout(move |surf, w, h| {
-                let (eff_w, eff_h) = surf.display().monitor_at_surface(surf).map_or((w, h), |mon| {
-                    let g = mon.geometry();
-                    (w.min(g.width().max(260)), h.min(g.height().max(260)))
-                });
-                if eff_w > 0 && eff_h > 0 && sz.get() != (eff_w, eff_h) {
-                    sz.set((eff_w, eff_h));
-                    apply(eff_w, eff_h);
-                }
-            });
-        }
-    });
-    let layout_map = Rc::clone(apply_layout);
-    let size_map = Rc::clone(last_size);
-    window.connect_map(move |win| {
-        let w_ref = win.clone();
-        let apply = Rc::clone(&layout_map);
-        let sz = Rc::clone(&size_map);
-        glib::idle_add_local_once(move || {
-            let w = w_ref.width();
-            let h = w_ref.height();
-            if w > 0 && h > 0 && sz.get() != (w, h) {
-                sz.set((w, h));
-                apply(w, h);
-            }
-        });
+    let (layout, size) = (Rc::clone(apply_layout), Rc::clone(last_size));
+    window_size::follow(window, move |w, h| {
+        size.set((w, h));
+        layout(w, h);
     });
 }
 

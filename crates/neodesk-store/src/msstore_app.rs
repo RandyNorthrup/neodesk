@@ -18,8 +18,9 @@ use std::time::Duration;
 
 use gtk::prelude::*;
 use gtk::{gdk, glib, pango};
-use neodesk_core::helper;
 use neodesk_core::responsive::{self, Density, Orientation, WidthTier};
+use neodesk_core::window_size;
+use neodesk_core::{helper, process};
 
 use crate::catalog::msstore::{
     SearchMediaFilter, SearchPriceFilter, StoreAppsCatalog, StoreGamesCharts, StoreHomeCharts, StoreProductCard,
@@ -115,17 +116,115 @@ enum ImageSlot {
     Cover { picture: gtk::Picture },
 }
 
+fn desktop_uses_24h() -> bool {
+    let Some(source) = gio::SettingsSchemaSource::default() else {
+        return false;
+    };
+    if source.lookup("org.gnome.desktop.interface", true).is_none() {
+        return false;
+    }
+    let settings = gio::Settings::new("org.gnome.desktop.interface");
+    settings.string("clock-format") == "24h"
+}
+
+fn format_clock_time(dt: &glib::DateTime, use_24h: bool) -> String {
+    if use_24h {
+        format!("{:02}:{:02}", dt.hour(), dt.minute())
+    } else {
+        let hour = dt.hour();
+        let (h12, suffix) = match hour {
+            0 => (12, "AM"),
+            1..=11 => (hour, "AM"),
+            12 => (12, "PM"),
+            _ => (hour - 12, "PM"),
+        };
+        format!("{h12}:{:02} {suffix}", dt.minute())
+    }
+}
+
+fn format_check_datetime(checked: &glib::DateTime, now: &glib::DateTime, use_24h: bool) -> String {
+    let time_part = format_clock_time(checked, use_24h);
+    if checked.ymd() == now.ymd() {
+        format!("today at {time_part}")
+    } else if now.add_days(-1).is_ok_and(|y| y.ymd() == checked.ymd()) {
+        format!("yesterday at {time_part}")
+    } else {
+        let date_part = checked.format("%b %-d").map_or_else(|_| "earlier".to_owned(), |s| s.to_string());
+        format!("{date_part} at {time_part}")
+    }
+}
+
+fn format_library_update_summary(
+    checking: bool,
+    updates_count: usize,
+    checked_at: Option<&str>,
+    error: Option<&str>,
+) -> Option<String> {
+    if checking {
+        return Some("Checking for updates…".to_owned());
+    }
+    if let Some(err) = error.filter(|e| !e.trim().is_empty()) {
+        return Some(format!("Could not check for updates: {}", err.trim()));
+    }
+    let when = checked_at.filter(|s| !s.trim().is_empty())?;
+    if updates_count == 0 {
+        Some(format!("Everything is up to date · Checked {when}"))
+    } else if updates_count == 1 {
+        Some(format!("1 update available · Checked {when}"))
+    } else {
+        Some(format!("{updates_count} updates available · Checked {when}"))
+    }
+}
+
+fn format_batch_update_failures(failures: &[String]) -> Option<String> {
+    if failures.is_empty() { None } else { Some(format!("Could not update: {}.", failures.join("; "))) }
+}
+
 enum MsWorkerEvent {
-    Refreshed { installed: Vec<AppEntry>, account: Option<msstore::MsAccountInfo> },
+    Refreshed {
+        installed: Vec<AppEntry>,
+        account: Option<msstore::MsAccountInfo>,
+    },
+    UpdatesChecked {
+        installed: Vec<AppEntry>,
+        account: Option<msstore::MsAccountInfo>,
+        checked_at: Option<glib::DateTime>,
+        result: Result<msstore::StoreUpdateCheckReport, String>,
+    },
     HomeLoaded(StoreHomeCharts),
     AppsLoaded(StoreAppsCatalog),
     GamesLoaded(StoreGamesCharts),
-    SearchResults { seq: u64, query: String, result: StoreSearchResult },
-    DetailLoaded { product_id: String, detail: Option<Box<StoreProductDetail>>, reviews: Vec<StoreReview> },
-    ImageReady { cache_key: String, path: PathBuf },
-    InstallProgress { product_id: String, pct: u8, received: String, total: String, phase: String },
-    PackageChanged { product_id: String, title: String, installed: bool, result: Result<(), String> },
-    SignInFinished { ok: bool, message: String },
+    SearchResults {
+        seq: u64,
+        query: String,
+        result: StoreSearchResult,
+    },
+    DetailLoaded {
+        product_id: String,
+        detail: Option<Box<StoreProductDetail>>,
+        reviews: Vec<StoreReview>,
+    },
+    ImageReady {
+        cache_key: String,
+        path: PathBuf,
+    },
+    InstallProgress {
+        product_id: String,
+        pct: u8,
+        received: String,
+        total: String,
+        phase: String,
+    },
+    PackageChanged {
+        product_id: String,
+        title: String,
+        installed: bool,
+        result: Result<(), String>,
+    },
+    SignInFinished {
+        ok: bool,
+        message: String,
+    },
 }
 
 thread_local! {
@@ -692,6 +791,7 @@ pub fn install_style(display: &gdk::Display) {
 pub struct MsStoreWindow {
     window: gtk::ApplicationWindow,
     back_btn: gtk::Button,
+    logo: gtk::Image,
     brand_lbl: gtk::Label,
     search_entry: gtk::SearchEntry,
     account_slot: gtk::Box,
@@ -724,6 +824,13 @@ pub struct MsStoreWindow {
     detail_loading: Cell<bool>,
     installed_apps: RefCell<Vec<AppEntry>>,
     account: RefCell<Option<msstore::MsAccountInfo>>,
+    checking_updates: Cell<bool>,
+    available_updates: RefCell<HashMap<String, msstore::StoreAppUpdate>>,
+    last_update_check: RefCell<Option<glib::DateTime>>,
+    last_update_error: RefCell<Option<String>>,
+    update_queue: RefCell<Vec<msstore::StoreAppUpdate>>,
+    update_batch_active: Cell<bool>,
+    update_batch_failures: RefCell<Vec<String>>,
     active_install: RefCell<Option<ActiveInstall>>,
     busy_uninstall_id: RefCell<Option<String>>,
     progress_bindings: RefCell<Vec<ProgressBinding>>,
@@ -784,6 +891,7 @@ impl MsStoreWindow {
         let store = Rc::new(Self {
             window: window.clone(),
             back_btn: hdr.back_btn,
+            logo: hdr.logo,
             brand_lbl: hdr.brand_lbl,
             search_entry: hdr.search_entry,
             account_slot: hdr.account_slot,
@@ -816,6 +924,13 @@ impl MsStoreWindow {
             detail_loading: Cell::new(false),
             installed_apps: RefCell::new(Vec::new()),
             account: RefCell::new(None),
+            checking_updates: Cell::new(false),
+            available_updates: RefCell::new(HashMap::new()),
+            last_update_check: RefCell::new(None),
+            last_update_error: RefCell::new(None),
+            update_queue: RefCell::new(Vec::new()),
+            update_batch_active: Cell::new(false),
+            update_batch_failures: RefCell::new(Vec::new()),
             active_install: RefCell::new(None),
             busy_uninstall_id: RefCell::new(None),
             progress_bindings: RefCell::new(Vec::new()),
@@ -878,36 +993,10 @@ impl MsStoreWindow {
 
     fn wire_responsive_layout(self: &Rc<Self>) {
         let weak = Rc::downgrade(self);
-        self.window.connect_realize(move |win| {
-            if let Some(surface) = win.surface() {
-                let st = weak.clone();
-                let last = Cell::new((0_i32, 0_i32));
-                surface.connect_layout(move |surf, w, h| {
-                    let (eff_w, eff_h) = surf.display().monitor_at_surface(surf).map_or((w, h), |mon| {
-                        let g = mon.geometry();
-                        (w.min(g.width().max(320)), h.min(g.height().max(300)))
-                    });
-                    if eff_w > 0 && eff_h > 0 && last.get() != (eff_w, eff_h) {
-                        last.set((eff_w, eff_h));
-                        if let Some(store) = st.upgrade() {
-                            store.apply_responsive_layout(eff_w, eff_h);
-                        }
-                    }
-                });
+        window_size::follow(&self.window, move |w, h| {
+            if let Some(store) = weak.upgrade() {
+                store.apply_responsive_layout(w, h);
             }
-        });
-        let weak_map = Rc::downgrade(self);
-        self.window.connect_map(move |win| {
-            let w_ref = win.clone();
-            let st = weak_map.clone();
-            glib::idle_add_local_once(move || {
-                if let Some(store) = st.upgrade() {
-                    let (w, h) = effective_window_dims(&w_ref);
-                    if w > 0 && h > 0 {
-                        store.apply_responsive_layout(w, h);
-                    }
-                }
-            });
         });
     }
 
@@ -929,22 +1018,18 @@ impl MsStoreWindow {
         let tier = WidthTier::for_width(w);
         let orient = Orientation::for_size(w, h);
         let density = Density::for_size(w, h);
-        for cls in responsive::ALL_LAYOUT_CLASSES {
-            self.window.remove_css_class(cls);
-        }
-        self.window.add_css_class(tier.css_class());
-        self.window.add_css_class(orient.css_class());
-        self.window.add_css_class(density.css_class());
+        window_size::set_classes(&self.window, tier, density, orient);
 
         self.brand_lbl.set_visible(w >= 640);
-        let search_w = if w < 480 {
-            (w - 230).clamp(110, 180)
-        } else if w < 640 {
-            (w - 250).clamp(150, 260)
+        self.logo.set_visible(w >= 480);
+        // In a narrow window the search gets what the account and the window's buttons leave.
+        let narrow = w < 640;
+        self.search_entry.set_hexpand(narrow);
+        self.search_entry.set_width_request(if narrow {
+            -1
         } else {
             responsive::centered_clamp_width(w, 220, 440, 220)
-        };
-        self.search_entry.set_width_request(search_w);
+        });
         self.apply_rail_placement(is_bottom_rail(w, h));
         self.sync_active_page_layout();
     }
@@ -1178,6 +1263,82 @@ impl MsStoreWindow {
         });
     }
 
+    fn check_updates_async(self: &Rc<Self>) {
+        if self.checking_updates.get() {
+            return;
+        }
+        self.checking_updates.set(true);
+        self.last_update_error.replace(None);
+        if self.page.get() == NavPage::Library
+            && self.active_detail_card.borrow().is_none()
+            && !self.search_active.get()
+        {
+            self.render_library();
+        }
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let installed = msstore::list_installed_msstore();
+            let account = msstore::linked_microsoft_account_info();
+            let result = msstore::check_msstore_updates_cli();
+            let checked_at = glib::DateTime::now_local().or_else(|_| glib::DateTime::now_utc()).ok();
+            let _ = tx.send(MsWorkerEvent::UpdatesChecked { installed, account, checked_at, result });
+            wake_msstore_ui();
+        });
+    }
+
+    fn start_update_for(self: &Rc<Self>, update: &msstore::StoreAppUpdate) {
+        if self.is_busy() {
+            return;
+        }
+        if !msstore::valid_msstore_id(&update.product_id) {
+            self.show_notice("This app cannot be updated right now.", true);
+            return;
+        }
+        self.hide_notice();
+        let entry =
+            self.installed_apps.borrow().iter().find(|e| e.package.eq_ignore_ascii_case(&update.product_id)).cloned();
+        let icon_fallback = entry
+            .as_ref()
+            .filter(|e| !Path::new(&e.icon).is_absolute())
+            .map_or_else(|| "applications-utilities-symbolic".to_owned(), |e| e.icon.clone());
+        self.active_install.replace(Some(ActiveInstall {
+            product_id: update.product_id.clone(),
+            title: update.name.clone(),
+            icon_url: None,
+            icon_fallback,
+            tile_tone: "tile-slate".to_owned(),
+            pct: 0,
+            received: String::new(),
+            total: String::new(),
+            phase: "Updating".to_owned(),
+        }));
+        self.render_current_page();
+
+        let pid = update.product_id.clone();
+        let title = update.name.clone();
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let result = run_msstore_install_with_progress(&pid, &title, &tx);
+            let _ = tx.send(MsWorkerEvent::PackageChanged { product_id: pid, title, installed: true, result });
+            wake_msstore_ui();
+        });
+    }
+
+    fn start_update_all(self: &Rc<Self>) {
+        if self.is_busy() {
+            return;
+        }
+        let mut updates: Vec<msstore::StoreAppUpdate> = self.available_updates.borrow().values().cloned().collect();
+        updates.sort_by_key(|u| u.name.to_ascii_lowercase());
+        let Some(first) = updates.first().cloned() else {
+            return;
+        };
+        self.update_batch_active.set(true);
+        self.update_batch_failures.borrow_mut().clear();
+        self.update_queue.replace(updates.into_iter().skip(1).collect());
+        self.start_update_for(&first);
+    }
+
     fn load_home_charts_async(&self) {
         let tx = self.tx.clone();
         std::thread::spawn(move || {
@@ -1257,7 +1418,7 @@ impl MsStoreWindow {
             let (ok, message) = match out {
                 Ok(r) if r.status.success() => (true, "Signed in with Microsoft Account".to_owned()),
                 Ok(r) => {
-                    let err = String::from_utf8_lossy(&r.stderr).trim().to_owned();
+                    let err = process::said(&r.stderr);
                     (false, if err.is_empty() { "Microsoft sign-in did not complete".to_owned() } else { err })
                 }
                 Err(err) => (false, format!("Microsoft sign-in failed: {err}")),
@@ -1366,6 +1527,47 @@ impl MsStoreWindow {
                     self.render_library();
                 }
             }
+            MsWorkerEvent::UpdatesChecked { installed, account, checked_at, result } => {
+                self.checking_updates.set(false);
+                let count = installed.len();
+                self.installed_apps.replace(installed);
+                self.account.replace(account);
+                self.lib_badge.set_label(&count.to_string());
+                self.lib_badge.set_visible(count > 0);
+                self.render_account_widget();
+                match result {
+                    Ok(report) => {
+                        let mut map = HashMap::new();
+                        for u in report.updates {
+                            map.insert(u.product_id.to_ascii_uppercase(), u);
+                        }
+                        self.available_updates.replace(map);
+                        self.last_update_check.replace(checked_at);
+                        if report.errors.is_empty() {
+                            self.last_update_error.replace(None);
+                            self.hide_notice();
+                        } else {
+                            let summary = format!(
+                                "Some apps could not be checked ({}): {}",
+                                report.errors.len(),
+                                report.errors[0]
+                            );
+                            self.last_update_error.replace(Some(summary.clone()));
+                            self.show_notice(&summary, true);
+                        }
+                    }
+                    Err(err) => {
+                        self.last_update_error.replace(Some(err.clone()));
+                        self.show_notice(&format!("Could not check for updates: {err}"), true);
+                    }
+                }
+                if self.page.get() == NavPage::Library
+                    && self.active_detail_card.borrow().is_none()
+                    && !self.search_active.get()
+                {
+                    self.render_library();
+                }
+            }
             MsWorkerEvent::HomeLoaded(charts) => {
                 self.home_charts.replace(charts);
                 self.home_loaded.set(true);
@@ -1463,9 +1665,13 @@ impl MsStoreWindow {
                 } else {
                     self.busy_uninstall_id.replace(None);
                 }
+                let in_batch = installed && self.update_batch_active.get();
                 match result {
                     Ok(()) => {
-                        self.hide_notice();
+                        if !in_batch {
+                            self.hide_notice();
+                        }
+                        self.available_updates.borrow_mut().remove(&product_id.to_ascii_uppercase());
                         if let Some(mut card) = self.active_detail_card.borrow().clone()
                             && card.product_id.eq_ignore_ascii_case(&product_id)
                         {
@@ -1479,12 +1685,34 @@ impl MsStoreWindow {
                             self.active_detail_full.replace(Some(det));
                         }
                         self.refresh_async();
-                        self.render_current_page();
                     }
                     Err(err) => {
-                        self.show_notice(&format!("Could not complete action for {title}: {err}"), true);
-                        self.render_current_page();
+                        if in_batch {
+                            self.update_batch_failures.borrow_mut().push(format!("{title} ({err})"));
+                        } else {
+                            self.show_notice(&format!("Could not complete action for {title}: {err}"), true);
+                        }
                     }
+                }
+                let next_queued = if in_batch {
+                    let mut q = self.update_queue.borrow_mut();
+                    if q.is_empty() { None } else { Some(q.remove(0)) }
+                } else {
+                    None
+                };
+                if let Some(next_upd) = next_queued {
+                    self.start_update_for(&next_upd);
+                } else {
+                    if in_batch {
+                        self.update_batch_active.set(false);
+                        let failures = std::mem::take(&mut *self.update_batch_failures.borrow_mut());
+                        if let Some(msg) = format_batch_update_failures(&failures) {
+                            self.show_notice(&msg, true);
+                        } else {
+                            self.hide_notice();
+                        }
+                    }
+                    self.render_current_page();
                 }
             }
             MsWorkerEvent::SignInFinished { ok, message } => {
@@ -1804,17 +2032,14 @@ impl MsStoreWindow {
 
         let cta_row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(10).build();
         let installing = self.active_install_for(&spot.product_id);
-        let get_label = if let Some(ref st) = installing {
-            st.detail_button_label()
-        } else if installed {
-            "Open".to_owned()
-        } else {
-            "Get".to_owned()
-        };
-        let get_btn = gtk::Button::with_label(&get_label);
+        let action = primary_action_for_card(spot, installed, installing.as_ref(), false);
+        let get_btn = gtk::Button::with_label(action.label());
         get_btn.add_css_class("ms-get-btn");
-        get_btn.set_sensitive(!self.is_busy() || installed);
-        if installing.is_some() {
+        if let PrimaryStoreAction::BuyOnWeb { ref tooltip, .. } = action {
+            get_btn.set_tooltip_text(Some(tooltip));
+        }
+        get_btn.set_sensitive(!self.is_busy() || installed || matches!(action, PrimaryStoreAction::BuyOnWeb { .. }));
+        if installing.is_some() && matches!(action, PrimaryStoreAction::Install { .. }) {
             self.progress_bindings.borrow_mut().push(ProgressBinding {
                 product_id: spot.product_id.clone(),
                 button: Some(get_btn.clone()),
@@ -1829,6 +2054,8 @@ impl MsStoreWindow {
             if let Some(win) = weak_g.upgrade() {
                 if win.is_installed_live(&card_g.product_id) {
                     win.launch_app(&card_g.product_id, &card_g.title);
+                } else if msstore::requires_store_purchase(&card_g) {
+                    win.open_store_web_page(&card_g.product_id);
                 } else {
                     win.run_install(&card_g);
                 }
@@ -2175,17 +2402,14 @@ impl MsStoreWindow {
         tag.add_css_class(if installed { "ms-installed-tag" } else { "ms-free-tag" });
         footer.append(&tag);
 
-        let btn_label = if let Some(ref st) = installing {
-            st.compact_button_label()
-        } else if installed {
-            "Open".to_owned()
-        } else {
-            "Get".to_owned()
-        };
-        let btn = gtk::Button::with_label(&btn_label);
+        let action = primary_action_for_card(item, installed, installing.as_ref(), true);
+        let btn = gtk::Button::with_label(action.label());
         btn.add_css_class(if installed { "ms-open-sm" } else { "ms-get-sm" });
-        btn.set_sensitive(!self.is_busy() || installed);
-        if installing.is_some() {
+        if let PrimaryStoreAction::BuyOnWeb { ref tooltip, .. } = action {
+            btn.set_tooltip_text(Some(tooltip));
+        }
+        btn.set_sensitive(!self.is_busy() || installed || matches!(action, PrimaryStoreAction::BuyOnWeb { .. }));
+        if installing.is_some() && matches!(action, PrimaryStoreAction::Install { .. }) {
             self.progress_bindings.borrow_mut().push(ProgressBinding {
                 product_id: item.product_id.clone(),
                 button: Some(btn.clone()),
@@ -2200,6 +2424,8 @@ impl MsStoreWindow {
             if let Some(win) = weak_b.upgrade() {
                 if win.is_installed_live(&item_b.product_id) {
                     win.launch_app(&item_b.product_id, &item_b.title);
+                } else if msstore::requires_store_purchase(&item_b) {
+                    win.open_store_web_page(&item_b.product_id);
                 } else {
                     win.run_install(&item_b);
                 }
@@ -2389,46 +2615,74 @@ impl MsStoreWindow {
             actions.append(&open_btn);
             actions.append(&uninst_btn);
         } else {
-            let label = installing.as_ref().map_or_else(
-                || {
-                    if card.display_price.is_empty() || card.display_price.eq_ignore_ascii_case("Free") {
-                        "Install".to_owned()
-                    } else {
-                        format!("Get · {}", card.display_price)
-                    }
-                },
-                ActiveInstall::detail_button_label,
-            );
-            let get_btn = gtk::Button::with_label(&label);
-            get_btn.add_css_class("ms-get-btn");
-            get_btn.set_width_request(210);
-            get_btn.set_sensitive(!self.is_busy());
-            let weak_i = Rc::downgrade(self);
-            let card_i = card.clone();
-            get_btn.connect_clicked(move |_| {
-                if let Some(win) = weak_i.upgrade() {
-                    win.run_install(&card_i);
-                }
-            });
-            actions.append(&get_btn);
+            let action = primary_action_for_card(card, false, installing.as_ref(), false);
+            match action {
+                PrimaryStoreAction::BuyOnWeb { label, tooltip, url } => {
+                    let buy_btn = gtk::Button::with_label(&label);
+                    buy_btn.add_css_class("ms-get-btn");
+                    buy_btn.set_width_request(240);
+                    buy_btn.set_tooltip_text(Some(&tooltip));
+                    buy_btn.connect_clicked(move |_| {
+                        open_external_store_url(&url);
+                    });
+                    actions.append(&buy_btn);
+                    wrap.append(&actions);
 
-            if let Some(ref st) = installing {
-                let bar = gtk::ProgressBar::builder()
-                    .fraction(f64::from(st.pct.min(100)) / 100.0)
-                    .width_request(260)
-                    .halign(gtk::Align::Start)
-                    .build();
-                bar.add_css_class("ms-progress");
-                self.progress_bindings.borrow_mut().push(ProgressBinding {
-                    product_id: card.product_id.clone(),
-                    button: Some(get_btn),
-                    compact_button: false,
-                    bar: Some(bar.clone()),
-                    status_label: None,
-                });
-                wrap.append(&actions);
-                wrap.append(&bar);
-                return wrap;
+                    let account_ref = self.account.borrow();
+                    if let Some(note_text) = ownership_check_note(card, false, account_ref.as_ref()) {
+                        let note = gtk::Label::builder()
+                            .label(&note_text)
+                            .halign(gtk::Align::Start)
+                            .xalign(0.0)
+                            .wrap(true)
+                            .build();
+                        note.add_css_class("ms-app-sub");
+                        wrap.append(&note);
+                    }
+                    return wrap;
+                }
+                PrimaryStoreAction::Install { label } | PrimaryStoreAction::Open { label } => {
+                    let get_btn = gtk::Button::with_label(&label);
+                    get_btn.add_css_class("ms-get-btn");
+                    get_btn.set_width_request(210);
+                    get_btn.set_sensitive(!self.is_busy());
+                    let weak_i = Rc::downgrade(self);
+                    let card_i = card.clone();
+                    get_btn.connect_clicked(move |_| {
+                        if let Some(win) = weak_i.upgrade() {
+                            win.run_install(&card_i);
+                        }
+                    });
+                    actions.append(&get_btn);
+                    wrap.append(&actions);
+                    if let Some(ref st) = installing {
+                        let bar = gtk::ProgressBar::builder()
+                            .fraction(f64::from(st.pct.min(100)) / 100.0)
+                            .width_request(260)
+                            .halign(gtk::Align::Start)
+                            .build();
+                        bar.add_css_class("ms-progress");
+                        self.progress_bindings.borrow_mut().push(ProgressBinding {
+                            product_id: card.product_id.clone(),
+                            button: Some(get_btn),
+                            compact_button: false,
+                            bar: Some(bar.clone()),
+                            status_label: None,
+                        });
+                        wrap.append(&bar);
+                    }
+                    if let Some(pub_note) = msstore::publisher_managed_note(card) {
+                        let note = gtk::Label::builder()
+                            .label(&pub_note)
+                            .halign(gtk::Align::Start)
+                            .xalign(0.0)
+                            .wrap(true)
+                            .build();
+                        note.add_css_class("ms-app-sub");
+                        wrap.append(&note);
+                    }
+                    return wrap;
+                }
             }
         }
         wrap.append(&actions);
@@ -2597,6 +2851,7 @@ impl MsStoreWindow {
         dialog.present();
     }
 
+    #[allow(clippy::too_many_lines)]
     fn render_library(self: &Rc<Self>) {
         self.clear_content();
         self.back_btn.set_visible(false);
@@ -2611,24 +2866,79 @@ impl MsStoreWindow {
             .hexpand(true)
             .build();
         h.add_css_class("ms-hero-title");
-        let refresh_btn = gtk::Button::with_label("Get updates");
+        let checking = self.checking_updates.get();
+        let refresh_btn = gtk::Button::with_label(if checking { "Checking…" } else { "Get updates" });
         refresh_btn.add_css_class("ms-get-btn");
+        refresh_btn.set_sensitive(!checking && !self.is_busy());
         let weak_r = Rc::downgrade(self);
         refresh_btn.connect_clicked(move |_| {
             if let Some(win) = weak_r.upgrade() {
-                win.refresh_async();
+                win.check_updates_async();
             }
         });
         hdr.append(&h);
         hdr.append(&refresh_btn);
         self.content_box.append(&hdr);
 
-        // Active download row with real percentage + size (#136).
+        let updates_map = self.available_updates.borrow().clone();
+        let formatted_checked_at = self.last_update_check.borrow().as_ref().map(|dt| {
+            let now = glib::DateTime::now_local().or_else(|_| glib::DateTime::now_utc()).unwrap_or_else(|_| dt.clone());
+            format_check_datetime(dt, &now, desktop_uses_24h())
+        });
+        let summary_text = format_library_update_summary(
+            checking,
+            updates_map.len(),
+            formatted_checked_at.as_deref(),
+            self.last_update_error.borrow().as_deref(),
+        );
+        if let Some(summary) = summary_text {
+            let status_lbl = gtk::Label::builder().label(&summary).xalign(0.0).wrap(true).build();
+            status_lbl.add_css_class("ms-app-sub");
+            self.content_box.append(&status_lbl);
+        }
+
+        // Active download / update row with real percentage + size (#136, #504).
         if let Some(active) = self.active_install.borrow().clone() {
             let dl_hdr = gtk::Label::builder().label("Downloading").halign(gtk::Align::Start).build();
             dl_hdr.add_css_class("ms-section-title");
             self.content_box.append(&dl_hdr);
             self.content_box.append(&self.build_active_download_row(&active));
+        }
+
+        // Available updates section with per-app "Update" and "Update all" (#504).
+        if !updates_map.is_empty() {
+            let mut updates: Vec<msstore::StoreAppUpdate> = updates_map.values().cloned().collect();
+            updates.sort_by_key(|u| u.name.to_ascii_lowercase());
+
+            let upd_hdr = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(12).build();
+            let uh = gtk::Label::builder()
+                .label("Updates available")
+                .halign(gtk::Align::Start)
+                .xalign(0.0)
+                .hexpand(true)
+                .build();
+            uh.add_css_class("ms-section-title");
+            let update_all_btn = gtk::Button::with_label("Update all");
+            update_all_btn.add_css_class("ms-get-btn");
+            update_all_btn.set_sensitive(!self.is_busy() && !checking);
+            let weak_all = Rc::downgrade(self);
+            update_all_btn.connect_clicked(move |_| {
+                if let Some(win) = weak_all.upgrade() {
+                    win.start_update_all();
+                }
+            });
+            upd_hdr.append(&uh);
+            upd_hdr.append(&update_all_btn);
+            self.content_box.append(&upd_hdr);
+
+            let upd_list = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(10).build();
+            let busy = self.is_busy();
+            for upd in updates {
+                let row = self.build_update_row(&upd, busy);
+                self.lib_rows.borrow_mut().push(row.clone());
+                upd_list.append(&row);
+            }
+            self.content_box.append(&upd_list);
         }
 
         let items = self.installed_apps.borrow().clone();
@@ -2660,13 +2970,87 @@ impl MsStoreWindow {
             let size_group = gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal);
             let busy = self.is_busy();
             for entry in items {
-                let row = self.build_library_row(entry, busy, &size_group);
+                let avail = updates_map.get(&entry.package.to_ascii_uppercase()).cloned();
+                let row = self.build_library_row(entry, avail, busy, &size_group);
                 self.lib_rows.borrow_mut().push(row.clone());
                 list.append(&row);
             }
             self.content_box.append(&list);
         }
         self.sync_active_page_layout();
+    }
+
+    fn build_update_row(self: &Rc<Self>, upd: &msstore::StoreAppUpdate, busy: bool) -> gtk::Box {
+        let row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(12).build();
+        row.add_css_class("ms-lib-row");
+
+        let icon_path = self
+            .installed_apps
+            .borrow()
+            .iter()
+            .find(|e| e.package.eq_ignore_ascii_case(&upd.product_id))
+            .map_or_default(|e| e.icon.clone());
+        let local_icon = if Path::new(&icon_path).is_absolute() && Path::new(&icon_path).is_file() {
+            Some(icon_path.as_str())
+        } else {
+            None
+        };
+        let fallback_icon = if local_icon.is_some() || icon_path.is_empty() {
+            "applications-utilities-symbolic"
+        } else {
+            icon_path.as_str()
+        };
+
+        let info_row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(14).hexpand(true).build();
+        info_row.append(&self.build_centered_logo_tile(
+            &upd.product_id,
+            None,
+            local_icon,
+            fallback_icon,
+            "tile-slate",
+            40,
+            "ms-tile",
+        ));
+
+        let col = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(2)
+            .hexpand(true)
+            .valign(gtk::Align::Center)
+            .build();
+        let t = gtk::Label::builder()
+            .label(&upd.name)
+            .halign(gtk::Align::Start)
+            .xalign(0.0)
+            .ellipsize(pango::EllipsizeMode::End)
+            .width_chars(1)
+            .build();
+        t.add_css_class("ms-app-title");
+        let ver_line = if upd.installed_version.is_empty() {
+            format!("Version {} available", upd.available_version)
+        } else {
+            format!("{} → {}", upd.installed_version, upd.available_version)
+        };
+        let s = gtk::Label::builder().label(&ver_line).halign(gtk::Align::Start).xalign(0.0).build();
+        s.add_css_class("ms-app-sub");
+        col.append(&t);
+        col.append(&s);
+        info_row.append(&col);
+        row.append(&info_row);
+
+        let upd_btn = gtk::Button::builder().label("Update").width_request(104).valign(gtk::Align::Center).build();
+        upd_btn.add_css_class("ms-get-sm");
+        upd_btn.add_css_class("ms-lib-btn");
+        upd_btn.set_sensitive(!busy);
+        let weak = Rc::downgrade(self);
+        let upd_clone = upd.clone();
+        upd_btn.connect_clicked(move |_| {
+            if let Some(win) = weak.upgrade() {
+                win.start_update_for(&upd_clone);
+            }
+        });
+        row.append(&upd_btn);
+        row
     }
 
     fn build_active_download_row(&self, state: &ActiveInstall) -> gtk::Box {
@@ -2721,7 +3105,13 @@ impl MsStoreWindow {
         row
     }
 
-    fn build_library_row(self: &Rc<Self>, entry: AppEntry, busy: bool, size_group: &gtk::SizeGroup) -> gtk::Box {
+    fn build_library_row(
+        self: &Rc<Self>,
+        entry: AppEntry,
+        available_update: Option<msstore::StoreAppUpdate>,
+        busy: bool,
+        size_group: &gtk::SizeGroup,
+    ) -> gtk::Box {
         let row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(12).build();
         row.add_css_class("ms-lib-row");
 
@@ -2758,7 +3148,14 @@ impl MsStoreWindow {
             .build();
         t.add_css_class("ms-app-title");
         // No Product ID under the app name in Library (#136).
-        let s = gtk::Label::builder().label("Installed").halign(gtk::Align::Start).xalign(0.0).build();
+        let status_label = if let Some(ref upd) = available_update {
+            format!("Update available ({})", upd.available_version)
+        } else if entry.version.is_empty() || entry.version.eq_ignore_ascii_case("installed") {
+            "Installed".to_owned()
+        } else {
+            format!("Installed · {}", entry.version)
+        };
+        let s = gtk::Label::builder().label(&status_label).halign(gtk::Align::Start).xalign(0.0).build();
         s.add_css_class("ms-installed-tag");
         col.append(&t);
         col.append(&s);
@@ -2771,6 +3168,20 @@ impl MsStoreWindow {
             .homogeneous(true)
             .valign(gtk::Align::Center)
             .build();
+        if let Some(upd) = available_update {
+            let upd_btn = gtk::Button::builder().label("Update").width_request(104).build();
+            upd_btn.add_css_class("ms-get-sm");
+            upd_btn.add_css_class("ms-lib-btn");
+            upd_btn.set_sensitive(!busy);
+            size_group.add_widget(&upd_btn);
+            let weak_up = Rc::downgrade(self);
+            upd_btn.connect_clicked(move |_| {
+                if let Some(win) = weak_up.upgrade() {
+                    win.start_update_for(&upd);
+                }
+            });
+            actions.append(&upd_btn);
+        }
         let open_btn = gtk::Button::builder().label("Open").width_request(104).build();
         open_btn.add_css_class("ms-open-sm");
         open_btn.add_css_class("ms-lib-btn");
@@ -2802,7 +3213,19 @@ impl MsStoreWindow {
         row
     }
 
+    fn open_store_web_page(&self, product_id: &str) {
+        if !msstore::valid_msstore_id(product_id) {
+            self.show_notice("This app's Microsoft Store web page could not be opened.", true);
+            return;
+        }
+        open_external_store_url(&msstore::msstore_web_url(product_id));
+    }
+
     fn run_install(self: &Rc<Self>, card: &StoreProductCard) {
+        if msstore::requires_store_purchase(card) {
+            self.open_store_web_page(&card.product_id);
+            return;
+        }
         if self.is_busy() {
             return;
         }
@@ -2906,9 +3329,9 @@ fn run_msstore_install_with_progress(
     if out.status.success() {
         return Ok(());
     }
-    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_owned();
-    let msg = if !stderr.is_empty() {
-        stderr
+    let reason = process::said(&out.stderr);
+    let msg = if !reason.is_empty() {
+        reason
     } else if let Some(last) = tail_output.last() {
         last.clone()
     } else {
@@ -2959,6 +3382,7 @@ fn format_card_meta_line(card: &StoreProductCard) -> String {
 struct MsHeaderParts {
     header: gtk::HeaderBar,
     back_btn: gtk::Button,
+    logo: gtk::Image,
     brand_lbl: gtk::Label,
     search_entry: gtk::SearchEntry,
     account_slot: gtk::Box,
@@ -3014,7 +3438,8 @@ fn build_notice_bar() -> (gtk::Box, gtk::Label) {
         .visible(false)
         .build();
     bar.add_css_class("ms-notice-bar");
-    let lbl = gtk::Label::builder().halign(gtk::Align::Start).xalign(0.0).hexpand(true).wrap(true).build();
+    // the label fills the bar: aligned to one side, GTK would give a wrapped text only a narrow column
+    let lbl = gtk::Label::builder().xalign(0.0).hexpand(true).wrap(true).build();
     let dismiss = gtk::Button::from_icon_name("window-close-symbolic");
     dismiss.add_css_class("ms-secondary-btn");
     let bar_c = bar.clone();
@@ -3053,7 +3478,7 @@ fn build_ms_header() -> MsHeaderParts {
 
     let account_slot = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(6).build();
     header.pack_end(&account_slot);
-    MsHeaderParts { header, back_btn, brand_lbl, search_entry, account_slot }
+    MsHeaderParts { header, back_btn, logo, brand_lbl, search_entry, account_slot }
 }
 
 fn build_ms_rail() -> MsRailParts {
@@ -3072,6 +3497,7 @@ fn build_ms_rail() -> MsRailParts {
         }
         let btn = gtk::Button::new();
         btn.add_css_class("ms-rail-btn");
+        btn.update_property(&[gtk::accessible::Property::Label(nav.label())]);
         let inner =
             gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(3).halign(gtk::Align::Center).build();
         let ico = gtk::Image::from_icon_name(nav.icon());
@@ -3302,6 +3728,79 @@ fn build_additional_info_expander(
     (wrap, rows)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum PrimaryStoreAction {
+    Open { label: String },
+    Install { label: String },
+    BuyOnWeb { label: String, tooltip: String, url: String },
+}
+
+impl PrimaryStoreAction {
+    fn label(&self) -> &str {
+        match self {
+            Self::Open { label } | Self::Install { label } | Self::BuyOnWeb { label, .. } => label,
+        }
+    }
+}
+
+fn primary_action_for_card(
+    card: &StoreProductCard,
+    installed: bool,
+    installing: Option<&ActiveInstall>,
+    compact: bool,
+) -> PrimaryStoreAction {
+    if installed {
+        return PrimaryStoreAction::Open { label: "Open".to_owned() };
+    }
+    if msstore::requires_store_purchase(card) {
+        let url = msstore::msstore_web_url(&card.product_id);
+        let label = if compact { "Buy on web".to_owned() } else { "Buy on Microsoft's website".to_owned() };
+        return PrimaryStoreAction::BuyOnWeb { label, tooltip: format!("Buy on Microsoft's website ({url})"), url };
+    }
+    if let Some(st) = installing {
+        let label = if compact { st.compact_button_label() } else { st.detail_button_label() };
+        return PrimaryStoreAction::Install { label };
+    }
+    PrimaryStoreAction::Install { label: if compact { "Get".to_owned() } else { "Install".to_owned() } }
+}
+
+fn ownership_check_note(
+    card: &StoreProductCard,
+    installed: bool,
+    account: Option<&msstore::MsAccountInfo>,
+) -> Option<String> {
+    if installed || !msstore::requires_store_purchase(card) {
+        return None;
+    }
+    let price_note = if card.display_price.trim().is_empty() || card.display_price.eq_ignore_ascii_case("Paid") {
+        String::new()
+    } else if card.display_price.eq_ignore_ascii_case("Included") {
+        "Requires a purchase or subscription. ".to_owned()
+    } else {
+        format!("Listed at {}. ", card.display_price.trim())
+    };
+    Some(match account {
+        Some(acc) => {
+            let who = if acc.email.trim().is_empty() { acc.display_name.as_str() } else { acc.email.as_str() };
+            format!(
+                "{price_note}Signed in as {who}, but NeoDesk cannot check which paid Microsoft Store apps your account owns. Buy or manage purchases on Microsoft's website."
+            )
+        }
+        None => {
+            format!(
+                "{price_note}Paid apps must be purchased on Microsoft's website. NeoDesk cannot check Microsoft Store purchase ownership."
+            )
+        }
+    })
+}
+
+fn open_external_store_url(url: &str) {
+    let mut run = |argv: &[String]| neodesk_core::launching::spawn_here(argv);
+    if let Err(err) = neodesk_core::launching::open_target(url, &mut run) {
+        neodesk_core::launching::tell_not_opened_in_background(err);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3339,5 +3838,146 @@ mod tests {
         assert_eq!(st.compact_button_label(), "42%");
         assert_eq!(st.detail_button_label(), "Downloading 42% (18.4M / 43.8M)");
         assert_eq!(st.library_status_line(), "Downloading · 42% · 18.4M / 43.8M");
+    }
+
+    #[test]
+    fn paid_product_shows_buy_on_microsoft_website_and_ownership_note() {
+        // Recorded live Microsoft Store v9 response for Crosshair X ($4.99).
+        let paid_json = serde_json::json!({
+            "Payload": {
+                "ProductId": "9P8PRDD1ZM6L",
+                "Title": "Crosshair X",
+                "PublisherName": "CenterPoint Gaming",
+                "DisplayPrice": "$4.99",
+                "Price": 4.99,
+                "Categories": ["Utilities & tools"]
+            }
+        });
+        let detail = msstore::parse_v9_product_detail(&paid_json, "9P8PRDD1ZM6L").expect("detail");
+        assert!(!detail.card.is_free);
+
+        let action = primary_action_for_card(&detail.card, false, None, false);
+        assert_eq!(
+            action,
+            PrimaryStoreAction::BuyOnWeb {
+                label: "Buy on Microsoft's website".to_owned(),
+                tooltip: "Buy on Microsoft's website (https://apps.microsoft.com/detail/9P8PRDD1ZM6L)".to_owned(),
+                url: "https://apps.microsoft.com/detail/9P8PRDD1ZM6L".to_owned(),
+            }
+        );
+
+        let compact = primary_action_for_card(&detail.card, false, None, true);
+        assert!(matches!(compact, PrimaryStoreAction::BuyOnWeb { .. }), "compact card must never offer direct install");
+
+        let acct = msstore::MsAccountInfo {
+            display_name: "Alex Rivera".to_owned(),
+            email: "alex@example.com".to_owned(),
+            initials: "AR".to_owned(),
+        };
+        let signed_in_note = ownership_check_note(&detail.card, false, Some(&acct)).expect("signed-in note");
+        assert!(signed_in_note.contains("cannot check which paid Microsoft Store apps your account owns"));
+        assert!(signed_in_note.contains("$4.99"));
+        let signed_out_note = ownership_check_note(&detail.card, false, None).expect("signed-out note");
+        assert!(signed_out_note.contains("Microsoft's website"));
+
+        // Publisher-managed desktop app tagged "Paid" (Adobe Photoshop XPFD4T9N395QN6): keeps its
+        // "Paid" tag, offers Install, shows the publisher-managed line, and has no Store purchase block.
+        let photoshop_json = serde_json::json!({
+            "Payload": {
+                "ProductId": "XPFD4T9N395QN6",
+                "Title": "Adobe Photoshop",
+                "PublisherName": "ADOBE INC.",
+                "DisplayPrice": "Paid",
+                "Price": 0.0
+            }
+        });
+        let ps_det = msstore::parse_v9_product_detail(&photoshop_json, "XPFD4T9N395QN6").expect("photoshop detail");
+        assert_eq!(ps_det.card.display_price, "Paid");
+        assert_eq!(
+            primary_action_for_card(&ps_det.card, false, None, false),
+            PrimaryStoreAction::Install { label: "Install".to_owned() }
+        );
+        assert_eq!(
+            primary_action_for_card(&ps_det.card, false, None, true),
+            PrimaryStoreAction::Install { label: "Get".to_owned() }
+        );
+        assert_eq!(ownership_check_note(&ps_det.card, false, Some(&acct)), None);
+        assert_eq!(
+            msstore::publisher_managed_note(&ps_det.card).as_deref(),
+            Some("ADOBE INC. provides, updates, and manages install location")
+        );
+
+        // Subscription-included Store game (Minecraft 9NXP44L49SHJ) opens Microsoft's website.
+        let sub_json = serde_json::json!({
+            "Payload": {
+                "ProductId": "9NXP44L49SHJ",
+                "Title": "Minecraft",
+                "PublisherName": "Mojang",
+                "DisplayPrice": "Included",
+                "Price": 0.0
+            }
+        });
+        let sub_det = msstore::parse_v9_product_detail(&sub_json, "9NXP44L49SHJ").expect("sub detail");
+        assert!(matches!(
+            primary_action_for_card(&sub_det.card, false, None, false),
+            PrimaryStoreAction::BuyOnWeb { .. }
+        ));
+        assert!(ownership_check_note(&sub_det.card, false, None).is_some());
+
+        // Free app still shows Install and has no ownership warning.
+        let free_json = serde_json::json!({
+            "Payload": {
+                "ProductId": "XP9KHM4BK9FZ7Q",
+                "Title": "Visual Studio Code",
+                "DisplayPrice": "Free",
+                "Price": 0.0
+            }
+        });
+        let free_det = msstore::parse_v9_product_detail(&free_json, "XP9KHM4BK9FZ7Q").expect("free detail");
+        assert_eq!(
+            primary_action_for_card(&free_det.card, false, None, false),
+            PrimaryStoreAction::Install { label: "Install".to_owned() }
+        );
+        assert_eq!(ownership_check_note(&free_det.card, false, Some(&acct)), None);
+    }
+
+    #[test]
+    fn library_update_summary_and_clock_formatting_cover_12h_24h_days_and_batch_failures() {
+        assert_eq!(format_library_update_summary(false, 0, None, None), None);
+        assert_eq!(format_library_update_summary(true, 0, None, None).as_deref(), Some("Checking for updates…"));
+        assert_eq!(
+            format_library_update_summary(false, 0, Some("today at 11:35"), None).as_deref(),
+            Some("Everything is up to date · Checked today at 11:35")
+        );
+        assert_eq!(
+            format_library_update_summary(false, 1, Some("today at 11:35"), None).as_deref(),
+            Some("1 update available · Checked today at 11:35")
+        );
+        assert_eq!(
+            format_library_update_summary(false, 3, Some("today at 11:35"), None).as_deref(),
+            Some("3 updates available · Checked today at 11:35")
+        );
+        assert_eq!(
+            format_library_update_summary(false, 0, Some("today at 11:35"), Some("network offline")).as_deref(),
+            Some("Could not check for updates: network offline")
+        );
+
+        let tz = glib::TimeZone::utc();
+        let checked = glib::DateTime::new(&tz, 2027, 1, 2, 14, 5, 0.0).expect("checked dt");
+        let same_day = glib::DateTime::new(&tz, 2027, 1, 2, 18, 0, 0.0).expect("same day");
+        let next_day = glib::DateTime::new(&tz, 2027, 1, 3, 9, 0, 0.0).expect("next day");
+        let later_day = glib::DateTime::new(&tz, 2027, 1, 5, 9, 0, 0.0).expect("later day");
+        assert_eq!(format_check_datetime(&checked, &same_day, true), "today at 14:05");
+        assert_eq!(format_check_datetime(&checked, &same_day, false), "today at 2:05 PM");
+        assert_eq!(format_check_datetime(&checked, &next_day, true), "yesterday at 14:05");
+        assert_eq!(format_check_datetime(&checked, &next_day, false), "yesterday at 2:05 PM");
+        assert_eq!(format_check_datetime(&checked, &later_day, true), "Jan 2 at 14:05");
+        assert_eq!(format_check_datetime(&checked, &later_day, false), "Jan 2 at 2:05 PM");
+
+        assert_eq!(format_batch_update_failures(&[]), None);
+        assert_eq!(
+            format_batch_update_failures(&["VLC (Close VLC to update it)".to_owned()]).as_deref(),
+            Some("Could not update: VLC (Close VLC to update it).")
+        );
     }
 }

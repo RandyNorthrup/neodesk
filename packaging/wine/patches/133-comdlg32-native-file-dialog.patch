@@ -1,3 +1,14 @@
+
+From: Randy Northrup <randy.northrup@gmail.com>
+Date: Thu, 31 Dec 2026 09:31:26 -0800
+Subject: [PATCH] comdlg32: Use the desktop's file dialogs through its portal.
+
+IFileOpenDialog, IFileSaveDialog, GetOpenFileName and GetSaveFileName ask
+org.freedesktop.portal.FileChooser, with the program's window as the parent
+(xdg-foreign-unstable-v2). Programs that change the dialog with
+IFileDialogCustomize, hooks or templates keep the built-in one, which no longer
+lists the Unix root.
+
 diff --git a/dlls/comdlg32/Makefile.in b/dlls/comdlg32/Makefile.in
 index 4de12ae..4f9ce12 100644
 --- a/dlls/comdlg32/Makefile.in

@@ -130,18 +130,24 @@ def _session_bus(drive: Drive) -> Gio.DBusConnection:
     )
 
 
-def _menubar_state(bus: Gio.DBusConnection) -> tuple[bool, bool]:
-    reply = bus.call_sync(
-        MENUBAR_BUS,
-        MENUBAR_PATH,
-        MENUBAR_IFACE,
-        "State",
-        None,
-        GLib.VariantType("(bb)"),
-        Gio.DBusCallFlags.NONE,
-        2000,
-        None,
-    )
+def _menubar_state(bus: Gio.DBusConnection) -> tuple[bool, bool] | None:
+    """Whether the menu bar is available and open; None while the bar that starts hasn't taken its name yet."""
+    try:
+        reply = bus.call_sync(
+            MENUBAR_BUS,
+            MENUBAR_PATH,
+            MENUBAR_IFACE,
+            "State",
+            None,
+            GLib.VariantType("(bb)"),
+            Gio.DBusCallFlags.NONE,
+            2000,
+            None,
+        )
+    except GLib.Error as error:
+        if error.matches(Gio.dbus_error_quark(), Gio.DBusError.SERVICE_UNKNOWN):
+            return None
+        raise
     available, is_open = reply.unpack()
     return bool(available), bool(is_open)
 

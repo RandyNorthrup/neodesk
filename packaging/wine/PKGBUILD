@@ -323,7 +323,12 @@ PY
 		137-user32-wineboot-end-session-block-reason.patch \
 		138-winewayland-no-older-configure.patch \
 		140-winebus-ends-on-sigterm.patch \
-		141-winewayland-tray-icon-waits.patch; do
+		141-winewayland-tray-icon-waits.patch \
+		142-ieframe-intshcut-propstorage.patch \
+		143-ntdll-rtlgetcurrentdirectory-call-first.patch \
+		144-comctl32-link-control.patch \
+		145-ntdll-free-library-dependencies.patch \
+		146-wow64win-caption-buttons.patch; do
 		if [ -f "$patch_dir/$p" ]; then
 			msg2 "Applying NeoDesk patch $p"
 			patch --batch -Np1 -i "$patch_dir/$p"

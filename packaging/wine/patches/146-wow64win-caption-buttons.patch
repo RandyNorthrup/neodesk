@@ -1,0 +1,57 @@
+From: Randy Northrup <randy.northrup@gmail.com>
+Date: Sat, 2 Jan 2027 07:15:32 -0800
+Subject: [PATCH] wow64win: The buttons of a title bar get all of their data in
+ 32-bit programs.
+
+draw_non_client_button_params has fields for the hover state, the colors and
+the size of the sign, and for the buttons that DWM draws. The conversion for
+32-bit programs copied only the fields before them, and user32 read the others
+from uninitialized memory: a title bar of a 32-bit program had blocks of any
+color where its buttons belong. The buttons of an extended frame weren't drawn
+at all, because user32 checks the size of the structure there.
+
+Tested with packaging/wine/tests/caption-buttons.c, 64 and 32 bits.
+
+Signed-off-by: Randy Northrup <randy.northrup@gmail.com>
+---
+ dlls/wow64win/user.c | 18 ++++++++++++++++++
+ 1 file changed, 18 insertions(+)
+
+diff --git a/dlls/wow64win/user.c b/dlls/wow64win/user.c
+index 72930c9..e55b591 100644
+--- a/dlls/wow64win/user.c
++++ b/dlls/wow64win/user.c
+@@ -1174,6 +1174,15 @@ static NTSTATUS WINAPI wow64_NtUserDrawNonClientButton( void *arg, ULONG size )
+         RECT rect;
+         BOOL down;
+         BOOL grayed;
++        BOOL hot;
++        RECT dwm_button[3];
++        RECT dwm_visible;
++        COLORREF dwm_bg;
++        COLORREF dwm_fg;
++        UINT dwm_hot;
++        UINT dwm_down;
++        UINT dwm_glyph;
++        BOOL dwm_zoomed;
+     } params32;
+ 
+     params32.hwnd = HandleToUlong( params->hwnd );
+@@ -1182,6 +1191,15 @@ static NTSTATUS WINAPI wow64_NtUserDrawNonClientButton( void *arg, ULONG size )
+     params32.rect = params->rect;
+     params32.down = params->down;
+     params32.grayed = params->grayed;
++    params32.hot = params->hot;
++    memcpy( params32.dwm_button, params->dwm_button, sizeof(params32.dwm_button) );
++    params32.dwm_visible = params->dwm_visible;
++    params32.dwm_bg = params->dwm_bg;
++    params32.dwm_fg = params->dwm_fg;
++    params32.dwm_hot = params->dwm_hot;
++    params32.dwm_down = params->dwm_down;
++    params32.dwm_glyph = params->dwm_glyph;
++    params32.dwm_zoomed = params->dwm_zoomed;
+     return dispatch_callback( NtUserDrawNonClientButton, &params32, sizeof(params32) );
+ }
+ 
+-- 
+2.98.0

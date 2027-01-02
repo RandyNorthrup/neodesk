@@ -18,6 +18,7 @@ use std::rc::Rc;
 use futures_util::StreamExt;
 use gtk::prelude::*;
 use gtk::{gio, glib};
+use neodesk_core::helper;
 use neodesk_explorer_core::drives::{self, DriveInfo, TargetDisk};
 use neodesk_explorer_core::size;
 
@@ -170,14 +171,8 @@ fn spawn_helper_worker(
         let stderr_text = stderr_handle.and_then(|h| h.join().ok()).unwrap_or_default();
         let result = match status {
             Ok(s) if s.success() => Ok(()),
-            Ok(s) => {
-                let msg = stderr_text.trim();
-                if msg.is_empty() {
-                    Err(format!("Operation canceled or failed (exit {}).", s.code().unwrap_or(1)))
-                } else {
-                    Err(msg.strip_prefix("neodesk-helper: ").unwrap_or(msg).to_owned())
-                }
-            }
+            Ok(s) => Err(helper::reason(s.code(), stderr_text.as_bytes())
+                .unwrap_or_else(|| format!("Operation canceled or failed (exit {}).", s.code().unwrap_or(1)))),
             Err(err) => Err(err.to_string()),
         };
         let _ = tx.unbounded_send(StreamEvent::Finished(result));

@@ -14,15 +14,21 @@
 //! Every installed Store app automatically receives a native zero-branding `.desktop` launcher, extracted icon,
 //! and clean 1-click uninstall support.
 
-use std::collections::HashMap;
+use std::cmp::Ordering;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 
-use neodesk_compat_core::pkgmgr::{InstalledPackage, ResolvedWingetInstaller, WingetInstallerType, WingetSwitches};
-use neodesk_compat_core::prefix::sanitize_app_id;
+use neodesk_compat_core::pkgmgr::{
+    InstalledPackage, PackageLedger, PkgSource, ResolvedWingetInstaller, WingetInstallerType, WingetSwitches,
+    package_ledger_path,
+};
+use neodesk_compat_core::prefix::{load_manifest, prefix_dir, sanitize_app_id};
 use neodesk_core::paths::XdgDirs;
 use serde_json::{Value, json};
 
@@ -34,6 +40,7 @@ use crate::uninstall_installed_app;
 
 const STOREEDGE_SEARCH_URL: &str = "https://storeedgefd.dsx.mp.microsoft.com/v9.0/manifestSearch";
 const STOREEDGE_MANIFEST_BASE: &str = "https://storeedgefd.dsx.mp.microsoft.com/v9.0/packageManifests";
+const STOREEDGE_PRODUCTS_BASE: &str = "https://storeedgefd.dsx.mp.microsoft.com/v9.0/products";
 const DISPLAY_CATALOG_BASE: &str = "https://displaycatalog.mp.microsoft.com/v7.0/products";
 const FE3_ENDPOINT: &str = "https://fe3.delivery.mp.microsoft.com/ClientWebService/client.asmx";
 const FE3_SECURED_ENDPOINT: &str = "https://fe3.delivery.mp.microsoft.com/ClientWebService/client.asmx/secured";
@@ -81,6 +88,170 @@ pub fn is_valid_msstore_id(id: &str) -> bool {
 #[must_use]
 pub fn msstore_app_id(product_id: &str) -> String {
     sanitize_app_id(&format!("msstore-{}", product_id.trim().to_ascii_lowercase()))
+}
+
+/// Extract a validated uppercase Microsoft Store Product ID (`XP*` or `9*`) from a managed package ID
+/// such as `msstore-9wzdncrfhvn5` or `msstore-xpdm1zw6815mqm`.
+#[must_use]
+pub fn extract_msstore_product_id(pkg_id: &str) -> Option<String> {
+    let trimmed = pkg_id.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    let raw = lower.strip_prefix("msstore-")?;
+    if !is_valid_msstore_id(raw) {
+        return None;
+    }
+    Some(raw.to_ascii_uppercase())
+}
+
+fn is_placeholder_version(raw: &str) -> bool {
+    let t = raw.trim();
+    t.is_empty()
+        || t.eq_ignore_ascii_case("unknown")
+        || t.eq_ignore_ascii_case("latest")
+        || t.eq_ignore_ascii_case("installed")
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct VersionPart {
+    number: u64,
+    other: String,
+}
+
+impl VersionPart {
+    fn parse(raw: &str) -> Self {
+        let digit_end = raw.bytes().take_while(u8::is_ascii_digit).count();
+        let number = if digit_end == 0 { 0 } else { raw[..digit_end].parse::<u64>().unwrap_or(u64::MAX) };
+        let other = raw[digit_end..].to_ascii_lowercase();
+        Self { number, other }
+    }
+
+    fn is_zero(&self) -> bool {
+        self.number == 0 && self.other.is_empty()
+    }
+}
+
+impl Ord for VersionPart {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.number
+            .cmp(&other.number)
+            // Winget `Version::Part`: a part with no trailing text (`1.2.3`) is newer than one with
+            // trailing text (`1.2.3-rc1`).
+            .then_with(|| self.other.is_empty().cmp(&other.other.is_empty()))
+            .then_with(|| self.other.cmp(&other.other))
+    }
+}
+
+impl PartialOrd for VersionPart {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+fn parse_winget_version_parts(raw: &str) -> Vec<VersionPart> {
+    let trimmed = raw.trim();
+    let stripped = match trimmed.as_bytes() {
+        [b'v' | b'V', next, ..] if next.is_ascii_digit() => &trimmed[1..],
+        _ => trimmed,
+    };
+    let mut parts: Vec<VersionPart> = stripped.split('.').map(VersionPart::parse).collect();
+    while parts.last().is_some_and(VersionPart::is_zero) {
+        parts.pop();
+    }
+    parts
+}
+
+/// Return `true` when `available` represents a newer release than `installed`.
+///
+/// Follows winget's `Versions.cpp` `Version::Part` rule: split on `.`, parse each part as a
+/// leading numeric value plus trailing text, compare numbers first, then treat an empty suffix
+/// (`1.2.3`) as newer than a non-empty suffix (`1.2.3-rc1`), then compare suffixes
+/// case-insensitively (`2024-11-05 < 2024-12-01`, `1.2.3-beta2 < 1.2.3-beta3`), ignoring trailing
+/// `.0` parts. An empty or placeholder installed version (`"unknown"`, `"latest"`, `"installed"`)
+/// is treated as older than any concrete available version, while an empty or placeholder available
+/// version never advertises an update.
+#[must_use]
+pub fn is_version_newer(installed: &str, available: &str) -> bool {
+    if is_placeholder_version(available) {
+        return false;
+    }
+    if is_placeholder_version(installed) {
+        return true;
+    }
+    let inst = parse_winget_version_parts(installed);
+    let avail = parse_winget_version_parts(available);
+    let zero = VersionPart { number: 0, other: String::new() };
+    let len = inst.len().max(avail.len());
+    for idx in 0..len {
+        let a = inst.get(idx).unwrap_or(&zero);
+        let b = avail.get(idx).unwrap_or(&zero);
+        match b.cmp(a) {
+            Ordering::Greater => return true,
+            Ordering::Less => return false,
+            Ordering::Equal => {}
+        }
+    }
+    false
+}
+
+/// Latest release version reported by Microsoft Store for a single product (`#504`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MsStoreLatestVersion {
+    /// Canonical uppercase Product ID (`XP*` or `9*`).
+    pub product_id: String,
+    /// Human-readable display title.
+    pub name: String,
+    /// Latest available version string (`StoreEdge` `PackageVersion` or FE3 `PackageMoniker` version).
+    pub version: String,
+    /// Package delivery kind (`win32` or `msix`).
+    pub kind: String,
+}
+
+/// An installed Microsoft Store app with a newer version available (`#504`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MsStoreAvailableUpdate {
+    /// Canonical uppercase Product ID (`XP*` or `9*`).
+    pub product_id: String,
+    /// Isolated prefix / ledger app ID (`msstore-<lower>`).
+    pub app_id: String,
+    /// Human-readable app title.
+    pub name: String,
+    /// Currently installed version recorded locally.
+    pub installed_version: String,
+    /// Newer version available from Microsoft Store.
+    pub available_version: String,
+    /// Package delivery kind (`win32` or `msix`).
+    pub kind: String,
+}
+
+/// Full result of checking all installed Microsoft Store apps for updates (`#504`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MsStoreUpdateCheckReport {
+    /// UTC timestamp when the check completed (RFC 3339).
+    pub checked_at_utc: String,
+    /// Total number of installed Microsoft Store apps inspected.
+    pub checked_count: usize,
+    /// Installed apps with a newer version available.
+    pub updates: Vec<MsStoreAvailableUpdate>,
+    /// Per-app lookup failures (non-fatal so remaining apps still report updates).
+    pub errors: Vec<String>,
+}
+
+/// Serialize a Microsoft Store update check report to JSON (`--check-msstore-updates --json`).
+#[must_use]
+pub fn update_report_to_json(report: &MsStoreUpdateCheckReport) -> Value {
+    json!({
+        "checked_at_utc": report.checked_at_utc,
+        "checked_count": report.checked_count,
+        "updates": report.updates.iter().map(|u| json!({
+            "product_id": u.product_id,
+            "app_id": u.app_id,
+            "name": u.name,
+            "installed_version": u.installed_version,
+            "available_version": u.available_version,
+            "kind": u.kind,
+        })).collect::<Vec<_>>(),
+        "errors": report.errors,
+    })
 }
 
 fn curl_json(url: &str, post_body: Option<&str>) -> Result<Value, String> {
@@ -586,11 +757,15 @@ fn select_best_fe3_candidate(sync_xml: &str, package_identity_name: &str) -> Opt
     best.map(|(_, _, c)| c)
 }
 
-fn resolve_fe3_msix_download(
+fn format_fe3_version(v: [u64; 4]) -> String {
+    format!("{}.{}.{}.{}", v[0], v[1], v[2], v[3])
+}
+
+fn resolve_fe3_best_candidate(
     ca_file: &Path,
     wu_category_id: &str,
     package_identity_name: &str,
-) -> Result<(String, String, String, Fe3Digest), String> {
+) -> Result<Fe3Candidate, String> {
     let now =
         glib::DateTime::now_utc().and_then(|d| d.format("%Y-%m-%dT%H:%M:%SZ")).map_err(|e| e.to_string())?.to_string();
 
@@ -624,9 +799,17 @@ fn resolve_fe3_msix_download(
         "http://www.microsoft.com/SoftwareDistribution/Server/ClientWebService/SyncUpdates",
         &sync_body,
     )?;
-    let cand = select_best_fe3_candidate(&sync_resp, package_identity_name).ok_or_else(|| {
+    select_best_fe3_candidate(&sync_resp, package_identity_name).ok_or_else(|| {
         "This Microsoft Store package is DRM-encrypted or unavailable for standalone download.".to_owned()
-    })?;
+    })
+}
+
+fn resolve_fe3_msix_download(
+    ca_file: &Path,
+    wu_category_id: &str,
+    package_identity_name: &str,
+) -> Result<(String, String, String, Fe3Digest), String> {
+    let cand = resolve_fe3_best_candidate(ca_file, wu_category_id, package_identity_name)?;
 
     let url_body = format!(
         r#"<GetExtendedUpdateInfo2 xmlns="http://www.microsoft.com/SoftwareDistribution/Server/ClientWebService">
@@ -658,25 +841,371 @@ fn resolve_fe3_msix_download(
     }
     let dl_url =
         best_url.ok_or_else(|| "Microsoft Store delivery service returned no download URL for package".to_owned())?;
-    let ver_str = format!(
-        "{}.{}.{}.{}",
-        cand.version_tuple[0], cand.version_tuple[1], cand.version_tuple[2], cand.version_tuple[3]
-    );
+    let ver_str = format_fe3_version(cand.version_tuple);
     Ok((dl_url, cand.filename, ver_str, cand.digest))
 }
 
-/// Download, verify, silently install, and natively integrate any official Microsoft Store application
-/// (both Win32 `XP*` installers and MSIX/APPX `9*` Store packages) (`H264`).
+/// Look up the latest live version for a Microsoft Store product (`XP*` Win32 manifest `PackageVersion`
+/// or `9*` MSIX FE3 `PackageMoniker` version via `parse_moniker_version`) (`#504`).
 ///
 /// # Errors
-/// Returns a user-facing error if the product ID is invalid, unavailable, fails checksum validation,
-/// or fails installation.
+/// Returns an error if the Product ID is invalid or neither `StoreEdgeFD` nor `DisplayCatalog`/FE3 returns a version.
+pub fn check_latest_msstore_version(product_id: &str, temp_root: &Path) -> Result<MsStoreLatestVersion, String> {
+    let pid = product_id.trim().to_ascii_uppercase();
+    if !is_valid_msstore_id(&pid) {
+        return Err(format!("invalid Microsoft Store Product ID '{pid}'"));
+    }
+
+    // 1. Win32 Microsoft Store packages (`XP*`): read `PackageVersion` from StoreEdgeFD manifest.
+    let manifest_url = format!("{STOREEDGE_MANIFEST_BASE}/{pid}");
+    let edge = curl_json(&manifest_url, None).ok().map(|v| parse_storeedge_manifest(&v, &pid));
+    if let Some(ref em) = edge
+        && em.installer.is_some()
+        && !is_placeholder_version(&em.version)
+    {
+        return Ok(MsStoreLatestVersion {
+            product_id: pid,
+            name: em.name.clone(),
+            version: em.version.clone(),
+            kind: "win32".to_owned(),
+        });
+    }
+
+    // 2. MSIX / APPX Microsoft Store packages (`9*`): compare against FE3 `PackageMoniker` version.
+    let catalog_url = format!("{DISPLAY_CATALOG_BASE}?bigIds={pid}&market=US&languages=en-US");
+    let dc_json = curl_json(&catalog_url, None)?;
+    let dc = parse_display_catalog(&dc_json)
+        .ok_or_else(|| format!("Microsoft Store product '{pid}' has no downloadable Windows package"))?;
+    let title =
+        if dc.title.is_empty() { edge.as_ref().map_or_else(|| pid.clone(), |e| e.name.clone()) } else { dc.title };
+    let ca_file = ensure_pinned_ms_ca_path(temp_root)?;
+    let cand = resolve_fe3_best_candidate(&ca_file, &dc.wu_category_id, &dc.package_identity_name)?;
+    Ok(MsStoreLatestVersion {
+        product_id: pid,
+        name: title,
+        version: format_fe3_version(cand.version_tuple),
+        kind: "msix".to_owned(),
+    })
+}
+
+/// Collect installed Microsoft Store apps from both the package ledger and isolated `msstore-*` prefixes.
+#[must_use]
+pub fn list_installed_msstore_records(dirs: &XdgDirs) -> Vec<(String, String, String, String)> {
+    let mut records: Vec<(String, String, String, String)> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    if let Ok(ledger) = PackageLedger::load(&package_ledger_path(dirs)) {
+        for pkg in ledger.list(Some(PkgSource::Winget)) {
+            if let Some(pid) = extract_msstore_product_id(&pkg.id)
+                && seen.insert(pid.clone())
+            {
+                records.push((pid, pkg.app_id.clone(), pkg.name.clone(), pkg.version.clone()));
+            }
+        }
+    }
+    let prefixes_dir = dirs.data_home.join("neodesk/compat/windows");
+    if let Ok(entries) = fs::read_dir(prefixes_dir) {
+        for entry in entries.flatten() {
+            let fname = entry.file_name();
+            let Some(slug) = fname.to_str() else { continue };
+            let Some(pid) = extract_msstore_product_id(slug) else { continue };
+            if !seen.insert(pid.clone()) {
+                continue;
+            }
+            let Ok(manifest) = load_manifest(&entry.path()) else { continue };
+            records.push((pid, slug.to_owned(), manifest.name, String::new()));
+        }
+    }
+    records.sort_by_key(|a| a.2.to_ascii_lowercase());
+    records
+}
+
+/// Check every installed Microsoft Store app for available updates (`#504`).
+///
+/// # Errors
+/// Returns an error only if creating the temporary working folder fails; individual app lookup errors
+/// are collected in `MsStoreUpdateCheckReport::errors` so remaining apps still report updates.
+pub fn check_msstore_updates(dirs: &XdgDirs, filter: Option<&str>) -> Result<MsStoreUpdateCheckReport, String> {
+    let work = TempWorkDir(pkgmgr_temp_dir(dirs, "msstore-update-check")?);
+    let q_low = filter.map(|s| s.trim().to_ascii_lowercase()).filter(|s| !s.is_empty());
+    let installed: Vec<(String, String, String, String)> = list_installed_msstore_records(dirs)
+        .into_iter()
+        .filter(|(pid, app_id, name, _)| {
+            q_low.as_deref().is_none_or(|q| {
+                pid.to_ascii_lowercase() == q
+                    || app_id.to_ascii_lowercase() == q
+                    || name.to_ascii_lowercase().contains(q)
+            })
+        })
+        .collect();
+
+    // Pre-materialize the pinned CA bundle once before spawning parallel workers so threads never race writing it.
+    let _ = ensure_pinned_ms_ca_path(&work.0);
+    let updates = Mutex::new(Vec::new());
+    let errors = Mutex::new(Vec::new());
+    let next_idx = AtomicUsize::new(0);
+    let worker_count = installed.len().clamp(1, 4);
+    std::thread::scope(|scope| {
+        for _ in 0..worker_count {
+            scope.spawn(|| {
+                loop {
+                    let idx = next_idx.fetch_add(1, AtomicOrdering::Relaxed);
+                    let Some((pid, app_id, name, installed_version)) = installed.get(idx) else {
+                        break;
+                    };
+                    match check_latest_msstore_version(pid, &work.0) {
+                        Ok(latest) => {
+                            if is_version_newer(installed_version, &latest.version) {
+                                let display_name = if name.trim().is_empty() { latest.name } else { name.clone() };
+                                if let Ok(mut guard) = updates.lock() {
+                                    guard.push(MsStoreAvailableUpdate {
+                                        product_id: pid.clone(),
+                                        app_id: app_id.clone(),
+                                        name: display_name,
+                                        installed_version: installed_version.clone(),
+                                        available_version: latest.version,
+                                        kind: latest.kind,
+                                    });
+                                }
+                            }
+                        }
+                        Err(err) => {
+                            if let Ok(mut guard) = errors.lock() {
+                                guard.push(format!("{name} ({pid}): {err}"));
+                            }
+                        }
+                    }
+                }
+            });
+        }
+    });
+    let mut updates = updates.into_inner().unwrap_or_default();
+    updates.sort_by_key(|u| u.name.to_ascii_lowercase());
+    let mut errors = errors.into_inner().unwrap_or_default();
+    errors.sort();
+
+    let checked_at_utc = glib::DateTime::now_utc()
+        .and_then(|d| d.format("%Y-%m-%dT%H:%M:%SZ"))
+        .map_or_else(|_| String::new(), |s| s.to_string());
+    Ok(MsStoreUpdateCheckReport { checked_at_utc, checked_count: installed.len(), updates, errors })
+}
+
+/// Canonical Microsoft Store web product page URL (`https://apps.microsoft.com/detail/<ID>`).
+#[must_use]
+pub fn msstore_web_url(product_id: &str) -> String {
+    format!("https://apps.microsoft.com/detail/{}", product_id.trim().to_ascii_uppercase())
+}
+
+/// Pricing metadata returned by Microsoft Store catalog endpoints for a product.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MsStorePricing {
+    /// Human-readable product title.
+    pub title: String,
+    /// Display price text reported by Microsoft Store (e.g. `"Free"`, `"$4.99"`, `"Paid"`, `"Included"`).
+    pub display_price: String,
+    /// Numeric price reported by Microsoft Store, when present.
+    pub price: Option<f64>,
+    /// `true` only when the catalog positively confirms the product is free to download.
+    pub is_free: bool,
+}
+
+/// Return `true` only when Microsoft Store pricing fields positively confirm a free download.
+///
+/// Paid Win32 (`XP*`) listings report `"DisplayPrice": "Paid"` with `"Price": 0.0`, and Game Pass
+/// titles report `"DisplayPrice": "Included"` with `"Price": 0.0`, so `Price == 0.0` alone must
+/// never mark an app free.
+#[must_use]
+pub fn is_store_price_free(display_price: &str, price: Option<f64>) -> bool {
+    if price.is_some_and(|p| !p.is_finite() || p > 0.0) {
+        return false;
+    }
+    let trimmed = display_price.trim();
+    if trimmed.is_empty() {
+        price == Some(0.0)
+    } else {
+        trimmed.eq_ignore_ascii_case("Free") || trimmed.eq_ignore_ascii_case("Free+")
+    }
+}
+
+/// Parse product pricing from Microsoft's `storeedgefd.dsx.mp.microsoft.com/v9.0/products/<ID>` payload
+/// (covers both Win32 `XP*` and MSIX `9*` products).
+#[must_use]
+pub fn parse_store_product_pricing(val: &Value, product_id: &str) -> Option<MsStorePricing> {
+    let payload = val.get("Payload")?;
+    let title = payload
+        .get("Title")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(product_id)
+        .to_owned();
+    let full_sku = payload.get("Skus").and_then(Value::as_array).and_then(|skus| {
+        skus.iter().find(|s| s.get("SkuType").and_then(Value::as_str).is_some_and(|t| t.eq_ignore_ascii_case("full")))
+    });
+    let display_price = payload
+        .get("DisplayPrice")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            full_sku
+                .and_then(|s| s.get("DisplayPrice"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        })
+        .unwrap_or("")
+        .to_owned();
+    let price = payload
+        .get("Price")
+        .and_then(Value::as_f64)
+        .or_else(|| full_sku.and_then(|s| s.get("Price")).and_then(Value::as_f64));
+    if display_price.is_empty() && price.is_none() {
+        return None;
+    }
+    let is_free = is_store_price_free(&display_price, price);
+    Some(MsStorePricing { title, display_price, price, is_free })
+}
+
+/// Parse product pricing from Microsoft's `displaycatalog.mp.microsoft.com/v7.0/products` payload,
+/// inspecting only `Purchase` availabilities so `$0` trial/license availabilities never mask a paid app.
+#[must_use]
+pub fn parse_display_catalog_pricing(val: &Value, product_id: &str) -> Option<MsStorePricing> {
+    let prod = val.get("Products")?.as_array()?.first()?;
+    let title = prod
+        .get("LocalizedProperties")
+        .and_then(Value::as_array)
+        .and_then(|a| a.first())
+        .and_then(|p| p.get("ProductTitle"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(product_id)
+        .to_owned();
+
+    let mut purchase_price: Option<(f64, String)> = None;
+    for sku_avail in prod.get("DisplaySkuAvailabilities")?.as_array()? {
+        for avail in sku_avail.get("Availabilities").and_then(Value::as_array).into_iter().flatten() {
+            let has_purchase = avail.get("Actions").and_then(Value::as_array).is_some_and(|acts| {
+                acts.iter().any(|a| a.as_str().is_some_and(|s| s.eq_ignore_ascii_case("Purchase")))
+            });
+            if !has_purchase {
+                continue;
+            }
+            let Some(price_obj) = avail.get("OrderManagementData").and_then(|o| o.get("Price")) else {
+                continue;
+            };
+            let Some(list_price) = price_obj.get("ListPrice").and_then(Value::as_f64) else {
+                continue;
+            };
+            let currency = price_obj.get("CurrencyCode").and_then(Value::as_str).unwrap_or("USD").trim().to_owned();
+            if list_price > 0.0 {
+                purchase_price = Some((list_price, currency));
+                break;
+            }
+            if purchase_price.is_none() {
+                purchase_price = Some((list_price, currency));
+            }
+        }
+        if purchase_price.as_ref().is_some_and(|(p, _)| *p > 0.0) {
+            break;
+        }
+    }
+
+    let (list_price, currency) = purchase_price?;
+    let display_price = if list_price == 0.0 {
+        "Free".to_owned()
+    } else if currency.eq_ignore_ascii_case("USD") {
+        format!("${list_price:.2}")
+    } else {
+        format!("{list_price:.2} {currency}")
+    };
+    let is_free = is_store_price_free(&display_price, Some(list_price));
+    Some(MsStorePricing { title, display_price, price: Some(list_price), is_free })
+}
+
+/// Return `true` for desktop (`XP*`) listings provided and billed directly by their publisher.
+///
+/// The Microsoft Store never processes purchases for `XP*` desktop apps; labels like `"Paid"`,
+/// `"Subscription"`, or `"Freemium"` describe the publisher's own billing inside the app, and
+/// Windows' Microsoft Store always offers an **Install** button for them (`#503`).
+#[must_use]
+pub fn is_publisher_managed_desktop_product(product_id: &str) -> bool {
+    product_id.trim().to_ascii_uppercase().starts_with("XP")
+}
+
+/// Refuse installing any non-free Store-billed (`9*`) Microsoft Store product with a plain
+/// user-facing explanation; publisher-managed desktop (`XP*`) apps remain installable.
+///
+/// # Errors
+/// Returns a plain-language sentence directing the user to Microsoft's website whenever a
+/// Store-billed (`9*`) product is paid, requires a subscription, or cannot be confirmed free.
+pub fn ensure_product_is_free_for_install(product_id: &str, pricing: &MsStorePricing) -> Result<(), String> {
+    if is_publisher_managed_desktop_product(product_id) || pricing.is_free {
+        return Ok(());
+    }
+    let pid = product_id.trim().to_ascii_uppercase();
+    let web_url = msstore_web_url(&pid);
+    let name = if pricing.title.trim().is_empty() { pid.as_str() } else { pricing.title.trim() };
+    let dp = pricing.display_price.trim();
+    if dp.eq_ignore_ascii_case("Included") {
+        return Err(format!(
+            "{name} requires a Microsoft Store purchase or subscription, and NeoDesk cannot check which apps your Microsoft account owns. Buy or check ownership on Microsoft's website: {web_url}"
+        ));
+    }
+    if dp.is_empty() || dp.eq_ignore_ascii_case("Paid") {
+        return Err(format!(
+            "{name} is a paid Microsoft Store app, and NeoDesk cannot check which apps your Microsoft account owns. Buy it on Microsoft's website: {web_url}"
+        ));
+    }
+    Err(format!(
+        "{name} is a paid Microsoft Store app ({dp}), and NeoDesk cannot check which apps your Microsoft account owns. Buy it on Microsoft's website: {web_url}"
+    ))
+}
+
+fn verify_msstore_product_is_free(pid: &str) -> Result<(), String> {
+    if is_publisher_managed_desktop_product(pid) {
+        return Ok(());
+    }
+    let v9_url = format!("{STOREEDGE_PRODUCTS_BASE}/{pid}?market=US&locale=en-us&deviceFamily=Windows.Desktop");
+    if let Ok(v9_json) = curl_json(&v9_url, None)
+        && let Some(pricing) = parse_store_product_pricing(&v9_json, pid)
+    {
+        return ensure_product_is_free_for_install(pid, &pricing);
+    }
+    let dc_url = format!("{DISPLAY_CATALOG_BASE}?bigIds={pid}&market=US&languages=en-US");
+    if let Ok(dc_json) = curl_json(&dc_url, None)
+        && let Some(pricing) = parse_display_catalog_pricing(&dc_json, pid)
+    {
+        return ensure_product_is_free_for_install(pid, &pricing);
+    }
+    Err(format!(
+        "Could not confirm whether Microsoft Store app '{pid}' is free. Refusing to install without checking its price. View it on Microsoft's website: {}",
+        msstore_web_url(pid)
+    ))
+}
+
+/// Download, verify, silently install, and natively integrate any installable official Microsoft
+/// Store application (publisher-managed Win32 `XP*` installers and free MSIX/APPX `9*` Store
+/// packages) (`H264`).
+///
+/// # Errors
+/// Returns a user-facing error if the product ID is invalid, a paid/subscription Store-billed
+/// (`9*`) app, unavailable, fails checksum validation, or fails installation.
 pub fn install_msstore_product(dirs: &XdgDirs, product_id: &str) -> Result<InstalledPackage, String> {
     let pid = product_id.trim();
     if !is_valid_msstore_id(pid) {
         return Err(format!("invalid Microsoft Store Product ID '{pid}'"));
     }
+    // Always verify live pricing for Store-billed (9*) apps before downloading any payload (#503).
+    verify_msstore_product_is_free(pid)?;
+
     let app_id = msstore_app_id(pid);
+    let existing_pfx = prefix_dir(dirs, &app_id);
+    let existing_manifest = load_manifest(&existing_pfx).ok();
+    let existed_before = existing_manifest.is_some();
+    if let Some(ref manifest) = existing_manifest {
+        crate::pkgmgr::ensure_prefix_not_running(&existing_pfx, &manifest.name)?;
+    }
     let work = TempWorkDir(pkgmgr_temp_dir(dirs, &app_id)?);
     emit_gui_progress(0, "", "", "Starting download");
 
@@ -762,7 +1291,7 @@ pub fn install_msstore_product(dirs: &XdgDirs, product_id: &str) -> Result<Insta
     if res.is_ok() {
         emit_gui_progress(100, "", "", "Installed");
     }
-    if res.is_err() {
+    if res.is_err() && !existed_before {
         let _ = uninstall_installed_app(dirs, &app_id);
     }
     res
@@ -878,5 +1407,148 @@ mod tests {
         assert!(verify_fe3_digest(&payload, &sha256_ok).is_err());
         assert!(verify_fe3_digest(&payload, &sha1_ok).is_err());
         assert_eq!(decode_base64_to_hex("not!valid!b64"), None);
+    }
+
+    #[test]
+    fn refuses_recorded_paid_store_products_and_accepts_free_win32_and_msix() {
+        // Recorded live Microsoft Store v9 response for paid MSIX app Crosshair X ($4.99).
+        let paid_msix_v9 = json!({
+            "Payload": {
+                "ProductId": "9P8PRDD1ZM6L",
+                "Title": "Crosshair X",
+                "PublisherName": "CenterPoint Gaming",
+                "DisplayPrice": "$4.99",
+                "Price": 4.99,
+                "Skus": [{
+                    "SkuId": "0010",
+                    "SkuType": "full",
+                    "DisplayPrice": "$4.99",
+                    "Price": 4.99,
+                    "CurrencyCode": "USD"
+                }]
+            }
+        });
+        let p_crosshair = parse_store_product_pricing(&paid_msix_v9, "9P8PRDD1ZM6L").expect("crosshair pricing");
+        assert!(!p_crosshair.is_free);
+        let err = ensure_product_is_free_for_install("9P8PRDD1ZM6L", &p_crosshair).expect_err("must refuse paid app");
+        assert!(err.contains("Crosshair X"), "{err}");
+        assert!(err.contains("$4.99"), "{err}");
+        assert!(err.contains("https://apps.microsoft.com/detail/9P8PRDD1ZM6L"), "{err}");
+
+        // Recorded live DisplayCatalog response for HEVC Video Extensions ($0.99 Purchase + $0.00 License/trial).
+        let paid_dc = json!({
+            "Products": [{
+                "LocalizedProperties": [{ "ProductTitle": "HEVC Video Extensions" }],
+                "DisplaySkuAvailabilities": [{
+                    "Availabilities": [
+                        { "Actions": ["Details", "Fulfill", "Purchase", "Browse"], "OrderManagementData": { "Price": { "ListPrice": 0.99, "CurrencyCode": "USD" } } },
+                        { "Actions": ["License", "Browse", "Details"], "OrderManagementData": { "Price": { "ListPrice": 0.0, "CurrencyCode": "USD" } } }
+                    ]
+                }]
+            }]
+        });
+        let p_hevc = parse_display_catalog_pricing(&paid_dc, "9NMZLZ57R3T7").expect("hevc pricing");
+        assert!(!p_hevc.is_free, "$0 license availability must never mask $0.99 Purchase price");
+        let err_hevc = ensure_product_is_free_for_install("9NMZLZ57R3T7", &p_hevc).expect_err("must refuse HEVC");
+        assert!(err_hevc.contains("$0.99"), "{err_hevc}");
+
+        // Recorded live v9 response for publisher-managed Win32 XP* app Adobe Photoshop
+        // (DisplayPrice "Paid", Price 0.0): the publisher bills inside the app, never through the
+        // Store, so is_free stays false (tag shows "Paid") while install is allowed.
+        let paid_xp_v9 = json!({
+            "Payload": {
+                "ProductId": "XPFD4T9N395QN6",
+                "Title": "Adobe Photoshop",
+                "DisplayPrice": "Paid",
+                "Price": 0.0,
+                "Skus": [{ "SkuId": "XPFD4T9N395QN6", "SkuType": "Full", "DisplayPrice": "Paid", "Price": 0.0 }]
+            }
+        });
+        let p_ps = parse_store_product_pricing(&paid_xp_v9, "XPFD4T9N395QN6").expect("photoshop pricing");
+        assert!(!p_ps.is_free, "DisplayPrice=Paid with Price=0.0 keeps its Paid tag");
+        assert!(
+            ensure_product_is_free_for_install("XPFD4T9N395QN6", &p_ps).is_ok(),
+            "publisher-managed XP* desktop apps must remain installable like in the real Store"
+        );
+
+        // Subscription-included title ("Included", Price 0.0) must also be refused.
+        let sub_v9 = json!({
+            "Payload": { "ProductId": "9NXP44L49SHJ", "Title": "Minecraft", "DisplayPrice": "Included", "Price": 0.0 }
+        });
+        let p_sub = parse_store_product_pricing(&sub_v9, "9NXP44L49SHJ").expect("sub pricing");
+        assert!(!p_sub.is_free);
+        assert!(ensure_product_is_free_for_install("9NXP44L49SHJ", &p_sub).is_err());
+
+        // Free Win32 XP* (VS Code) and free MSIX 9* (Windows Terminal) pass cleanly.
+        let free_xp = json!({
+            "Payload": { "ProductId": "XP9KHM4BK9FZ7Q", "Title": "Visual Studio Code", "DisplayPrice": "Free", "Price": 0.0 }
+        });
+        let free_msix = json!({
+            "Payload": { "ProductId": "9N0DX20HK701", "Title": "Windows Terminal", "DisplayPrice": "Free", "Price": 0.0 }
+        });
+        assert!(
+            ensure_product_is_free_for_install(
+                "XP9KHM4BK9FZ7Q",
+                &parse_store_product_pricing(&free_xp, "XP9KHM4BK9FZ7Q").expect("vscode")
+            )
+            .is_ok()
+        );
+        assert!(
+            ensure_product_is_free_for_install(
+                "9N0DX20HK701",
+                &parse_store_product_pricing(&free_msix, "9N0DX20HK701").expect("terminal")
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn compares_win32_and_msix_versions_and_extracts_msstore_product_ids() {
+        assert_eq!(extract_msstore_product_id("msstore-9wzdncrfhvn5").as_deref(), Some("9WZDNCRFHVN5"));
+        assert_eq!(extract_msstore_product_id("MSSTORE-xp9khm4bk9fz7q").as_deref(), Some("XP9KHM4BK9FZ7Q"));
+        assert_eq!(extract_msstore_product_id("Microsoft.PowerToys"), None);
+        assert_eq!(extract_msstore_product_id("msstore-../bad"), None);
+
+        // Win32 PackageVersion & winget Version::Part comparisons (hyphenated dates & prereleases).
+        assert!(is_version_newer("3.0.20", "3.0.21"));
+        assert!(is_version_newer("1.9.5", "1.10.0"));
+        assert!(!is_version_newer("3.0.21", "3.0.21"));
+        assert!(!is_version_newer("3.0.21", "3.0.21.0"));
+        assert!(!is_version_newer("3.0.22", "3.0.21"));
+        assert!(is_version_newer("2024-11-05", "2024-12-01"));
+        assert!(!is_version_newer("2024-12-01", "2024-11-05"));
+        assert!(is_version_newer("1.2.3-beta2", "1.2.3-beta3"));
+        assert!(!is_version_newer("1.2.3-beta3", "1.2.3-beta2"));
+        assert!(is_version_newer("1.2.3-rc1", "1.2.3"));
+        assert!(!is_version_newer("1.2.3", "1.2.3-rc1"));
+
+        // MSIX PackageMoniker 4-part tuple comparisons.
+        assert!(is_version_newer("2021.2400.0.0", "2021.2607.0.0"));
+        assert!(!is_version_newer("2021.2607.0.0", "2021.2607.0.0"));
+        assert!(!is_version_newer("2021.2607.1.0", "2021.2607.0.0"));
+
+        // Placeholder / empty installed version vs concrete available version.
+        assert!(is_version_newer("", "3.0.21"));
+        assert!(is_version_newer("unknown", "2021.2607.0.0"));
+        assert!(!is_version_newer("3.0.21", ""));
+        assert!(!is_version_newer("3.0.21", "unknown"));
+
+        let report = MsStoreUpdateCheckReport {
+            checked_at_utc: "2027-01-02T11:30:00Z".to_owned(),
+            checked_count: 2,
+            updates: vec![MsStoreAvailableUpdate {
+                product_id: "9WZDNCRFHVN5".to_owned(),
+                app_id: "msstore-9wzdncrfhvn5".to_owned(),
+                name: "Windows Calculator".to_owned(),
+                installed_version: "2021.2400.0.0".to_owned(),
+                available_version: "2021.2607.0.0".to_owned(),
+                kind: "msix".to_owned(),
+            }],
+            errors: Vec::new(),
+        };
+        let encoded = update_report_to_json(&report);
+        assert_eq!(encoded["checked_count"], 2);
+        assert_eq!(encoded["updates"][0]["product_id"], "9WZDNCRFHVN5");
+        assert_eq!(encoded["updates"][0]["available_version"], "2021.2607.0.0");
     }
 }

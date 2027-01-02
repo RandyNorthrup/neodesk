@@ -1,0 +1,223 @@
+From: Randy Northrup <randy.northrup@gmail.com>
+Date: Sat, 2 Jan 2027 02:05:00 -0800
+Subject: [PATCH] ieframe: Keep InternetShortcut property storage open across Save.
+
+CLSID_InternetShortcut delegates IPropertySetStorage to an internal compound
+storage and forces STGM_SHARE_EXCLUSIVE on Open. When a caller keeps its
+IPropertyStorage handle open while calling IPersistFile::Save (as WiX v4's
+Wix4CreateInternetShortcuts does for .url shortcuts such as Node.js's MSI
+installer, WineHQ bug 60793), PersistFile_Save re-opened FMTID_Intshcut and
+received STG_E_ACCESSDENIED (0x80030005), causing the MSI to roll back.
+
+Keep the FMTID_Intshcut IPropertyStorage open on InternetShortcut for the
+lifetime of the object, return AddRef'd references on Open, use it directly in
+PersistFile_Load and PersistFile_Save, and guard optional ICONFILE/ICONINDEX
+variants before formatting.
+
+Tested with packaging/wine/tests/internet-shortcut.c and node-v26.15.1-x64.msi.
+
+Signed-off-by: Randy Northrup <randy.northrup@gmail.com>
+---
+ dlls/ieframe/intshcut.c | 110 ++++++++++++++++++++++++++++++++++------
+ 1 file changed, 94 insertions(+), 16 deletions(-)
+
+diff --git a/dlls/ieframe/intshcut.c b/dlls/ieframe/intshcut.c
+--- a/dlls/ieframe/intshcut.c
++++ b/dlls/ieframe/intshcut.c
+@@ -53,6 +53,7 @@
+     LONG refCount;
+ 
+     IPropertySetStorage *property_set_storage;
++    IPropertyStorage *intshcut_propstg;
+     WCHAR *url;
+     BOOLEAN isDirty;
+     LPOLESTR currentFile;
+@@ -190,6 +191,8 @@
+     {
+         CoTaskMemFree(This->url);
+         CoTaskMemFree(This->currentFile);
++        if (This->intshcut_propstg)
++            IPropertyStorage_Release(This->intshcut_propstg);
+         IPropertySetStorage_Release(This->property_set_storage);
+         free(This);
+         unlock_module();
+@@ -476,8 +479,17 @@
+         return hr;
+     }
+ 
+-    hr = IPropertySetStorage_Open(This->property_set_storage, &FMTID_Intshcut,
+-                STGM_READWRITE | STGM_SHARE_EXCLUSIVE, &pPropStg);
++    if (This->intshcut_propstg)
++    {
++        IPropertyStorage_AddRef(This->intshcut_propstg);
++        pPropStg = This->intshcut_propstg;
++        hr = S_OK;
++    }
++    else
++    {
++        hr = IPropertySetStorage_Open(This->property_set_storage, &FMTID_Intshcut,
++                    STGM_READWRITE | STGM_SHARE_EXCLUSIVE, &pPropStg);
++    }
+     if (FAILED(hr))
+     {
+         CoTaskMemFree(filename);
+@@ -586,7 +598,16 @@
+             WriteFile(file, url, lstrlenA(url), &bytesWritten, NULL);
+             WriteFile(file, str_eol, ARRAY_SIZE(str_eol) - 1, &bytesWritten, NULL);
+ 
+-            hr = IPropertySetStorage_Open(This->property_set_storage, &FMTID_Intshcut, STGM_READ|STGM_SHARE_EXCLUSIVE, &pPropStgRead);
++            if (This->intshcut_propstg)
++            {
++                IPropertyStorage_AddRef(This->intshcut_propstg);
++                pPropStgRead = This->intshcut_propstg;
++                hr = S_OK;
++            }
++            else
++            {
++                hr = IPropertySetStorage_Open(This->property_set_storage, &FMTID_Intshcut, STGM_READ|STGM_SHARE_EXCLUSIVE, &pPropStgRead);
++            }
+             if (SUCCEEDED(hr))
+             {
+                 hr = IPropertyStorage_ReadMultiple(pPropStgRead, 2, ps, pvread);
+@@ -594,27 +615,31 @@
+                 {
+                     /* None of the properties are present, that's ok */
+                     hr = S_OK;
+-                    IPropertyStorage_Release(pPropStgRead);
+                 }
+                 else if (SUCCEEDED(hr))
+                 {
+-                    char indexString[50];
+-                    len = WideCharToMultiByte(CP_UTF8, 0, pvread[0].pwszVal, -1, NULL, 0, 0, 0);
+-                    iconfile = malloc(len);
+-                    if (iconfile != NULL)
++                    if (pvread[0].vt == VT_LPWSTR && pvread[0].pwszVal)
+                     {
+-                        WideCharToMultiByte(CP_UTF8, 0, pvread[0].pwszVal, -1, iconfile, len, 0, 0);
+-                        WriteFile(file, str_ICONFILE, lstrlenA(str_ICONFILE), &bytesWritten, NULL);
+-                        WriteFile(file, iconfile, lstrlenA(iconfile), &bytesWritten, NULL);
+-                        WriteFile(file, str_eol, lstrlenA(str_eol), &bytesWritten, NULL);
+-                        free(iconfile);
++                        len = WideCharToMultiByte(CP_UTF8, 0, pvread[0].pwszVal, -1, NULL, 0, 0, 0);
++                        iconfile = malloc(len);
++                        if (iconfile != NULL)
++                        {
++                            WideCharToMultiByte(CP_UTF8, 0, pvread[0].pwszVal, -1, iconfile, len, 0, 0);
++                            WriteFile(file, str_ICONFILE, lstrlenA(str_ICONFILE), &bytesWritten, NULL);
++                            WriteFile(file, iconfile, lstrlenA(iconfile), &bytesWritten, NULL);
++                            WriteFile(file, str_eol, lstrlenA(str_eol), &bytesWritten, NULL);
++                            free(iconfile);
++                        }
+                     }
+ 
+-                    sprintf(indexString, "ICONINDEX=%d", pvread[1].iVal);
+-                    WriteFile(file, indexString, lstrlenA(indexString), &bytesWritten, NULL);
+-                    WriteFile(file, str_eol, lstrlenA(str_eol), &bytesWritten, NULL);
++                    if (pvread[1].vt == VT_I4)
++                    {
++                        char indexString[50];
++                        sprintf(indexString, "ICONINDEX=%ld", (long)pvread[1].lVal);
++                        WriteFile(file, indexString, lstrlenA(indexString), &bytesWritten, NULL);
++                        WriteFile(file, str_eol, lstrlenA(str_eol), &bytesWritten, NULL);
++                    }
+ 
+-                    IPropertyStorage_Release(pPropStgRead);
+                     PropVariantClear(&pvread[0]);
+                     PropVariantClear(&pvread[1]);
+                 }
+@@ -622,6 +647,7 @@
+                 {
+                     TRACE("Unable to read properties.\n");
+                 }
++                IPropertyStorage_Release(pPropStgRead);
+             }
+             else
+             {
+@@ -695,8 +721,32 @@
+         IPropertyStorage **ppprstg)
+ {
+     InternetShortcut *This = impl_from_IPropertySetStorage(iface);
++    HRESULT hr;
+     TRACE("(%s, %p, 0x%lx, 0x%lx, %p)\n", debugstr_guid(rfmtid), pclsid, grfFlags, grfMode, ppprstg);
+ 
++    if (!ppprstg)
++        return E_INVALIDARG;
++
++    if (IsEqualGUID(rfmtid, &FMTID_Intshcut))
++    {
++        if (This->intshcut_propstg)
++        {
++            if (!(grfMode & STGM_CREATE))
++                return STG_E_FILEALREADYEXISTS;
++            IPropertyStorage_Release(This->intshcut_propstg);
++            This->intshcut_propstg = NULL;
++        }
++        hr = IPropertySetStorage_Create(This->property_set_storage, rfmtid, pclsid, grfFlags,
++                                        STGM_CREATE | STGM_READWRITE | STGM_SHARE_EXCLUSIVE,
++                                        &This->intshcut_propstg);
++        if (SUCCEEDED(hr))
++        {
++            IPropertyStorage_AddRef(This->intshcut_propstg);
++            *ppprstg = This->intshcut_propstg;
++        }
++        return hr;
++    }
++
+     return IPropertySetStorage_Create(This->property_set_storage,
+                                       rfmtid,
+                                       pclsid,
+@@ -715,6 +765,16 @@
+     InternetShortcut *This = impl_from_IPropertySetStorage(iface);
+     TRACE("(%s, 0x%lx, %p)\n", debugstr_guid(rfmtid), grfMode, ppprstg);
+ 
++    if (!ppprstg)
++        return E_INVALIDARG;
++
++    if (IsEqualGUID(rfmtid, &FMTID_Intshcut) && This->intshcut_propstg)
++    {
++        IPropertyStorage_AddRef(This->intshcut_propstg);
++        *ppprstg = This->intshcut_propstg;
++        return S_OK;
++    }
++
+     /* ole32 doesn't like STGM_WRITE */
+     if ((grfMode & STGM_ACCESS_MASK) == STGM_WRITE)
+         grfMode = (grfMode & ~STGM_ACCESS_MASK) | STGM_READWRITE;
+@@ -731,6 +791,11 @@
+     InternetShortcut *This = impl_from_IPropertySetStorage(iface);
+     TRACE("(%s)\n", debugstr_guid(rfmtid));
+ 
++    if (IsEqualGUID(rfmtid, &FMTID_Intshcut) && This->intshcut_propstg)
++    {
++        IPropertyStorage_Release(This->intshcut_propstg);
++        This->intshcut_propstg = NULL;
++    }
+ 
+     return IPropertySetStorage_Delete(This->property_set_storage,
+                                       rfmtid);
+@@ -790,7 +855,6 @@
+     if (newshortcut)
+     {
+         HRESULT hr;
+-        IPropertyStorage *dummy;
+ 
+         newshortcut->IUniformResourceLocatorA_iface.lpVtbl = &uniformResourceLocatorAVtbl;
+         newshortcut->IUniformResourceLocatorW_iface.lpVtbl = &uniformResourceLocatorWVtbl;
+@@ -806,7 +870,8 @@
+             return NULL;
+         }
+ 
+-        hr = IPropertySetStorage_Create(newshortcut->property_set_storage, &FMTID_Intshcut, NULL, PROPSETFLAG_DEFAULT, STGM_CREATE | STGM_READWRITE | STGM_SHARE_EXCLUSIVE, &dummy);
++        hr = IPropertySetStorage_Create(newshortcut->property_set_storage, &FMTID_Intshcut, NULL, PROPSETFLAG_DEFAULT,
++                                        STGM_CREATE | STGM_READWRITE | STGM_SHARE_EXCLUSIVE, &newshortcut->intshcut_propstg);
+         if (FAILED(hr))
+         {
+             TRACE("Failed to create the property object needed for the shortcut.\n");
+@@ -814,7 +879,6 @@
+             free(newshortcut);
+             return NULL;
+         }
+-        IPropertyStorage_Release(dummy);
+     }
+ 
+     return newshortcut;

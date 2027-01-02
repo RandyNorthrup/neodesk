@@ -1,3 +1,14 @@
+
+From: Randy Northrup <randy.northrup@gmail.com>
+Date: Thu, 31 Dec 2026 05:59:01 -0800
+Subject: [PATCH] ntdll, kernelbase, server: Keep a cleared archive bit and the
+ read-only bit of folders.
+
+Clearing FILE_ATTRIBUTE_ARCHIVE had no effect, so backup programs copied every
+file again each time. It stays cleared now until the file is written.
+FILE_ATTRIBUTE_READONLY of a folder is stored without taking away the Unix
+permission to write, and such a folder can't be deleted, as on Windows.
+
 diff --git a/dlls/kernelbase/file.c b/dlls/kernelbase/file.c
 index 9e66fcf..d9a852d 100644
 --- a/dlls/kernelbase/file.c

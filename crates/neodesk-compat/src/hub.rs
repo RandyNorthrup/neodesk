@@ -33,8 +33,10 @@ use neodesk_compat_core::prefix::{AppManifest, GraphicsDriver, WindowsEngine, lo
 use neodesk_compat_core::recipes::{GAME_LAUNCHERS, GameLauncherSpec};
 use neodesk_core::launching;
 use neodesk_core::paths::XdgDirs;
-use neodesk_core::responsive::{self, Density, Orientation, WidthTier};
+use neodesk_core::process;
+use neodesk_core::responsive::{Density, Orientation, WidthTier};
 use neodesk_core::theme::render::neodesk_css::APP_CHROME_CLASS;
+use neodesk_core::window_size;
 
 use crate::runners::{self, AvailableRelease};
 use crate::script_runner;
@@ -273,12 +275,7 @@ impl HubLayoutState {
         let tier = WidthTier::for_width(w);
         let density = Density::for_size(w, h);
         let orient = Orientation::for_size(w, h);
-        for cls in responsive::ALL_LAYOUT_CLASSES {
-            win.remove_css_class(cls);
-        }
-        win.add_css_class(tier.css_class());
-        win.add_css_class(density.css_class());
-        win.add_css_class(orient.css_class());
+        window_size::set_classes(&win, tier, density, orient);
 
         let stacked = orient == Orientation::Portrait || w < HUB_STACKED_MAX_W;
         let compact = tier == WidthTier::Compact;
@@ -553,7 +550,7 @@ fn open_games_hub_at(app: &gtk::Application, dirs: &XdgDirs, initial_section: Hu
         compact_cards,
         reflow_rows,
     };
-    window::wire_surface_layout(&window, move |w, h| layout.apply(w, h));
+    window_size::follow(&window, move |w, h| layout.apply(w, h));
 
     window.set_child(Some(&outer));
     ctx.select(initial_section);
@@ -577,7 +574,7 @@ fn run_diag_action(
                 if out.is_empty() { ok_fallback.to_owned() } else { out }
             }
             Ok(o) => {
-                let err = String::from_utf8_lossy(&o.stderr).trim().to_owned();
+                let err = process::said(&o.stderr);
                 if err.is_empty() { err_fallback.to_owned() } else { err }
             }
             Err(e) => format!("Diagnostics unavailable: {e}"),

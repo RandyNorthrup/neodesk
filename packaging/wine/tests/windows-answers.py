@@ -51,6 +51,14 @@ LIBRARIES = {
     "message-box": ["-lgdi32"],
     "end-dialog": [],
     "two-sizes": ["-lgdi32"],
+    "link-control": ["-lgdi32"],
+    "free-library": [],
+    "caption-buttons": ["-lgdi32"],
+}
+# Programs that bring libraries of their own: the name of each one, and the one that it is linked to.
+# They come from the same source as the program.
+OWN_LIBRARIES: dict[str, dict[str, str | None]] = {
+    "free-library": {"used": None, "user": "used", "keeper": "used"},
 }
 TWO_OUTPUT_LIBRARIES: dict[str, list[str]] = {
     "mixed-scale-monitors": [],
@@ -808,12 +816,102 @@ round 3
 round 4
 round 5
 """,
+    "link-control": "".join(
+        f"""{text}{size}
+  half as wide: more lines
+  width 0: no limit
+  width -1: 0x0, answer -1
+  height at 0: all lines
+  height at -1: -1
+  height at 1000: all lines
+  height at half: as the size
+"""
+        for text in ("a link", "a link in a text", "two lines")
+        for size in ("", ", 100 wide")
+    )
+    + """no text: 0x0, answer -1
+an empty text: 0x0, answer -1
+color of a link: hot-tracked
+color of a visited link: hot-tracked
+color of a link that is pointed at: selected
+color of a link like the text: text
+color of a visited link that is pointed at: selected
+color of a link like the text that is pointed at: text
+""",
+    "free-library": """only another library uses it
+  load user: 1, loaded: used user
+  free used: 1, loaded: used user
+  free used: 1, loaded: used user
+  free used: 1, loaded: used user
+  free user: 1, loaded:
+the program uses it too
+  load user: 1, loaded: used user
+  load used: 1, loaded: used user
+  free used: 1, loaded: used user
+  free used: 1, loaded: used user
+  free used: 1, loaded: used user
+  free user: 1, loaded:
+the program goes on using it
+  load used: 1, loaded: used
+  load user: 1, loaded: used user
+  free user: 1, loaded: used
+  free used: 1, loaded:
+freed too often, then loaded
+  load user: 1, loaded: used user
+  free used: 1, loaded: used user
+  free used: 1, loaded: used user
+  load used: 1, loaded: used user
+  free user: 1, loaded: used
+  free used: 1, loaded:
+two libraries use it
+  load user: 1, loaded: used user
+  load keeper: 1, loaded: used user keeper
+  free used: 1, loaded: used user keeper
+  free used: 1, loaded: used user keeper
+  free used: 1, loaded: used user keeper
+  free used: 1, loaded: used user keeper
+  free user: 1, loaded: used keeper
+  free keeper: 1, loaded:
+a library frees it when it goes
+  load keeper: 1, loaded: used keeper
+  free keeper: 1, loaded:
+""",
+    "caption-buttons": """a main window
+  active: 1
+    minimize: the bar's color, a sign
+    maximize: the bar's color, a sign
+    close: the bar's color, a sign
+  inactive: 1
+    minimize: the bar's color, a sign
+    maximize: the bar's color, a sign
+    close: the bar's color, a sign
+a dialog
+  active: 1
+    minimize: none
+    maximize: none
+    close: the bar's color, a sign
+  inactive: 1
+    minimize: none
+    maximize: none
+    close: the bar's color, a sign
+""",
 }
 # Windows 11 itself empties the folder that a link leads to here. NeoDesk keeps the files.
 EMPTIED_BY_WINDOWS = re.compile("^(script|DelNode):$", re.MULTILINE)
 PREFIX_SOURCE = PROBES.parents[2] / "crates/neodesk-compat-core/src/prefix.rs"
 ARCHITECTURES = ("x86_64", "i686")
 SECONDS = 60
+
+
+def build_own_libraries(compile_with: list[str], source: Path, libraries: dict[str, Path]) -> list[str]:
+    """Build the libraries that a program brings, and return the options that tell the program their names."""
+    names = [f'-D{name.upper()}="{library.name}"' for name, library in libraries.items()]
+    for name, linked_to in OWN_LIBRARIES[source.stem].items():
+        command = [*compile_with, f"-DLIBRARY_{name}", *names, "-shared", str(source)]
+        if linked_to is not None:
+            command.append(str(libraries[linked_to]))
+        subprocess.run([*command, "-o", str(libraries[name])], check=True)  # noqa: S603
+    return names
 
 
 def build_programs(folder: Path, programs: dict[str, list[str]]) -> None:
@@ -825,7 +923,11 @@ def build_programs(folder: Path, programs: dict[str, list[str]]) -> None:
         for name, libraries in programs.items():
             source = PROBES / f"{SAME_SOURCE.get(name, name)}.c"
             program = folder / f"{name}-{architecture}.exe"
-            command = [compiler, "-Wall", "-Wextra", "-Werror", str(source), *libraries, "-o", str(program)]
+            compile_with = [compiler, "-Wall", "-Wextra", "-Werror"]
+            if name in OWN_LIBRARIES:
+                own = {library: folder / f"{library}-{architecture}.dll" for library in OWN_LIBRARIES[name]}
+                compile_with += build_own_libraries(compile_with, source, own)
+            command = [*compile_with, str(source), *libraries, "-o", str(program)]
             subprocess.run(command, check=True)  # noqa: S603
 
 
@@ -936,8 +1038,8 @@ def with_wine(wine: str, folder: Path) -> dict[str, str]:
         # A drive of Windows, because a Linux folder has no access list that a file could inherit.
         drive = folder / "prefix" / "drive_c" / "answers"
         drive.mkdir()
-        for program in folder.glob("*.exe"):
-            shutil.copy(program, drive)
+        for file in (*folder.glob("*.exe"), *folder.glob("*.dll")):
+            shutil.copy(file, drive)
         return answers([wine], drive)
     finally:
         subprocess.run([wineserver_for(wine), "-k"], check=False)  # noqa: S603

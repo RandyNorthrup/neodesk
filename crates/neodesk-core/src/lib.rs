@@ -10,6 +10,8 @@ pub mod adblock;
 #[cfg(feature = "gtk")]
 pub mod app_theme;
 pub mod appmenu;
+#[cfg(feature = "gtk")]
+pub mod backdrop;
 pub mod battery;
 pub mod biometric;
 pub mod bus_names;
@@ -47,3 +49,5 @@ pub mod shortcuts;
 pub mod text;
 pub mod theme;
 pub mod web_shortcut;
+#[cfg(feature = "gtk")]
+pub mod window_size;
