@@ -1406,7 +1406,7 @@ fn parse_appx_manifest_display_name(extract_dir: &Path) -> Option<String> {
 
 /// Extract a local `.msix` / `.appx` / `.msixbundle` / `.appxbundle` package cleanly into
 /// `pfx/drive_c/Program Files/<app_id>` and return its primary `(display_name, executable)`
-/// resolved from `AppxManifest.xml` (or first non-helper `.exe`).
+/// resolved from `AppxManifest.xml` (or the program that fits the app best, if the package names none).
 pub(crate) fn install_local_msix_into_prefix(
     source_path: &Path,
     pfx: &Path,
@@ -1437,7 +1437,9 @@ pub(crate) fn install_local_msix_into_prefix(
         .or_else(|| {
             let mut exes = BTreeMap::new();
             walk_exes(&target_dir, 0, 5, &mut exes);
-            exes.into_keys().next()
+            let found = |path| DiscoveredCandidate { path, from_shortcut: false, from_explicit: false };
+            let found: Vec<_> = exes.into_keys().map(found).collect();
+            pick_primary_executable(&found, app_id, fallback_name, &[])
         })
         .ok_or_else(|| format!("package {} contained no runnable Windows executable", source_path.display()))?;
     let name = parse_appx_manifest_display_name(&target_dir).unwrap_or_else(|| fallback_name.to_owned());
@@ -1451,11 +1453,11 @@ fn find_appx_manifest_executable(extract_dir: &Path) -> Option<PathBuf> {
     let xml = fs::read_to_string(&manifest_path).ok()?;
     let app = xml.match_indices("<Application").map(|(at, tag)| &xml[at + tag.len()..]);
     let app = app.into_iter().find(|rest| rest.starts_with(char::is_whitespace))?;
-    let attributes = &app[..app.find('>')?];
-    let pos = attributes.find("Executable=\"")?;
-    let rest = &attributes[pos + "Executable=\"".len()..];
-    let end = rest.find('"')?;
-    find_relative_file_ci(extract_dir, &rest[..end])
+    let (_, value) = app[..app.find('>')?].split_once("Executable")?;
+    let value = value.trim_start().strip_prefix('=')?.trim_start();
+    let quote = value.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+    let (name, _) = value[1..].split_once(quote)?;
+    find_relative_file_ci(extract_dir, name)
 }
 
 /// Install a `winget` package end-to-end into an isolated NeoDesk OS Windows prefix.
@@ -3263,13 +3265,23 @@ mod old_shortcut_tests {
 
     #[test]
     fn a_store_app_starts_the_program_that_its_package_names() {
+        for named in [r#"Executable="App\Calc.exe""#, r"Executable = 'App\Calc.exe'"] {
+            let pc = Pc::with_an_old_shortcut();
+            let manifest =
+                format!(r#"<Package><Applications><Application Id="App" {named}/></Applications></Package>"#);
+            let files: [(&str, &[u8]); 3] =
+                [("AppxManifest.xml", manifest.as_bytes()), ("App/Calc.exe", &program()), ("Product.exe", &program())];
+            let started = pc.install(WingetInstallerType::Msix, "app.msix", &files);
+            assert_eq!(started, "Program Files/vendor-product/App/Calc.exe", "{named}");
+        }
+    }
+
+    #[test]
+    fn a_package_that_names_no_program_starts_the_one_that_fits_its_name() {
         let pc = Pc::with_an_old_shortcut();
-        let manifest =
-            br#"<Package><Applications><Application Id="App" Executable="App\Calc.exe"/></Applications></Package>"#;
-        let files: [(&str, &[u8]); 3] =
-            [("AppxManifest.xml", manifest), ("App/Calc.exe", &program()), ("Product.exe", &program())];
+        let files: [(&str, &[u8]); 2] = [("AHelper.exe", &program()), ("Product.exe", &program())];
         let started = pc.install(WingetInstallerType::Msix, "app.msix", &files);
-        assert_eq!(started, "Program Files/vendor-product/App/Calc.exe");
+        assert_eq!(started, "Program Files/vendor-product/Product.exe");
     }
 
     #[test]
