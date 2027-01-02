@@ -60,7 +60,8 @@ jobs:
             gh issue create --title "$TITLE" --body-file new.md
             exit 0
           fi
-          gh issue edit "$NUMBER" --body-file new.md
+          # The issue's text says what is known, so it comes last: news that could not be posted are news again.
           if [ -s news.md ]; then
             gh issue comment "$NUMBER" --body-file news.md
           fi
+          gh issue edit "$NUMBER" --body-file new.md

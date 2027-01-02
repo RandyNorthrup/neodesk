@@ -247,10 +247,10 @@ ANSWERS = """query($what: String!, $after: String) {
   search(type: ISSUE, first: 50, after: $after, query: $what) {
     pageInfo { hasNextPage endCursor }
     nodes {
-      ... on Issue { title closed repository { nameWithOwner } comments(last: 1) { nodes { ...said } } }
+      ... on Issue { title closed repository { nameWithOwner } comments(last: 20) { nodes { ...said } } }
       ... on PullRequest {
-        title closed repository { nameWithOwner } comments(last: 1) { nodes { ...said } }
-        reviews(last: 1) { nodes { author { __typename login } createdAt url ...liked } }
+        title closed repository { nameWithOwner } comments(last: 20) { nodes { ...said } }
+        reviews(last: 20) { nodes { author { __typename login } createdAt url ...liked } }
       }
     }
   }
@@ -287,14 +287,19 @@ def ask_answers(config: dict[str, Any], since: datetime) -> list[Answer]:
 
 
 def last_word(report: dict[str, Any], by: str) -> Answer | None:
-    """The last comment on `report`, when it is a person's and `by` has neither written it nor reacted to it."""
+    """The last comment of a person on `report`, when `by` has neither written it nor reacted to it.
+
+    A bot answers nobody: what a person asked before it still waits.
+    """
+    ghost = {"__typename": "User", "login": "ghost"}
     said = report["comments"]["nodes"] + report.get("reviews", {"nodes": []})["nodes"]
-    if not said:
+    people = [(comment, comment["author"] or ghost) for comment in said]
+    people = [(comment, author) for comment, author in people if author["__typename"] != "Bot"]
+    if not people:
         return None
-    last = max(said, key=lambda comment: moment(comment["createdAt"]))
-    author = last["author"] or {"__typename": "User", "login": "ghost"}
+    last, author = max(people, key=lambda said_by: moment(said_by[0]["createdAt"]))
     liked = any((reaction["user"] or {}).get("login") == by for reaction in last["reactions"]["nodes"])
-    if author["login"] == by or author["__typename"] == "Bot" or liked:
+    if author["login"] == by or liked:
         return None
     return Answer(moment(last["createdAt"]), author["login"], report["title"], last["url"], report["closed"])
 
@@ -316,11 +321,11 @@ def row(project: dict[str, Any], found: Found) -> str:
 
 
 def news_of(found: Found, before: dict[str, str]) -> list[str]:
-    """What is new about a project since `before`: lines for a comment."""
+    """What is new about a project since `before`, which is empty in the first report: lines for a comment."""
     lines = []
     for kind, test in (("version", False), ("test", True)):
         newest = found.newest(test=test)
-        if newest and before.get(kind, newest.name) != newest.name:
+        if newest and before and before.get(kind) != newest.name:
             have = f" (NeoDesk has {found.ours})" if found.ours else ""
             lines.append(f"- New {'test ' if test else ''}version **{newest.name}**{have}")
     since = moment(before["since"]) if "since" in before else datetime.max.replace(tzinfo=UTC)

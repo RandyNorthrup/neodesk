@@ -10,7 +10,7 @@ import re
 import sys
 import tomllib
 import urllib.error
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -55,15 +55,15 @@ def _pull(title: str, opened: str, merged: str | None = None) -> dict[str, Any]:
     return {"title": title, "created_at": opened, "merged_at": merged, "updated_at": merged or opened, "html_url": url}
 
 
-def _comment(who: str, when: str, *, liked_by: str = "") -> dict[str, Any]:
+def _comment(who: str, when: str, *, liked_by: str = "", kind: str = "User") -> dict[str, Any]:
     liked = [{"user": {"login": liked_by}}] if liked_by else []
-    author = {"__typename": "User", "login": who}
+    author = {"__typename": kind, "login": who}
     return {"author": author, "createdAt": when, "url": "https://github.com/c", "reactions": {"nodes": liked}}
 
 
-def _report(repository: str, title: str, comment: dict[str, Any], *, closed: bool = False) -> dict[str, Any]:
+def _report(repository: str, title: str, *comments: dict[str, Any], closed: bool = False) -> dict[str, Any]:
     where = {"nameWithOwner": repository}
-    return {"title": title, "closed": closed, "repository": where, "comments": {"nodes": [comment]}}
+    return {"title": title, "closed": closed, "repository": where, "comments": {"nodes": list(comments)}}
 
 
 class Servers:
@@ -74,16 +74,16 @@ class Servers:
         self.pulls = [_pull("wayland: old", "2027-01-08T00:00:00Z"), _pull("docs", "2027-01-08T00:00:00Z")]
         self.tags = [{"name": "lab-2.0-rc1"}, {"name": "lab-1.5"}]
         self.reports: list[dict[str, Any]] = []
-        self.lab_is_down = False
+        self.down = "nobody"
 
     def fetch(self, url: str, body: dict[str, Any] | None = None) -> Any:  # noqa: ANN401 - as the script's own
         if body is not None:
             found = {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": self.reports}
             return {"data": {"search": found}}
+        if self.down in url:
+            reason = "no route"
+            raise urllib.error.URLError(reason)
         if "lab.example" in url:
-            if self.lab_is_down:
-                reason = "no route"
-                raise urllib.error.URLError(reason)
             return self.tags
         kind = url.removeprefix("https://api.github.com/repos/them/hub/").partition("?")[0]
         return {"releases": self.releases, "tags": [], "pulls": self.pulls}[kind]
@@ -155,17 +155,44 @@ def test_only_what_is_new_is_news(servers: Servers) -> None:
     assert upstreams.report(CONFIG, text, TOMORROW)[1] == ""
 
 
+def test_the_first_test_version_is_news(servers: Servers) -> None:
+    text, _ = upstreams.report(CONFIG, "", NOW)
+    servers.releases.insert(0, {"tag_name": "v2.0-beta", "prerelease": True})
+    text, news = upstreams.report(CONFIG, text, TOMORROW)
+    assert news.splitlines() == ["### Hub", "- New test version **2.0-beta**"]
+    assert upstreams.report(CONFIG, text, TOMORROW)[1] == ""
+
+
+def test_a_bot_does_not_answer_a_question_to_us(servers: Servers) -> None:
+    asked, by_bot = "2027-01-09T10:00:00Z", "2027-01-09T11:00:00Z"
+    bot = _comment("stale", by_bot, kind="Bot")
+    servers.reports = [
+        _report("them/hub", "Which version?", _comment("dev", asked), bot),
+        _report("them/hub", "We said it", _comment("Us", asked), bot),
+        _report("them/hub", "Only a bot", bot),
+        {**_report("them/hub", "Reviewed", _comment("Us", asked)), "reviews": {"nodes": [_comment("dev", by_bot)]}},
+    ]
+    waiting = upstreams.report(CONFIG, "", NOW)[0].partition("## Who waits")[2].partition("\n## ")[0]
+    assert [line for line in waiting.splitlines() if line.startswith("- ")] == [
+        "- Jan 09, dev: [Reviewed](https://redirect.github.com/c)",
+        "- Jan 09, dev: [Which version?](https://redirect.github.com/c)",
+    ]
+
+
 def test_a_project_that_does_not_answer_is_asked_again_for_the_time_missed(servers: Servers) -> None:
     text, _ = upstreams.report(CONFIG, "", NOW)
-    servers.lab_is_down = True
-    servers.tags.insert(0, {"name": "lab-2.0"})
+    servers.down = "them/hub"
+    servers.releases.insert(0, {"tag_name": "v1.10", "prerelease": False})
+    servers.pulls.insert(0, _pull("wayland: missed", "2027-01-10T09:00:00Z"))
     text, news = upstreams.report(CONFIG, text, TOMORROW)
     assert news == ""
-    assert "| Lab | newest | did not answer" in text
-    assert "| Hub | newest | 1.9 |" in text
-    servers.lab_is_down = False
-    _, news = upstreams.report(CONFIG, text, TOMORROW)
-    assert news.splitlines() == ["### Lab", "- New version **2.0**"]
+    assert "| Hub | newest | did not answer" in text
+    assert "| Lab | newest | 1.5 |" in text
+    servers.down = "nobody"
+    _, news = upstreams.report(CONFIG, text, TOMORROW + timedelta(days=1))
+    assert news.splitlines()[:2] == ["### Hub", "- New version **1.10**"]
+    assert "missed" in news
+    assert "old" not in news
 
 
 def test_github_can_tell_who_wrote_our_patches() -> None:

@@ -29,7 +29,21 @@ Revision: 8 (2027-01-01).
 NeoDesk gives fixes to the projects it is built on, and the owner gets the credit for each of them.
 
 - **Never invent an address.** NeoDesk has no domain: `neodesk.dev` and `neodesk.org` belong to strangers. `From:`, `Signed-off-by:` and `Co-authored-by:` lines use the address in `git config user.email`, which GitHub connects to the owner's account; no other one counts as theirs. Make patch files with `git format-patch`, don't type their header. `tests/unit/test_upstreams.py` checks the patches.
-- **A fix goes out as a pull request** with the owner as the author of its commit, not as a diff in an issue: GitHub's contributor list counts commit authors and `Co-authored-by:` lines, and nothing else. Follow the project's own rules, also those about AI.
+- **A fix goes out as a pull request** with the owner as the author of its commit, not as a diff in an issue: GitHub's contributor list counts commit authors and `Co-authored-by:` lines, and nothing else. Follow the project's own rules.
+- **Read what a project says about AI before the first post there, every time.** What the rules said on 2027-01-01:
+
+  | Project | Code written with AI | Text written by AI (issues, pull requests, comments, commit messages) |
+  |---|---|---|
+  | Neutron, LinDobe | allowed, tested in the real app | allowed; say so |
+  | zbus | nothing said | nothing said |
+  | GTK, gtk-rs | allowed: small, understood, disclosed, no trailer that names a tool | no answers to reviewers |
+  | Darling | allowed, the author can explain it | no answers to a maintainer's question |
+  | Smithay | advised against, marked in the commit message | none |
+  | Mesa | allowed: `Generated-by: LLM` or `Assisted-by: LLM`, no model names | none, code comments included |
+  | DXVK, vkd3d-proton | disclosed in the description | none: an agent may not open issues or pull requests |
+  | WineHQ | not accepted | not accepted |
+
+  Where AI text isn't wanted, an agent prepares and tests the code and explains it to the owner. The owner writes the text and submits it. An agent does not write it in the owner's name.
 - **When a project takes a fix into a commit of its own,** ask for `Co-authored-by: Randy Northrup <122551425+RandyNorthrup@users.noreply.github.com>` in the same conversation, before it is merged. Look afterwards whether the owner is in the project's contributor list.
 - **Answer whoever answers us.** The issue "Upstream projects: versions, changes and answers" (`.github/workflows/upstreams.yml`) shows every day who waits, which versions are new and which changes are worth taking early.
 
