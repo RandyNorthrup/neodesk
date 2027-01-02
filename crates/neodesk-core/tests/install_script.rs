@@ -5,7 +5,6 @@
 //! Runs functions of the package's install script (`packaging/arch/neodesk.install`) with commands that only take notes.
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -19,8 +18,8 @@ fn find_network_devices(root: &Path, code: u8) -> String {
     let (tools, asked) = (root.join("bin"), root.join("asked"));
     fs::create_dir_all(&tools).unwrap();
     let tool = tools.join("firewall-offline-cmd");
-    fs::write(&tool, format!("#!/bin/sh\necho \"$@\" >>'{}'\nexit {code}\n", asked.display())).unwrap();
-    fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
+    let notes = format!("#!/bin/sh\necho \"$@\" >>'{}'\nexit {code}\n", asked.display());
+    neodesk_test_program::write_program(&tool, &notes).unwrap();
     let status = Command::new("bash")
         .args(["-ec", ". \"$1\"; PATH=\"$2:$PATH\"; find_network_devices \"$3\"", "bash"])
         .args([&script(), &tools, &root.join("state")])

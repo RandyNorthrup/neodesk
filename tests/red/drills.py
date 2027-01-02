@@ -4517,7 +4517,8 @@ def _run(command: tuple[str, ...], cwd: Path) -> tuple[int, str]:
     proc = subprocess.run(  # noqa: S603
         command, cwd=cwd, env=env, capture_output=True, text=True, timeout=COMMAND_TIMEOUT_S, check=False
     )
-    return proc.returncode, ANSI.sub("", proc.stdout + proc.stderr)
+    # Of a failed run only the end is shown. What a failed test said is on stdout, what cargo built on stderr.
+    return proc.returncode, ANSI.sub("", proc.stderr + proc.stdout)
 
 
 def _restore_git(copy: Path) -> None:
