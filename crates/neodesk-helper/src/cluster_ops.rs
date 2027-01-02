@@ -152,10 +152,21 @@ fn configure_cluster_firewall_zone(env: &mut Environment<'_>) -> Result<(), Help
     let info_arg = format!("--info-zone={CLUSTER_FIREWALL_ZONE}");
     let zone_arg = format!("--zone={CLUSTER_FIREWALL_ZONE}");
     let new_zone_arg = format!("--new-zone={CLUSTER_FIREWALL_ZONE}");
+    let change_arg = format!("--change-interface={CLUSTER_BRIDGE}");
     let ports = cluster_firewall_ports();
 
     let zone_exists = (env.run)(&[FIREWALL_CMD, &info_arg]) == 0;
-    if !zone_exists {
+    if zone_exists {
+        // Persist the bridge-to-zone binding even when upgrading an existing `neodesk-cluster`
+        // zone so subsequent `firewall-cmd --reload` / firewalld restarts never drop `nd-cluster0`
+        // back into the default `public` zone (#509).
+        let rc_perm_iface = (env.run)(&[FIREWALL_CMD, "--permanent", &zone_arg, &change_arg]);
+        if rc_perm_iface != 0 {
+            return Err(HelperError::Failed(format!(
+                "failed to permanently assign {CLUSTER_BRIDGE} to firewalld zone {CLUSTER_FIREWALL_ZONE} (exit {rc_perm_iface})"
+            )));
+        }
+    } else {
         let _ = (env.run)(&[FIREWALL_CMD, "--permanent", &new_zone_arg]);
         for port in &ports {
             let add_port_arg = format!("--add-port={port}");
@@ -165,6 +176,12 @@ fn configure_cluster_firewall_zone(env: &mut Environment<'_>) -> Result<(), Help
                     "failed to add permanent port {port} to firewalld zone {CLUSTER_FIREWALL_ZONE} (exit {rc})"
                 )));
             }
+        }
+        let rc_perm_iface = (env.run)(&[FIREWALL_CMD, "--permanent", &zone_arg, &change_arg]);
+        if rc_perm_iface != 0 {
+            return Err(HelperError::Failed(format!(
+                "failed to permanently assign {CLUSTER_BRIDGE} to firewalld zone {CLUSTER_FIREWALL_ZONE} (exit {rc_perm_iface})"
+            )));
         }
         let rc_reload = (env.run)(&[FIREWALL_CMD, "--reload"]);
         if rc_reload != 0 {
@@ -184,7 +201,6 @@ fn configure_cluster_firewall_zone(env: &mut Environment<'_>) -> Result<(), Help
         }
     }
 
-    let change_arg = format!("--change-interface={CLUSTER_BRIDGE}");
     let rc_iface = (env.run)(&[FIREWALL_CMD, &zone_arg, &change_arg]);
     if rc_iface != 0 {
         return Err(HelperError::Failed(format!(
@@ -622,8 +638,10 @@ pub(crate) fn cluster_fabric_down(env: &mut Environment<'_>) -> Result<(), Helpe
         let remove_arg = format!("--remove-interface={CLUSTER_BRIDGE}");
         let zone_arg = format!("--zone={CLUSTER_FIREWALL_ZONE}");
         let _ = (env.run)(&[FIREWALL_CMD, &zone_arg, &remove_arg]);
+        let _ = (env.run)(&[FIREWALL_CMD, "--permanent", &zone_arg, &remove_arg]);
         // Also clean up any legacy assignment from older versions that used `trusted`.
         let _ = (env.run)(&[FIREWALL_CMD, "--zone=trusted", &remove_arg]);
+        let _ = (env.run)(&[FIREWALL_CMD, "--permanent", "--zone=trusted", &remove_arg]);
     }
     Ok(())
 }
@@ -1564,8 +1582,20 @@ mod tests {
         for c in invoked.iter().filter(|c| c.iter().any(|a| a.starts_with("--add-port="))) {
             assert!(c.contains(&"--zone=neodesk-cluster".to_owned()), "port added outside neodesk-cluster: {c:?}");
         }
+        let perm_iface_idx = invoked
+            .iter()
+            .position(|c| {
+                c.first().map(String::as_str) == Some(FIREWALL_CMD)
+                    && c.contains(&"--permanent".to_owned())
+                    && c.contains(&"--zone=neodesk-cluster".to_owned())
+                    && c.contains(&format!("--change-interface={CLUSTER_BRIDGE}"))
+            })
+            .expect("permanent nd-cluster0 zone binding missing (#509)");
+        let reload_idx = invoked.iter().position(|c| *c == words(&[FIREWALL_CMD, "--reload"])).expect("reload");
+        assert!(perm_iface_idx < reload_idx, "permanent interface binding must happen before firewalld --reload");
         assert!(invoked.iter().any(|c| {
             c.first().map(String::as_str) == Some(FIREWALL_CMD)
+                && !c.contains(&"--permanent".to_owned())
                 && c.contains(&"--zone=neodesk-cluster".to_owned())
                 && c.contains(&format!("--change-interface={CLUSTER_BRIDGE}"))
         }));
@@ -1573,7 +1603,8 @@ mod tests {
 
         // L4 + L5: `cluster-fabric-auto` reuses the saved CIDR from `/etc/neodesk/cluster-enabled`
         // instead of recomputing a different IP from `/etc/machine-id`, skips `--reload` once zone
-        // exists, and succeeds even when `/etc/neodesk` is mounted strictly read-only (`ProtectSystem=strict`).
+        // exists, persists permanent `nd-cluster0` binding, and succeeds even when `/etc/neodesk`
+        // is mounted strictly read-only (`ProtectSystem=strict`).
         calls.borrow_mut().clear();
         fs::create_dir_all(dir.path().join("etc")).expect("etc");
         fs::write(dir.path().join("etc/machine-id"), "completely-different-machine-id\n").expect("mid");
@@ -1588,6 +1619,12 @@ mod tests {
         let auto_calls = calls.borrow();
         assert!(auto_calls.iter().any(|c| c.contains(&"10.240.12.34/16".to_owned())));
         assert!(!auto_calls.iter().any(|c| c.contains(&"--reload".to_owned())));
+        assert!(auto_calls.iter().any(|c| {
+            c.first().map(String::as_str) == Some(FIREWALL_CMD)
+                && c.contains(&"--permanent".to_owned())
+                && c.contains(&"--zone=neodesk-cluster".to_owned())
+                && c.contains(&format!("--change-interface={CLUSTER_BRIDGE}"))
+        }));
     }
 
     #[test]
@@ -1642,11 +1679,25 @@ mod tests {
         assert!(nvme_disc_idx < bridge_del_idx && brd_rm_idx < bridge_del_idx);
         assert!(down_calls.iter().any(|c| {
             c.first().map(String::as_str) == Some(FIREWALL_CMD)
+                && !c.contains(&"--permanent".to_owned())
                 && c.contains(&"--zone=neodesk-cluster".to_owned())
                 && c.contains(&format!("--remove-interface={CLUSTER_BRIDGE}"))
         }));
         assert!(down_calls.iter().any(|c| {
             c.first().map(String::as_str) == Some(FIREWALL_CMD)
+                && c.contains(&"--permanent".to_owned())
+                && c.contains(&"--zone=neodesk-cluster".to_owned())
+                && c.contains(&format!("--remove-interface={CLUSTER_BRIDGE}"))
+        }));
+        assert!(down_calls.iter().any(|c| {
+            c.first().map(String::as_str) == Some(FIREWALL_CMD)
+                && !c.contains(&"--permanent".to_owned())
+                && c.contains(&"--zone=trusted".to_owned())
+                && c.contains(&format!("--remove-interface={CLUSTER_BRIDGE}"))
+        }));
+        assert!(down_calls.iter().any(|c| {
+            c.first().map(String::as_str) == Some(FIREWALL_CMD)
+                && c.contains(&"--permanent".to_owned())
                 && c.contains(&"--zone=trusted".to_owned())
                 && c.contains(&format!("--remove-interface={CLUSTER_BRIDGE}"))
         }));
@@ -1681,6 +1732,24 @@ mod tests {
 
         // Bringing bridge link up failure is never silently swallowed.
         *fail_target.borrow_mut() = "bridge-up".to_owned();
+        assert_eq!(run_with(&words(&["cluster-fabric-up", "10.240.12.34/16"]), &mut env), EXIT_FAILED);
+    }
+
+    #[test]
+    fn cluster_fabric_up_fails_when_permanent_firewall_zone_binding_fails() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut run = |argv: &[&str]| {
+            if argv.first() == Some(&FIREWALL_CMD)
+                && argv.contains(&"--permanent")
+                && argv.contains(&"--zone=neodesk-cluster")
+                && argv.contains(&"--change-interface=nd-cluster0")
+            {
+                return 1;
+            }
+            0
+        };
+        let mut env = crate::tests::test_env(dir.path(), &mut run);
+        fs::create_dir_all(env.sys_net.join("thunderbolt0/device")).expect("tb0");
         assert_eq!(run_with(&words(&["cluster-fabric-up", "10.240.12.34/16"]), &mut env), EXIT_FAILED);
     }
 
