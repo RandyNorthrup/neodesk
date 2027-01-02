@@ -21,7 +21,7 @@ use neodesk_core::appmenu::{AppMenuRegistration, MenuEntry, MenuSection};
 use neodesk_core::compositor::Backend;
 use neodesk_core::compositor::hyprland::Hyprland;
 use neodesk_core::theme::render::neodesk_css::APP_CHROME_CLASS;
-use neodesk_core::{config, launching};
+use neodesk_core::{config, launching, window_size};
 
 use crate::editor::{self, Annotation, EditTool, EditorState, NormRect};
 use crate::editor_ui::{self, EditorBar, EditorHooks};
@@ -1129,7 +1129,7 @@ impl ViewerWindow {
         for item in &overflowed {
             item.set_visible(false);
         }
-        let apply = Rc::new(move |w: i32| {
+        window_size::follow(&self.window, move |w, _| {
             let narrow = w < 1020;
             let ultra_narrow = w < 540;
             let compact = w < 1060;
@@ -1146,31 +1146,6 @@ impl ViewerWindow {
             for item in &overflowed {
                 item.set_visible(!narrow);
             }
-        });
-        let apply_realize = Rc::clone(&apply);
-        self.window.connect_realize(move |win| {
-            if let Some(surface) = win.surface() {
-                let last_w = Cell::new(0_i32);
-                let cb = Rc::clone(&apply_realize);
-                surface.connect_layout(move |surf, w, _| {
-                    let eff_w =
-                        surf.display().monitor_at_surface(surf).map_or(w, |mon| w.min(mon.geometry().width().max(320)));
-                    if eff_w > 0 && last_w.get() != eff_w {
-                        last_w.set(eff_w);
-                        cb(eff_w);
-                    }
-                });
-            }
-        });
-        self.window.connect_map(move |win| {
-            let w_ref = win.clone();
-            let cb = Rc::clone(&apply);
-            glib::idle_add_local_once(move || {
-                let w = w_ref.width();
-                if w > 0 {
-                    cb(w);
-                }
-            });
         });
     }
 

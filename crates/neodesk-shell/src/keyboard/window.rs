@@ -26,6 +26,7 @@ use neodesk_core::compositor::hyprland::{
 };
 use neodesk_core::compositor::neodesk::NeoDeskComp;
 use neodesk_core::paths::XdgDirs;
+use neodesk_core::window_size;
 use neodesk_services::compositor::Outputs;
 
 use super::layout::{
@@ -1215,20 +1216,8 @@ impl OnScreenKeyboard {
 
     fn wire_dimension_adaptation(&self) {
         let weak = Rc::downgrade(&self.inner);
-        self.inner.window.connect_realize(move |win| {
-            let Some(surface) = win.surface() else { return };
-            let weak_layout = weak.clone();
-            surface.connect_layout(move |surf, width, height| {
-                let (eff_w, eff_h) = surf.display().monitor_at_surface(surf).map_or((width, height), |mon| {
-                    let g = mon.geometry();
-                    let mw = g.width().max(MIN_WIDTH);
-                    let mh = g.height().max(MIN_HEIGHT);
-                    (width.min(mw), height.min(mh))
-                });
-                Self::with(&weak_layout, |this| {
-                    this.apply_dimensions(eff_w, eff_h);
-                });
-            });
+        window_size::follow(&self.inner.window, move |width, height| {
+            Self::with(&weak, |this| this.apply_dimensions(width, height));
         });
     }
 

@@ -28,6 +28,7 @@ BUILD_TIMEOUT_S = 1800
 COMPLAINT = re.compile(r"(Gtk|GLib|GLib-GObject|GLib-GIO)-(WARNING|CRITICAL|ERROR)")
 PIXEL_DELTA = 14
 MIN_TOOLTIP_PIXELS = 400
+TOOLTIP_TRIES = 4
 
 
 @pytest.fixture(scope="session")
@@ -142,8 +143,13 @@ def _hover_tooltip_pixels(
             return True
         return False
 
-    assert wait_for(tooltip_shown, timeout=8.0), f"tooltip never appeared below button {btn_box}"
-    return found
+    # GTK forgets a pointer that came to rest when a part of the window goes away in the half second before the
+    # tooltip shows, as it does while an app starts or changes its theme. A hand moves on a little; so does this one.
+    for nudge in range(1, TOOLTIP_TRIES + 1):
+        if wait_for(tooltip_shown, timeout=2.0):
+            return found
+        shell.pointer(cx + nudge, cy)
+    pytest.fail(f"tooltip never appeared below button {btn_box}")
 
 
 def test_calculator_tooltip_matches_theme_and_recolours_live(tmp_path: Path) -> None:

@@ -22,8 +22,9 @@ use neodesk_compat_core::rom::{
 };
 use neodesk_core::launching;
 use neodesk_core::paths::XdgDirs;
-use neodesk_core::responsive::{self, Density, Orientation, WidthTier};
+use neodesk_core::responsive::{Density, Orientation, WidthTier};
 use neodesk_core::theme::render::neodesk_css::APP_CHROME_CLASS;
+use neodesk_core::window_size;
 
 use crate::barmenu::{self, BarMenuSession};
 use crate::open_files::{ComingUp, UP_AFTER};
@@ -185,61 +186,8 @@ fn load_theme_css() {
 fn apply_window_layout_classes(window: &gtk::ApplicationWindow, w: i32, h: i32) -> (WidthTier, Density) {
     let tier = WidthTier::for_width(w);
     let density = Density::for_size(w, h);
-    let orientation = Orientation::for_size(w, h);
-    for cls in responsive::ALL_LAYOUT_CLASSES {
-        window.remove_css_class(cls);
-    }
-    window.add_css_class(tier.css_class());
-    window.add_css_class(density.css_class());
-    window.add_css_class(orientation.css_class());
+    window_size::set_classes(window, tier, density, Orientation::for_size(w, h));
     (tier, density)
-}
-
-/// Observe live GTK 4 surface layout changes (works reliably under both floating and tiling
-/// Wayland compositors such as `neodesk-comp`) and invoke `on_resize(w, h)` whenever dimensions
-/// change.
-pub(crate) fn wire_surface_layout<F>(window: &gtk::ApplicationWindow, on_resize: F)
-where
-    F: Fn(i32, i32) + 'static,
-{
-    let cb = std::rc::Rc::new(on_resize);
-    let last = std::rc::Rc::new(std::cell::Cell::new((0_i32, 0_i32)));
-
-    let cb_realize = std::rc::Rc::clone(&cb);
-    let last_realize = std::rc::Rc::clone(&last);
-    window.connect_realize(move |win| {
-        if let Some(surface) = win.surface() {
-            let cb_layout = std::rc::Rc::clone(&cb_realize);
-            let last_layout = std::rc::Rc::clone(&last_realize);
-            surface.connect_layout(move |surf, w, h| {
-                let (eff_w, eff_h) = surf.display().monitor_at_surface(surf).map_or((w, h), |mon| {
-                    let g = mon.geometry();
-                    (w.min(g.width().max(320)), h.min(g.height().max(300)))
-                });
-                if eff_w > 0 && eff_h > 0 && last_layout.get() != (eff_w, eff_h) {
-                    last_layout.set((eff_w, eff_h));
-                    cb_layout(eff_w, eff_h);
-                }
-            });
-        }
-    });
-
-    let cb_map = std::rc::Rc::clone(&cb);
-    let last_map = std::rc::Rc::clone(&last);
-    window.connect_map(move |win| {
-        let win_weak = win.downgrade();
-        let cb_idle = std::rc::Rc::clone(&cb_map);
-        let last_idle = std::rc::Rc::clone(&last_map);
-        glib::idle_add_local_once(move || {
-            let Some(w_ref) = win_weak.upgrade() else { return };
-            let w = w_ref.width();
-            let h = w_ref.height();
-            if w > 0 && h > 0 && last_idle.get() != (w, h) {
-                last_idle.set((w, h));
-                cb_idle(w, h);
-            }
-        });
-    });
 }
 
 /// Build a left-aligned, word/character-wrapped label safe for narrow portrait tiles.
@@ -260,7 +208,7 @@ pub(crate) fn wrap_label(text: &str, css_class: Option<&str>) -> gtk::Label {
 fn wire_card_window_responsive(window: &gtk::ApplicationWindow, root: &gtk::Box, reflow_rows: Vec<gtk::Box>) {
     let win_weak = window.downgrade();
     let root_ref = root.clone();
-    wire_surface_layout(window, move |w, h| {
+    window_size::follow(window, move |w, h| {
         let Some(win) = win_weak.upgrade() else { return };
         let (tier, density) = apply_window_layout_classes(&win, w, h);
         let compact = tier == WidthTier::Compact || density == Density::Compact;
@@ -1115,7 +1063,7 @@ fn open_configure_window(app: &gtk::Application, dirs: XdgDirs, path: &Path) {
     root.append(&body_box);
 
     let win_weak = window.downgrade();
-    wire_surface_layout(&window, move |w, h| {
+    window_size::follow(&window, move |w, h| {
         let Some(win) = win_weak.upgrade() else { return };
         let (tier, density) = apply_window_layout_classes(&win, w, h);
         let compact = tier == WidthTier::Compact || density == Density::Compact;

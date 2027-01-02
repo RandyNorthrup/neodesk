@@ -20,6 +20,7 @@ use gtk::prelude::*;
 use gtk::{gdk, glib, pango};
 use neodesk_core::helper;
 use neodesk_core::responsive::{self, Density, Orientation, WidthTier};
+use neodesk_core::window_size;
 
 use crate::catalog::msstore::{
     SearchMediaFilter, SearchPriceFilter, StoreAppsCatalog, StoreGamesCharts, StoreHomeCharts, StoreProductCard,
@@ -692,6 +693,7 @@ pub fn install_style(display: &gdk::Display) {
 pub struct MsStoreWindow {
     window: gtk::ApplicationWindow,
     back_btn: gtk::Button,
+    logo: gtk::Image,
     brand_lbl: gtk::Label,
     search_entry: gtk::SearchEntry,
     account_slot: gtk::Box,
@@ -784,6 +786,7 @@ impl MsStoreWindow {
         let store = Rc::new(Self {
             window: window.clone(),
             back_btn: hdr.back_btn,
+            logo: hdr.logo,
             brand_lbl: hdr.brand_lbl,
             search_entry: hdr.search_entry,
             account_slot: hdr.account_slot,
@@ -878,36 +881,10 @@ impl MsStoreWindow {
 
     fn wire_responsive_layout(self: &Rc<Self>) {
         let weak = Rc::downgrade(self);
-        self.window.connect_realize(move |win| {
-            if let Some(surface) = win.surface() {
-                let st = weak.clone();
-                let last = Cell::new((0_i32, 0_i32));
-                surface.connect_layout(move |surf, w, h| {
-                    let (eff_w, eff_h) = surf.display().monitor_at_surface(surf).map_or((w, h), |mon| {
-                        let g = mon.geometry();
-                        (w.min(g.width().max(320)), h.min(g.height().max(300)))
-                    });
-                    if eff_w > 0 && eff_h > 0 && last.get() != (eff_w, eff_h) {
-                        last.set((eff_w, eff_h));
-                        if let Some(store) = st.upgrade() {
-                            store.apply_responsive_layout(eff_w, eff_h);
-                        }
-                    }
-                });
+        window_size::follow(&self.window, move |w, h| {
+            if let Some(store) = weak.upgrade() {
+                store.apply_responsive_layout(w, h);
             }
-        });
-        let weak_map = Rc::downgrade(self);
-        self.window.connect_map(move |win| {
-            let w_ref = win.clone();
-            let st = weak_map.clone();
-            glib::idle_add_local_once(move || {
-                if let Some(store) = st.upgrade() {
-                    let (w, h) = effective_window_dims(&w_ref);
-                    if w > 0 && h > 0 {
-                        store.apply_responsive_layout(w, h);
-                    }
-                }
-            });
         });
     }
 
@@ -929,22 +906,18 @@ impl MsStoreWindow {
         let tier = WidthTier::for_width(w);
         let orient = Orientation::for_size(w, h);
         let density = Density::for_size(w, h);
-        for cls in responsive::ALL_LAYOUT_CLASSES {
-            self.window.remove_css_class(cls);
-        }
-        self.window.add_css_class(tier.css_class());
-        self.window.add_css_class(orient.css_class());
-        self.window.add_css_class(density.css_class());
+        window_size::set_classes(&self.window, tier, density, orient);
 
         self.brand_lbl.set_visible(w >= 640);
-        let search_w = if w < 480 {
-            (w - 230).clamp(110, 180)
-        } else if w < 640 {
-            (w - 250).clamp(150, 260)
+        self.logo.set_visible(w >= 480);
+        // In a narrow window the search gets what the account and the window's buttons leave.
+        let narrow = w < 640;
+        self.search_entry.set_hexpand(narrow);
+        self.search_entry.set_width_request(if narrow {
+            -1
         } else {
             responsive::centered_clamp_width(w, 220, 440, 220)
-        };
-        self.search_entry.set_width_request(search_w);
+        });
         self.apply_rail_placement(is_bottom_rail(w, h));
         self.sync_active_page_layout();
     }
@@ -2997,6 +2970,7 @@ fn format_card_meta_line(card: &StoreProductCard) -> String {
 struct MsHeaderParts {
     header: gtk::HeaderBar,
     back_btn: gtk::Button,
+    logo: gtk::Image,
     brand_lbl: gtk::Label,
     search_entry: gtk::SearchEntry,
     account_slot: gtk::Box,
@@ -3091,7 +3065,7 @@ fn build_ms_header() -> MsHeaderParts {
 
     let account_slot = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(6).build();
     header.pack_end(&account_slot);
-    MsHeaderParts { header, back_btn, brand_lbl, search_entry, account_slot }
+    MsHeaderParts { header, back_btn, logo, brand_lbl, search_entry, account_slot }
 }
 
 fn build_ms_rail() -> MsRailParts {

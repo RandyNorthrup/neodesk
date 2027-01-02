@@ -14,10 +14,10 @@ use gtk::prelude::*;
 use gtk::{gdk, gio, glib, pango};
 use neodesk_core::app_theme;
 use neodesk_core::appmenu::{AppMenuRegistration, MenuEntry, MenuSection};
-use neodesk_core::responsive::{self, Density, Orientation, WidthTier};
+use neodesk_core::responsive::{Density, Orientation, WidthTier};
 use neodesk_core::theme::model as theme_model;
 use neodesk_core::theme::render::neodesk_css::APP_CHROME_CLASS;
-use neodesk_core::{config, launching, paths};
+use neodesk_core::{config, launching, paths, window_size};
 
 use crate::playlist::{self, MediaKind};
 
@@ -401,21 +401,10 @@ impl PlayerWindow {
         let bar_ref = deck_bar.clone();
         let ctrl_ref = controls.clone();
         let audio_ref = audio_page.clone();
-        let prev = Rc::new(Cell::new((0_i32, 0_i32)));
-        let prev_apply = Rc::clone(&prev);
-        let apply = Rc::new(move |w: i32, h: i32| {
-            if w <= 0 || h <= 0 || prev_apply.get() == (w, h) {
-                return;
-            }
+        window_size::follow(&self.window, move |w, h| {
             let Some(win_ref) = win_weak.upgrade() else { return };
-            prev_apply.set((w, h));
             let tier = WidthTier::for_width(w);
-            for cls in responsive::ALL_LAYOUT_CLASSES {
-                win_ref.remove_css_class(cls);
-            }
-            win_ref.add_css_class(tier.css_class());
-            win_ref.add_css_class(Density::for_size(w, h).css_class());
-            win_ref.add_css_class(Orientation::for_size(w, h).css_class());
+            window_size::set_classes(&win_ref, tier, Density::for_size(w, h), Orientation::for_size(w, h));
 
             let compact = matches!(tier, WidthTier::Compact) || h < 480;
             let pad = if compact { 12 } else { 32 };
@@ -423,31 +412,6 @@ impl PlayerWindow {
             audio_ref.set_margin_end(pad);
             bar_ref.set_spacing(if compact { 4 } else { 12 });
             ctrl_ref.set_spacing(if compact { 4 } else { 14 });
-        });
-        let apply_realize = Rc::clone(&apply);
-        self.window.connect_realize(move |win| {
-            if let Some(surface) = win.surface() {
-                let cb = Rc::clone(&apply_realize);
-                surface.connect_layout(move |surf, w, h| {
-                    let (eff_w, eff_h) = surf.display().monitor_at_surface(surf).map_or((w, h), |mon| {
-                        let g = mon.geometry();
-                        (w.min(g.width().max(320)), h.min(g.height().max(300)))
-                    });
-                    if eff_w > 0 && eff_h > 0 {
-                        cb(eff_w, eff_h);
-                    }
-                });
-            }
-        });
-        let apply_map = apply;
-        self.window.connect_map(move |win| {
-            let w_weak = win.downgrade();
-            let cb = Rc::clone(&apply_map);
-            glib::idle_add_local_once(move || {
-                if let Some(w_ref) = w_weak.upgrade() {
-                    cb(w_ref.width(), w_ref.height());
-                }
-            });
         });
     }
 

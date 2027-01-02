@@ -13,7 +13,7 @@ use gtk::{gdk, glib, pango};
 use neodesk_core::helper;
 use neodesk_core::theme::render::neodesk_css::{APP_CHROME_CLASS, render_app_chrome};
 use neodesk_core::theme::{model as theme_model, recolour};
-use neodesk_core::{paths, responsive};
+use neodesk_core::{paths, responsive, window_size};
 
 use crate::migrate::{self, MigrationOutcome, MigrationProgress};
 use crate::model::{
@@ -479,59 +479,32 @@ fn wire_setup_responsive(
     next_btn: &gtk::Button,
     reflow_rows: Vec<gtk::Box>,
 ) {
-    let apply_layout = {
-        let card_ref = card.clone();
-        let footer_ref = footer.clone();
-        let spacer_ref = spacer.clone();
-        let next_ref = next_btn.clone();
-        move |win: &gtk::ApplicationWindow, w: i32, h: i32| {
-            if w <= 0 || h <= 0 {
-                return;
-            }
-            let gutter = if w <= 560 { 10 } else { 24 };
-            let target_w = responsive::centered_clamp_width(w, 260, 760, gutter);
-            let mx = ((w - target_w) / 2).max(gutter);
-            card_ref.set_margin_start(mx);
-            card_ref.set_margin_end(mx);
-            let narrow = w < 520;
-            footer_ref.set_orientation(if narrow { gtk::Orientation::Vertical } else { gtk::Orientation::Horizontal });
-            spacer_ref.set_visible(!narrow);
-            next_ref.set_halign(if narrow { gtk::Align::Fill } else { gtk::Align::End });
-            let row_orient = if narrow { gtk::Orientation::Vertical } else { gtk::Orientation::Horizontal };
-            for row in &reflow_rows {
-                row.set_orientation(row_orient);
-            }
-            for cls in responsive::ALL_LAYOUT_CLASSES {
-                win.remove_css_class(cls);
-            }
-            win.add_css_class(responsive::Density::for_size(w, h).css_class());
-            win.add_css_class(responsive::WidthTier::for_width(w).css_class());
+    let win_weak = window.downgrade();
+    let card_ref = card.clone();
+    let footer_ref = footer.clone();
+    let spacer_ref = spacer.clone();
+    let next_ref = next_btn.clone();
+    window_size::follow(window, move |w, h| {
+        let Some(win) = win_weak.upgrade() else { return };
+        let gutter = if w <= 560 { 10 } else { 24 };
+        let target_w = responsive::centered_clamp_width(w, 260, 760, gutter);
+        let mx = ((w - target_w) / 2).max(gutter);
+        card_ref.set_margin_start(mx);
+        card_ref.set_margin_end(mx);
+        let narrow = w < 520;
+        footer_ref.set_orientation(if narrow { gtk::Orientation::Vertical } else { gtk::Orientation::Horizontal });
+        spacer_ref.set_visible(!narrow);
+        next_ref.set_halign(if narrow { gtk::Align::Fill } else { gtk::Align::End });
+        let row_orient = if narrow { gtk::Orientation::Vertical } else { gtk::Orientation::Horizontal };
+        for row in &reflow_rows {
+            row.set_orientation(row_orient);
         }
-    };
-    let apply_realize = apply_layout.clone();
-    window.connect_realize(move |win| {
-        if let Some(surface) = win.surface() {
-            let w_ref = win.clone();
-            let apply = apply_realize.clone();
-            let last = Cell::new((0_i32, 0_i32));
-            surface.connect_layout(move |_, w, h| {
-                if w > 0 && h > 0 && last.get() != (w, h) {
-                    last.set((w, h));
-                    apply(&w_ref, w, h);
-                }
-            });
-        }
-    });
-    window.connect_map(move |win| {
-        let w_ref = win.clone();
-        let apply = apply_layout.clone();
-        glib::idle_add_local_once(move || {
-            let w = w_ref.width();
-            let h = w_ref.height();
-            if w > 0 && h > 0 {
-                apply(&w_ref, w, h);
-            }
-        });
+        window_size::set_classes(
+            &win,
+            responsive::WidthTier::for_width(w),
+            responsive::Density::for_size(w, h),
+            responsive::Orientation::for_size(w, h),
+        );
     });
 }
 

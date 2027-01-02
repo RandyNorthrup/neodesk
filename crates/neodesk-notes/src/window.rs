@@ -15,6 +15,7 @@ use neodesk_core::appmenu::{AppMenuRegistration, MenuEntry, MenuSection};
 use neodesk_core::paths;
 use neodesk_core::responsive::{self, WidthTier};
 use neodesk_core::theme::render::neodesk_css::APP_CHROME_CLASS;
+use neodesk_core::window_size;
 
 use crate::store::{
     CHECKBOX_CHECKED, DB_FILENAME, Folder, FolderFilter, Note, NoteStore, export_markdown, format_timestamp, stats,
@@ -363,33 +364,12 @@ impl NotesWindow {
         });
 
         let s = Rc::clone(self);
-        self.window.connect_realize(move |win| {
-            if let Some(surface) = win.surface() {
-                let state = Rc::clone(&s);
-                let last = Cell::new((0_i32, 0_i32));
-                surface.connect_layout(move |surf, w, h| {
-                    let (eff_w, eff_h) = surf.display().monitor_at_surface(surf).map_or((w, h), |mon| {
-                        let g = mon.geometry();
-                        (w.min(g.width().max(320)), h.min(g.height().max(300)))
-                    });
-                    if eff_w > 0 && eff_h > 0 && last.get() != (eff_w, eff_h) {
-                        last.set((eff_w, eff_h));
-                        state.apply_responsive_layout(eff_w, eff_h);
-                    }
-                });
-            }
-        });
+        window_size::follow(&self.window, move |w, h| s.apply_responsive_layout(w, h));
 
         let s_map = Rc::clone(self);
-        self.window.connect_map(move |win| {
-            let w_ref = win.clone();
+        self.window.connect_map(move |_| {
             let state = Rc::clone(&s_map);
             glib::idle_add_local_once(move || {
-                let w = w_ref.width();
-                let h = w_ref.height();
-                if w > 0 && h > 0 {
-                    state.apply_responsive_layout(w, h);
-                }
                 if state.selected_note.get().is_some() {
                     state.text_view.grab_focus();
                 }
@@ -400,12 +380,12 @@ impl NotesWindow {
     fn apply_responsive_layout(&self, w: i32, h: i32) {
         let tier = WidthTier::for_width(w);
         self.layout_tier.set(tier);
-        for cls in responsive::ALL_LAYOUT_CLASSES {
-            self.window.remove_css_class(cls);
-        }
-        self.window.add_css_class(tier.css_class());
-        self.window.add_css_class(responsive::Density::for_size(w, h).css_class());
-        self.window.add_css_class(responsive::Orientation::for_size(w, h).css_class());
+        window_size::set_classes(
+            &self.window,
+            tier,
+            responsive::Density::for_size(w, h),
+            responsive::Orientation::for_size(w, h),
+        );
 
         match tier {
             WidthTier::Compact => {
