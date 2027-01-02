@@ -1370,31 +1370,7 @@ pub fn is_on_ac_power() -> bool {
 }
 
 fn is_on_ac_power_in(power_supply_dir: &Path) -> bool {
-    let Ok(entries) = fs::read_dir(power_supply_dir) else {
-        return true;
-    };
-    let mut saw_mains = false;
-    let mut saw_battery = false;
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let kind = fs::read_to_string(path.join("type")).unwrap_or_default();
-        match kind.trim() {
-            "Mains" => {
-                saw_mains = true;
-                if fs::read_to_string(path.join("online")).is_ok_and(|s| s.trim() == "1") {
-                    return true;
-                }
-            }
-            "Battery" => {
-                saw_battery = true;
-            }
-            _ => {}
-        }
-    }
-    if saw_mains {
-        return false;
-    }
-    !saw_battery
+    crate::battery::is_on_external_power(power_supply_dir)
 }
 
 /// Canonical `systemd-inhibit` command used while the cluster worker daemon is active on AC power.

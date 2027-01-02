@@ -427,6 +427,57 @@ def test_power_flyout_works_with_non_bat0_and_multiple_batteries(
             )
             assert wait(lambda: "87%" in flyout_text(drive)), flyout_text(drive)
             assert wait(lambda: "15.0 W" in flyout_text(drive)), flyout_text(drive)
+
+            # Issue #442: on charger while battery still discharges ("Plugged in, but still using the battery").
+            upower.Set(
+                "org.freedesktop.UPower",
+                "OnBattery",
+                dbus.Boolean(False),
+                dbus_interface="org.freedesktop.DBus.Properties",
+            )
+            assert wait(lambda: "Plugged in, but still using the battery" in flyout_text(drive)), flyout_text(drive)
+            assert wait(
+                lambda: (
+                    (item := drive.item("On")) is not None
+                    and "plugged in, but still using the battery" in str(item["name"]).lower()
+                )
+            ), drive.item("On")
+
+            # Issue #442: less than a minute until full says "Charging, almost full" (never "full in 0 min")
+            # in both the Power flyout and the top-bar accessible state.
+            # (200.0 - 199.95) Wh / 15.0 W = 12 seconds remaining.
+            upower.SetDeviceProperties(
+                bat1,
+                dbus.Dictionary(
+                    {
+                        "State": dbus.UInt32(1),
+                        "Energy": dbus.Double(49.95),
+                        "Percentage": dbus.Double(99.9),
+                        "TimeToEmpty": dbus.Int64(0),
+                    },
+                    signature="sv",
+                ),
+            )
+            upower.SetDeviceProperties(
+                bat2,
+                dbus.Dictionary({"State": dbus.UInt32(1), "TimeToEmpty": dbus.Int64(0)}, signature="sv"),
+            )
+            assert wait(lambda: "Charging, almost full" in flyout_text(drive)), flyout_text(drive)
+            assert "full in 0 min" not in flyout_text(drive), flyout_text(drive)
+            assert wait(
+                lambda: (item := drive.item("On")) is not None and "charging, almost full" in str(item["name"]).lower()
+            ), drive.item("On")
+
+            # Issue #442: removing all batteries while the flyout is open hides both the BATTERY section
+            # and the top-bar battery item cleanly.
+            for dev_path in (bat1, bat2):
+                upower.SetDeviceProperties(
+                    dev_path, dbus.Dictionary({"IsPresent": dbus.Boolean(False)}, signature="sv")
+                )
+            assert wait(lambda: "BATTERY" not in flyout_text(drive) and "unknown" not in flyout_text(drive).lower()), (
+                flyout_text(drive)
+            )
+            assert wait(lambda: drive.item("On") is None), drive.item("On")
     finally:
         for server in servers:
             server.terminate()

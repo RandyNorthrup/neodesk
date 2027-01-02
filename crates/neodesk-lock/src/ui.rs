@@ -163,20 +163,7 @@ fn format_clock() -> (String, String) {
 /// Read compact battery percentage & charging state directly from `power_supply` sysfs (zero D-Bus latency).
 #[must_use]
 pub fn read_battery_pill(power_supply: &std::path::Path) -> Option<String> {
-    let entries = std::fs::read_dir(power_supply).ok()?;
-    for entry in entries.flatten() {
-        let p = entry.path();
-        let kind = std::fs::read_to_string(p.join("type")).unwrap_or_default();
-        if kind.trim() != "Battery" {
-            continue;
-        }
-        let cap = std::fs::read_to_string(p.join("capacity")).ok()?;
-        let pct = cap.trim().parse::<u8>().ok()?;
-        let status = std::fs::read_to_string(p.join("status")).unwrap_or_default();
-        let bolt = if status.trim() == "Charging" { "\u{26a1} " } else { "" };
-        return Some(format!("{bolt}{pct}%"));
-    }
-    None
+    neodesk_core::battery::read_pill(power_supply)
 }
 
 fn build_touch_keypad(entry: &gtk::Entry) -> gtk::Revealer {

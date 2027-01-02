@@ -612,19 +612,9 @@ pub fn demo_resizable_partitions() -> Vec<ResizablePartition> {
 /// Check host laptop battery percentage; returns `Some(pct)` if discharging below 20%.
 #[must_use]
 pub fn low_battery_warning(power_supply_dir: &Path) -> Option<u8> {
-    let entries = std::fs::read_dir(power_supply_dir).ok()?;
-    for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if !name.starts_with("BAT") {
-            continue;
-        }
-        let status = std::fs::read_to_string(entry.path().join("status")).ok()?;
-        let cap: u8 = std::fs::read_to_string(entry.path().join("capacity")).ok()?.trim().parse().ok()?;
-        if status.trim().eq_ignore_ascii_case("Discharging") && cap < 20 {
-            return Some(cap);
-        }
-    }
-    None
+    let snap = neodesk_core::battery::read_sysfs(power_supply_dir)?;
+    let pct = snap.whole_percent();
+    (snap.kind == neodesk_core::battery::BatteryKind::Discharging && pct < 20).then_some(pct)
 }
 
 #[cfg(test)]

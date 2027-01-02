@@ -1017,6 +1017,7 @@ struct MenuInner {
     extra_keys: RefCell<Vec<String>>,
     header_switch: RefCell<Option<gtk4::Switch>>,
     updating_switch: Cell<bool>,
+    info_box: RefCell<Option<gtk4::Box>>,
     info_grid: RefCell<Option<gtk4::Grid>>,
     panel: RefCell<Option<gtk4::Box>>,
 }
@@ -1053,6 +1054,7 @@ impl Menu {
             extra_keys: RefCell::new(Vec::new()),
             header_switch: RefCell::new(None),
             updating_switch: Cell::new(false),
+            info_box: RefCell::new(None),
             info_grid: RefCell::new(None),
             panel: RefCell::new(None),
         }));
@@ -1132,8 +1134,12 @@ impl Menu {
             && info != self.0.spec.borrow().info
             && let Some(grid) = self.0.info_grid.borrow().clone()
         {
+            let has_info = !info.is_empty();
             self.0.spec.borrow_mut().info = info;
             self.fill_info(&grid);
+            if let Some(container) = self.0.info_box.borrow().as_ref() {
+                container.set_visible(has_info);
+            }
         }
         let controls_held: Vec<Rc<RefCell<Control>>> = self.0.controls.borrow().clone();
         let sliders = self.0.sliders.borrow().clone();
@@ -1498,7 +1504,7 @@ impl Menu {
         if let Some(top) = &spec.top_widget {
             panel.append(top);
         }
-        if !spec.info.is_empty() {
+        if !spec.info.is_empty() || spec.info_title.is_some() {
             self.info(&panel, spec.info_title.as_deref());
         }
         if !spec.controls.is_empty() {
@@ -1571,12 +1577,16 @@ impl Menu {
     }
 
     fn info(&self, panel: &gtk4::Box, title: Option<&str>) {
-        Self::section_title(panel, title);
+        let container = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
+        Self::section_title(&container, title);
         let grid = gtk4::Grid::builder().column_spacing(16).row_spacing(4).build();
         grid.add_css_class("info");
         self.fill_info(&grid);
         grid.set_margin_bottom(4);
-        panel.append(&grid);
+        container.append(&grid);
+        container.set_visible(!self.0.spec.borrow().info.is_empty());
+        panel.append(&container);
+        self.0.info_box.replace(Some(container));
         self.0.info_grid.replace(Some(grid));
     }
 

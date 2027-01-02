@@ -14,30 +14,28 @@
 //! opens with what is current, nothing is started to open it, and it changes while open.
 
 use std::cell::Cell;
-use std::collections::BTreeMap;
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use zbus::{OwnedVariant, Variant};
+use zbus::Variant;
 
 use super::frame::{
     Action, Anchor, Column, Control, FooterAction, FooterIcon, Item, Menu, MenuSpec, Section, cells, label,
 };
 use crate::dbus::{self, Props};
 use crate::log;
+use neodesk_core::battery::{BatteryKind, BatterySnapshot, status_text};
 use neodesk_core::session;
 use neodesk_services::backlight::{Backlight, KEYBOARD_LIGHT, LEDS, SCREENS, SystemBus};
 use neodesk_services::keep_awake::{self, KeepAwake};
 use neodesk_services::night_light::{CONFIG_FILE as NIGHT_LIGHT_FILE, NightLightConfig};
 use neodesk_services::power_actions::{self, Action as SessionAction};
 
-use crate::power::{Power, aggregate_system_batteries};
+use crate::power::Power;
 
 /// The flyout's layer namespace.
 pub const NAME: &str = "battery-menu";
 const TITLE: &str = "Power";
-const SUPPLIES: &str = "/sys/class/power_supply";
 const PROFILES: [(&str, &str, &str); 3] = [
     ("power-saver", "Power Saver", "Longer Battery Life"),
     ("balanced", "Balanced", "Everyday Use"),
@@ -51,24 +49,11 @@ pub const COLUMNS: [Column; 3] =
 const UPOWER_CHARGING: i64 = 1;
 const UPOWER_DISCHARGING: i64 = 2;
 const UPOWER_FULL: i64 = 4;
+const UPOWER_PENDING_CHARGE: i64 = 5;
 const MIN_DRAW_W: f64 = 0.05;
 const FULL_PERCENT: f64 = 100.0;
 const SECONDS_PER_MINUTE: f64 = 60.0;
 const MINUTES_PER_HOUR: i64 = 60;
-/// µV x µA in W.
-const MICRO_VA: f64 = 1e12;
-/// µW in W, and µWh in Wh.
-const MICRO_W: f64 = 1e6;
-
-fn read(path: &Path) -> String {
-    fs::read_to_string(path).map_or_default(|t| t.trim().to_owned())
-}
-
-fn int(path: &Path) -> Option<i64> {
-    let value = read(path);
-    let digits = value.strip_prefix('-').unwrap_or(&value);
-    (!digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit())).then(|| value.parse().ok()).flatten()
-}
 
 /// `seconds` as "2 h 5 min" or "45 min".
 #[must_use]
@@ -82,140 +67,6 @@ pub fn duration(seconds: f64) -> String {
     }
 }
 
-fn owned(value: &Variant<'_>) -> OwnedVariant {
-    value.try_to_owned().unwrap_or_else(|_| OwnedVariant::from(false))
-}
-
-fn mains_plugged(supplies: &Path) -> bool {
-    fs::read_dir(supplies).is_ok_and(|entries| {
-        entries
-            .flatten()
-            .any(|supply| read(&supply.path().join("type")) == "Mains" && read(&supply.path().join("online")) == "1")
-    })
-}
-
-/// Discover every present system-powering battery directory under `supplies` (`/sys/class/power_supply`),
-/// excluding peripheral device batteries (`scope=Device`) and empty bays (`present=0`).
-#[must_use]
-pub fn sysfs_batteries(supplies: &Path) -> Vec<PathBuf> {
-    let Ok(entries) = fs::read_dir(supplies) else {
-        return Vec::new();
-    };
-    let mut found: Vec<PathBuf> = entries
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| {
-            read(&path.join("type")) == "Battery"
-                && !read(&path.join("scope")).eq_ignore_ascii_case("device")
-                && read(&path.join("present")) != "0"
-                && (path.join("capacity").exists()
-                    || path.join("charge_now").exists()
-                    || path.join("energy_now").exists())
-        })
-        .collect();
-    found.sort();
-    found
-}
-
-/// The same keys as UPower, from a single sysfs battery directory (used only when UPower is not available).
-#[must_use]
-#[allow(clippy::cast_precision_loss)] // pixel sizes and counts: exact as floats
-pub fn sysfs_props(battery: &Path, supplies: &Path) -> Props {
-    let plugged = mains_plugged(supplies);
-    let state = match read(&battery.join("status")).as_str() {
-        "Charging" => UPOWER_CHARGING,
-        "Discharging" => UPOWER_DISCHARGING,
-        "Full" => UPOWER_FULL,
-        _ => 0,
-    };
-    let mut props = Props::new();
-    props.insert("Type".into(), OwnedVariant::from(2_u32));
-    props.insert("PowerSupply".into(), OwnedVariant::from(true));
-    props.insert("IsPresent".into(), OwnedVariant::from(true));
-    if let Some(capacity) = int(&battery.join("capacity")) {
-        props.insert("Percentage".into(), OwnedVariant::from(capacity));
-    }
-    props.insert("State".into(), OwnedVariant::from(state));
-    props.insert("OnBattery".into(), OwnedVariant::from(!plugged));
-
-    let volts = int(&battery.join("voltage_now")).or_else(|| int(&battery.join("voltage_avg"))).filter(|v| *v > 0);
-    let amps = int(&battery.join("current_now")).or_else(|| int(&battery.join("current_avg")));
-    let rate = if let Some(power_uw) = int(&battery.join("power_now")).filter(|p| *p != 0) {
-        power_uw.abs() as f64 / MICRO_W
-    } else if let (Some(v), Some(a)) = (volts, amps)
-        && a != 0
-    {
-        v as f64 * a.abs() as f64 / MICRO_VA
-    } else {
-        0.0
-    };
-    props.insert("EnergyRate".into(), owned(&Variant::F64(rate)));
-
-    let energy_wh = |energy_file: &str, charge_file: &str| -> Option<f64> {
-        if let Some(uwh) = int(&battery.join(energy_file)).filter(|v| *v > 0) {
-            return Some(uwh as f64 / MICRO_W);
-        }
-        let uah = int(&battery.join(charge_file)).filter(|v| *v > 0)?;
-        let uv = volts?;
-        Some(uah as f64 * uv as f64 / MICRO_VA)
-    };
-    if let Some(e) = energy_wh("energy_now", "charge_now") {
-        props.insert("Energy".into(), owned(&Variant::F64(e)));
-    }
-    if let Some(e) = energy_wh("energy_full", "charge_full") {
-        props.insert("EnergyFull".into(), owned(&Variant::F64(e)));
-    }
-    if let Some(e) = energy_wh("energy_full_design", "charge_full_design") {
-        props.insert("EnergyFullDesign".into(), owned(&Variant::F64(e)));
-    }
-    if !props.contains_key("Percentage")
-        && let (Some(now), Some(full)) = (
-            int(&battery.join("energy_now")).or_else(|| int(&battery.join("charge_now"))),
-            int(&battery.join("energy_full"))
-                .filter(|v| *v > 0)
-                .or_else(|| int(&battery.join("charge_full")).filter(|v| *v > 0)),
-        )
-    {
-        let pct = (FULL_PERCENT * now as f64 / full as f64).clamp(0.0, FULL_PERCENT);
-        props.insert("Percentage".into(), owned(&Variant::F64(pct)));
-    }
-
-    let full = int(&battery.join("charge_full")).filter(|v| *v != 0).or_else(|| int(&battery.join("energy_full")));
-    let design = int(&battery.join("charge_full_design"))
-        .filter(|v| *v != 0)
-        .or_else(|| int(&battery.join("energy_full_design")));
-    if let (Some(full), Some(design)) = (full.filter(|v| *v != 0), design.filter(|v| *v != 0)) {
-        props.insert("Capacity".into(), owned(&Variant::F64(FULL_PERCENT * full as f64 / design as f64)));
-    }
-    if let Some(tte) = int(&battery.join("time_to_empty_now")).filter(|v| *v > 0) {
-        props.insert("TimeToEmpty".into(), OwnedVariant::from(tte));
-    }
-    if let Some(ttf) = int(&battery.join("time_to_full_now")).filter(|v| *v > 0) {
-        props.insert("TimeToFull".into(), OwnedVariant::from(ttf));
-    }
-    if let Some(cycles) = int(&battery.join("cycle_count")) {
-        props.insert("ChargeCycles".into(), OwnedVariant::from(cycles));
-    }
-    props
-}
-
-/// Aggregated UPower-compatible properties across all present system batteries in `supplies` (`/sys/class/power_supply`).
-#[must_use]
-pub fn sysfs_props_all(supplies: &Path) -> Props {
-    let bats = sysfs_batteries(supplies);
-    if bats.is_empty() {
-        return Props::new();
-    }
-    let mut map = BTreeMap::new();
-    for path in bats {
-        let key = path.to_string_lossy().into_owned();
-        map.insert(key, sysfs_props(&path, supplies));
-    }
-    let mut combined = aggregate_system_batteries(&map, None);
-    combined.insert("OnBattery".into(), OwnedVariant::from(!mains_plugged(supplies)));
-    combined
-}
-
 /// A property as Python's `_number` read it: an integer or a float (a boolean is 0).
 fn number(props: &Props, name: &str) -> f64 {
     match props.get(name).map(|v| &**v) {
@@ -224,7 +75,24 @@ fn number(props: &Props, name: &str) -> f64 {
     }
 }
 
-/// `(label, value)` rows describing the battery, from UPower's properties (or [`sysfs_props`]).
+/// `(label, value)` rows describing the battery from a unified [`BatterySnapshot`].
+#[must_use]
+#[allow(clippy::cast_possible_truncation)]
+pub fn battery_info_from_snapshot(snap: &BatterySnapshot) -> Vec<(String, String)> {
+    let mut rows =
+        vec![("Charge".to_owned(), format!("{}%", snap.whole_percent())), ("Status".to_owned(), snap.status_text())];
+    if let Some(rate) = snap.power_watts.filter(|r| r.is_finite() && *r > MIN_DRAW_W) {
+        rows.push(("Power draw".to_owned(), format!("{rate:.1} W")));
+    }
+    if let Some(health) = snap.health_percent.filter(|h| h.is_finite() && *h != 0.0) {
+        let cycles_text = snap.charge_cycles.filter(|c| *c >= 0).map_or_default(|c| format!(", {c} cycles"));
+        let shown = health.round_ties_even().min(FULL_PERCENT) as i64;
+        rows.push(("Health".to_owned(), format!("{shown}% of original capacity{cycles_text}")));
+    }
+    rows
+}
+
+/// `(label, value)` rows describing the battery, from raw UPower properties.
 #[must_use]
 #[allow(clippy::cast_possible_truncation)] // rounded on purpose, as the Python did
 pub fn battery_info(props: &Props) -> Vec<(String, String)> {
@@ -232,21 +100,34 @@ pub fn battery_info(props: &Props) -> Vec<(String, String)> {
         Variant::Bool(_) => None,
         other => dbus::value_integer(other),
     });
-    let on_battery = props.get("OnBattery").is_some_and(|v| match &**v {
+    let on_battery = props.get("OnBattery").map(|v| match &**v {
         Variant::Bool(b) => *b,
         other => dbus::value_number(other).is_some_and(|n| n != 0.0),
     });
-    let status = if state == Some(UPOWER_CHARGING) {
-        let left = number(props, "TimeToFull");
-        format!("Charging{}", if left > 0.0 { format!(", full in {}", duration(left)) } else { String::new() })
-    } else if state == Some(UPOWER_DISCHARGING) || on_battery {
-        let left = number(props, "TimeToEmpty");
-        format!("On battery{}", if left > 0.0 { format!(", {} left", duration(left)) } else { String::new() })
-    } else if state == Some(UPOWER_FULL) {
-        "Plugged in, fully charged".to_owned()
-    } else {
-        "Plugged in, not charging".to_owned()
+    let plugged_in = on_battery.map(|on_bat| !on_bat);
+    let kind = match state {
+        Some(UPOWER_CHARGING) => BatteryKind::Charging,
+        Some(UPOWER_DISCHARGING) => BatteryKind::Discharging,
+        Some(UPOWER_FULL) => BatteryKind::Full,
+        Some(UPOWER_PENDING_CHARGE) => BatteryKind::NotCharging,
+        _ => BatteryKind::Unknown,
     };
+    let seconds_left = match kind {
+        BatteryKind::Charging => {
+            let s = number(props, "TimeToFull");
+            (s > 0.0).then_some(s)
+        }
+        BatteryKind::Discharging => {
+            let s = number(props, "TimeToEmpty");
+            (s > 0.0).then_some(s)
+        }
+        _ if plugged_in == Some(false) => {
+            let s = number(props, "TimeToEmpty");
+            (s > 0.0).then_some(s)
+        }
+        _ => None,
+    };
+    let status = status_text(plugged_in, kind, seconds_left);
     // Whole percent rounded down, like the kernel's capacity file that Waybar shows (91.6 → 91, not 92).
     let charge = match props.get("Percentage").map(|v| &**v) {
         Some(Variant::Bool(_)) => "0%".to_owned(), // Python took a boolean for the number 0
@@ -471,17 +352,10 @@ fn run_session_action(action: SessionAction) {
     });
 }
 
-/// The battery rows: from UPower, with its on-battery state, else from sysfs.
+/// The battery rows: from UPower, with its on-battery state, else from sysfs (`Vec::new()` when no battery is present).
 #[must_use]
 pub fn info_of(source: &Power) -> Vec<(String, String)> {
-    let mut props = source.battery.borrow().clone();
-    let has_percentage = props.contains_key("Percentage");
-    if !has_percentage {
-        props = sysfs_props_all(Path::new(SUPPLIES));
-    } else if let Some(on_battery) = source.on_battery.get() {
-        props.insert("OnBattery".into(), OwnedVariant::from(on_battery));
-    }
-    battery_info(&props)
+    source.snapshot().map_or_else(Vec::new, |snap| battery_info_from_snapshot(&snap))
 }
 
 /// The power flyout, following the battery and keep awake while it is open.
@@ -549,6 +423,8 @@ impl BatteryFlyout {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
 
     fn props(pairs: &[(&str, Variant<'static>)]) -> Props {
@@ -578,6 +454,29 @@ mod tests {
         assert_eq!(battery_info(&full)[1].1, "Plugged in, fully charged");
         assert_eq!(battery_info(&Props::new())[0].1, "unknown");
         assert_eq!(duration(2700.0), "45 min");
+
+        // On charger while battery still drains (weak USB-C charger or `modprobe test_power`).
+        let draining_on_ac = props(&[
+            ("Percentage", Variant::F64(50.0)),
+            ("State", Variant::U32(2)),
+            ("OnBattery", Variant::Bool(false)),
+            ("TimeToEmpty", Variant::I64(0)),
+        ]);
+        assert_eq!(battery_info(&draining_on_ac)[1].1, "Plugged in, but still using the battery");
+
+        // Less than a minute until full says "Charging, almost full", never "full in 0 min".
+        let almost_full = props(&[
+            ("Percentage", Variant::F64(99.0)),
+            ("State", Variant::U32(1)),
+            ("OnBattery", Variant::Bool(false)),
+            ("TimeToFull", Variant::I64(45)),
+        ]);
+        assert_eq!(battery_info(&almost_full)[1].1, "Charging, almost full");
+
+        // When UPower reports no battery, `info_of` returns empty so the BATTERY section hides cleanly.
+        let no_battery = Power::new(None);
+        no_battery.upower_scanned.set(true);
+        assert_eq!(info_of(&no_battery), Vec::<(String, String)>::new());
     }
 
     #[test]
@@ -588,6 +487,7 @@ mod tests {
         fs::create_dir_all(supplies.join("BAT0")).unwrap();
         fs::create_dir_all(supplies.join("ADP1")).unwrap();
         for (name, value) in [
+            ("type", "Battery"),
             ("capacity", "88"),
             ("status", "Discharging"),
             ("voltage_now", "12000000"),
@@ -600,7 +500,8 @@ mod tests {
         }
         fs::write(supplies.join("ADP1/type"), "Mains\n").unwrap();
         fs::write(supplies.join("ADP1/online"), "0\n").unwrap();
-        let rows = battery_info(&sysfs_props(&supplies.join("BAT0"), &supplies));
+        let snap = neodesk_core::battery::read_sysfs(&supplies).expect("sysfs battery");
+        let rows = battery_info_from_snapshot(&snap);
         let expected = [
             ("Charge", "88%"),
             ("Status", "On battery"),
@@ -642,12 +543,12 @@ mod tests {
         fs::write(supplies.join("test_ac/type"), "Mains\n").unwrap();
         fs::write(supplies.join("test_ac/online"), "0\n").unwrap();
 
-        let single_rows = battery_info(&sysfs_props_all(&supplies));
+        let single_rows = battery_info_from_snapshot(&neodesk_core::battery::read_sysfs(&supplies).expect("single"));
         assert_eq!(
             single_rows,
             [
                 ("Charge".to_owned(), "50%".to_owned()),
-                ("Status".to_owned(), "On battery".to_owned()),
+                ("Status".to_owned(), "On battery, 2 h 30 min left".to_owned()),
                 ("Power draw".to_owned(), "10.0 W".to_owned()),
                 ("Health".to_owned(), "91% of original capacity, 15 cycles".to_owned()),
             ]
@@ -669,7 +570,7 @@ mod tests {
         }
         // Combined: (25 + 150) / (50 + 150) = 87.5% -> 87%, draw = 15.0 W, tte = 175/15 h = 11 h 40 min,
         // health = (50 + 150) / (55 + 150) = 97.56% -> 98%.
-        let multi_rows = battery_info(&sysfs_props_all(&supplies));
+        let multi_rows = battery_info_from_snapshot(&neodesk_core::battery::read_sysfs(&supplies).expect("multi"));
         assert_eq!(
             multi_rows,
             [
