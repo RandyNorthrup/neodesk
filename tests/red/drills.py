@@ -4127,6 +4127,15 @@ DRILLS = [
         r"panic in a function that cannot unwind",
     ),
     Drill(
+        "bus-connection-listens-from-the-start",
+        "a call that arrives in the moment a program gets its name is answered, such as a tray icon's (#477)",
+        "crates/neodesk-services/src/dbus.rs",
+        '    connection.serve_at("/", listening::Listening).build().await\n',
+        "    connection.build().await\n",
+        (CARGO, "test", "-p", "neodesk-services", "--locked", "--test", "dbus_serving"),
+        r"a_program_that_serves_nothing_yet_answers_too",
+    ),
+    Drill(
         "shell-overlay-closed-by-compositor",
         "Alt+F4 closes the overlay that has the keyboard: it hides when the compositor closes it (#418)",
         "crates/neodesk-shell/src/ui/layer.rs",

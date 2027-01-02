@@ -769,12 +769,10 @@ mod tests {
         if !sock.exists() || UnixStream::connect(sock).is_err() {
             return;
         }
-        let user = std::env::var("USER").unwrap_or_default();
-        if user.is_empty() {
-            return;
-        }
+        // A closed prompt can count as a wrong password (pam_faillock): three runs of this test would lock the account
+        // of whoever runs it. PAM prompts for a user that does not exist just the same.
         let (tx, rx) = mpsc::channel();
-        let session = HelperSession::start(&default_helper_path(), &user, "neodesk-live-probe", move |ev| {
+        let session = HelperSession::start(&default_helper_path(), "neodesk-nobody", "neodesk-live-probe", move |ev| {
             let _ = tx.send(ev);
         })
         .expect("connect to live /run/polkit/agent-helper.socket");
