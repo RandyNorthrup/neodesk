@@ -912,6 +912,82 @@ def test_the_menus_and_tooltips_render(tmp_path: Path) -> None:
     assert native["menu"] != native["menu with its submenu, its item selected"], "the submenu changed what is drawn"
 
 
+ARROW_THEME = """[Icon Theme]
+Name=Arrows
+Inherits=hicolor
+Directories=scalable/actions
+
+[scalable/actions]
+Size=16
+MinSize=8
+MaxSize=512
+Type=Scalable
+Context=Actions
+"""
+ARROW_SVG = (
+    '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><path fill="#232629" d="{}"/></svg>'  # a shaft too
+)
+ARROWS = {
+    "go-previous-symbolic": "M 1 8 L 7 2 V 7 H 15 V 9 H 7 V 14 Z",
+    "go-next-symbolic": "M 15 8 L 9 2 V 7 H 1 V 9 H 9 V 14 Z",
+}
+CHEVRON_PX = 4  # the widest row of a chevron's ink: its stroke, slanted; an arrow's shaft is much wider
+
+
+def use_arrow_theme(home: Path) -> None:
+    """Choose an icon theme whose "back" and "forward" are arrows, as Papirus' are."""
+    theme = home / ".icons" / "Arrows"
+    (theme / "scalable" / "actions").mkdir(parents=True)
+    (theme / "index.theme").write_text(ARROW_THEME, encoding="utf-8")
+    for name, path in ARROWS.items():
+        (theme / "scalable" / "actions" / f"{name}.svg").write_text(ARROW_SVG.format(path), encoding="utf-8")
+    settings = home / ".config" / "gtk-4.0" / "settings.ini"
+    settings.parent.mkdir(parents=True)
+    settings.write_text("[Settings]\ngtk-icon-theme-name=Arrows\n", encoding="utf-8")
+
+
+def ink_rows(drive: Drive, columns: range) -> list[tuple[int, int]]:
+    """The first and last inked column of each row of the mark in ``columns`` of the bar, from its top to its bottom."""
+    shot = drive.shot()
+    rows = []
+    for y in range(7, BAR_HEIGHT - 7):
+        inked = [
+            x for x in columns if sum(abs(a - b) for a, b in zip(shot.pixel(x, y), shot.pixel(x, 6), strict=True)) > 150
+        ]
+        if inked:
+            rows.append((inked[0], inked[-1]))
+    return rows
+
+
+def points(rows: list[tuple[int, int]]) -> str:
+    """Where a chevron points ("left", "right"), or "" for another mark."""
+    if len(rows) < 6 or max(last - first + 1 for first, last in rows) > CHEVRON_PX:
+        return ""
+    middle = rows[len(rows) // 2]
+    if min(rows[0][0], rows[-1][0]) > middle[1]:
+        return "left"
+    return "right" if max(rows[0][1], rows[-1][1]) < middle[0] else ""
+
+
+def test_the_button_for_hidden_tray_icons_is_a_chevron_with_every_icon_theme(tmp_path: Path) -> None:
+    """The mark says where the drawer goes: left when closed, right when open; no theme makes it an arrow (#480)."""
+    with running_bar("native", tmp_path, before=lambda _: use_arrow_theme(tmp_path / "home")) as drive:
+        app = TrayApp(session_connection(drive))
+        app.export()
+        app.register()  # not pinned: its icon goes into the drawer
+        assert wait(lambda: drive.item("Hidden background tray icons") is not None), drive.tree()
+        button = drive.item("Hidden background tray icons")
+        assert button is not None
+        # its place leaves out the tray's padding, so the button ends up to 10 px further to the right
+        around = range(button["x"], button["x"] + button["width"] + 10)
+        assert wait(lambda: points(ink_rows(drive, around)) == "left"), ink_rows(drive, around)
+        mark = ink_rows(drive, around)
+        drive.click(*centre(button))
+        assert wait(lambda: icon_box(drive)[2] >= 14), "the drawer shows the icon"
+        there = range(min(first for first, _ in mark) - 6, max(last for _, last in mark) + 7)
+        assert wait(lambda: points(ink_rows(drive, there)) == "right"), ink_rows(drive, there)
+
+
 def test_tray_hover_pin_does_not_cover_icon_or_drop_clicks(tmp_path: Path) -> None:
     """Resting on a tray icon shows its corner pin without taking icon clicks or dropping pin non-left clicks (#270)."""
     results: list[str] = []

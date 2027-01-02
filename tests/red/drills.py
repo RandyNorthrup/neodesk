@@ -3604,6 +3604,15 @@ DRILLS = [
         r"night_light_toggle_persists_enabled_state_and_updates_section",
     ),
     Drill(
+        "bar-drawer-chevron",
+        "the button for hidden tray icons shows the bar's own chevron, not the icon theme's arrow (#480)",
+        "crates/neodesk-bar/src/tray.rs",
+        "            .child(&overflow_chevron)",
+        '            .child(&gtk4::Image::from_icon_name("go-previous-symbolic"))',
+        _pytest("tests/ui/test_bar_outside_in.py", "-k", "every_icon_theme"),
+        r"test_the_button_for_hidden_tray_icons_is_a_chevron_with_every_icon_theme",
+    ),
+    Drill(
         "explorer-archive-zip-slip",
         "File Explorer archive extraction rejects zip-slip path traversal entries before extracting",
         "crates/neodesk-explorer/src/archive.rs",
