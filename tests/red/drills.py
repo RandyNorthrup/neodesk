@@ -4995,6 +4995,54 @@ DRILLS = [
         _pytest("tests/unit/test_public_claims.py", "-k", "test_download_links_and_checksums_match_current_version"),
         r"FAILED .*test_download_links_and_checksums_match_current_version",
     ),
+    Drill(
+        "msstore-get-updates-checks-real-updates",
+        "Microsoft Store Get updates button checks for real Store updates instead of only reloading (#504)",
+        "crates/neodesk-store/src/msstore_app.rs",
+        "const fn library_get_updates_action() -> LibraryGetUpdatesAction {\n"
+        "    LibraryGetUpdatesAction::CheckStoreUpdates\n"
+        "}",
+        "const fn library_get_updates_action() -> LibraryGetUpdatesAction {\n"
+        "    LibraryGetUpdatesAction::ReloadListOnly\n"
+        "}",
+        (
+            CARGO,
+            "test",
+            "-p",
+            "neodesk-store",
+            "--locked",
+            "--bin",
+            "neodesk-store",
+            "msstore_app::tests::library_get_updates_button_checks_real_updates_not_just_reload",
+        ),
+        r"library_get_updates_button_checks_real_updates_not_just_reload",
+    ),
+    Drill(
+        "winget-upgrade-covers-msstore-apps",
+        "winget upgrade and --all route msstore-* packages to Microsoft Store update checks instead of failing (#504)",
+        "crates/neodesk-compat/src/pkgmgr.rs",
+        "fn classify_winget_upgrade_source(pkg_id: &str) -> WingetUpgradeSource {\n"
+        "    if let Some(pid) = crate::msstore::extract_msstore_product_id(pkg_id) {\n"
+        "        WingetUpgradeSource::MicrosoftStore(pid)\n"
+        "    } else {\n"
+        "        WingetUpgradeSource::WingetCatalog\n"
+        "    }\n"
+        "}",
+        "fn classify_winget_upgrade_source(pkg_id: &str) -> WingetUpgradeSource {\n"
+        "    let _ = pkg_id;\n"
+        "    WingetUpgradeSource::WingetCatalog\n"
+        "}",
+        (
+            CARGO,
+            "test",
+            "-p",
+            "neodesk-compat",
+            "--locked",
+            "--lib",
+            "pkgmgr::primary_launcher_selection_tests::winget_upgrade_routes_msstore_packages_and_matches_product_ids",
+        ),
+        r"winget_upgrade_routes_msstore_packages_and_matches_product_ids",
+    ),
 ]
 
 
