@@ -14,7 +14,6 @@ mod private_bus;
 
 use private_bus::{PrivateBus, connect, private_bus};
 
-const NAME: &str = "org.neodesk.Test.Serving";
 const PATH: &str = "/org/neodesk/Test";
 const INTERFACE: &str = "org.neodesk.Test.Serving";
 /// How many signals the program begins to follow as it starts, as the bar does.
@@ -46,10 +45,10 @@ fn call(caller: &gio::DBusConnection, name: &str, interface: &str, method: &str)
     caller.call_sync(Some(name), PATH, interface, method, None, None, flags, ANSWER_LIMIT, none).map(|_| ())
 }
 
-/// Call the program again and again until it has its name, and return how the first call that reached it ended.
-fn first_call(caller: &gio::DBusConnection) -> Result<(), glib::Error> {
+/// Call the program again and again until it has `name`, and return how the first call that reached it ended.
+fn first_call(caller: &gio::DBusConnection, name: &str) -> Result<(), glib::Error> {
     loop {
-        match call(caller, NAME, INTERFACE, "Hello") {
+        match call(caller, name, INTERFACE, "Hello") {
             Err(error) if error.matches(gio::DBusError::NameHasNoOwner) => {}
             ended => return ended,
         }
@@ -77,8 +76,11 @@ fn run_until<T, P>(bus: &PrivateBus, calling: JoinHandle<T>, program: impl FnOnc
 fn a_call_in_the_moment_the_program_gets_its_name_is_answered() {
     let bus = private_bus();
     for round in 0..ROUNDS {
+        // A name of its own: the bus may still give the last round's to that round's program, which is about to end.
+        let name = format!("org.neodesk.Test.Serving{round}");
         let caller = connect(&bus);
-        let calling = thread::spawn(move || first_call(&caller));
+        let awaited = name.clone();
+        let calling = thread::spawn(move || first_call(&caller, &awaited));
         let answered = run_until(&bus, calling, |connection| {
             let follow = |number: usize| {
                 let rule = dbus::rule(None, Some(INTERFACE), Some(&format!("Signal{number}")), None);
@@ -88,7 +90,7 @@ fn a_call_in_the_moment_the_program_gets_its_name_is_answered() {
             let serving = connection.clone();
             dbus::spawn(async move {
                 serving.object_server().at(PATH, served::Served).await.unwrap();
-                serving.request_name(NAME).await.unwrap();
+                serving.request_name(name).await.unwrap();
             });
             following.extend((1..FOLLOWED).map(follow));
             following
