@@ -1,0 +1,145 @@
+{
+  "provenance": {
+    "timestamp_utc": "2027-01-02T04:02:09.951619+00:00",
+    "git_commit": "3d69842f3cae13dc52b97886fdac2e3beed7aad5",
+    "kernel": "7.3.9-zen1-1-zen",
+    "arch": "x86_64",
+    "cpu_model": "11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz",
+    "gpu": "Intel(R) Iris(R) Xe Graphics (TGL GT2) (Mesa 26.3.2-arch1.2)",
+    "mesa": "Mesa 26.3.2-arch1.2",
+    "ac_power": true,
+    "cpu_epp": "performance",
+    "gpu_rps_up_pct": "60",
+    "gpu_rps_down_pct": "45",
+    "sched_ext_state": "enabled",
+    "sched_ext_ops": "lavd_1.1.5_x86_64_unknown_linux_gnu",
+    "thp_enabled": "[always] madvise never",
+    "thp_defrag": "always [defer] defer+madvise madvise never",
+    "mglru_enabled": "0x0007",
+    "root_mount_options": "rw,noatime,compress=zstd:1,ssd,discard=async,space_cache=v2,subvolid=256,subvol=/@",
+    "ntsync_present": true,
+    "tcp_congestion_control": "bbr",
+    "tcp_fastopen": "3"
+  },
+  "avx2_ymm_instruction_counts": {
+    "wineserver": 0,
+    "ntdll.so": 0,
+    "win32u.so": 60,
+    "winewayland.so": 0,
+    "neodesk-comp": 138,
+    "neodesk-terminal": 538,
+    "neodesk-compat": 583
+  },
+  "win32_neodesk_optimized": {
+    "ntsync_event_roundtrip": {
+      "ops": 500000.0,
+      "sec": 0.257389,
+      "ops_per_sec": 1942583.0,
+      "ns_per_op": 514.8
+    },
+    "win32_srwlock": {
+      "ops": 5000000.0,
+      "sec": 0.180478,
+      "ops_per_sec": 27704208.0,
+      "ns_per_op": 36.1
+    },
+    "win32_fs_case_hit_2500dir": {
+      "ops": 4000.0,
+      "matched": 4000.0,
+      "sec": 0.035191,
+      "ops_per_sec": 113665.0,
+      "us_per_op": 8.8
+    },
+    "win32_fs_case_miss_2500dir": {
+      "ops": 4000.0,
+      "missed": 4000.0,
+      "sec": 0.021878,
+      "ops_per_sec": 182829.0,
+      "us_per_op": 5.47
+    },
+    "win32_gdi_alphablend_720p": {
+      "frames": 120.0,
+      "sec": 0.086588,
+      "fps": 1385.9,
+      "mpix_per_sec": 1277.2
+    },
+    "win32_virtualalloc_64m": {
+      "iters": 8.0,
+      "sec": 0.024744,
+      "gb_per_sec": 20.21,
+      "ms_per_64m": 3.09
+    },
+    "win32_reg_query": {
+      "ops": 100000.0,
+      "sec": 0.058711,
+      "ops_per_sec": 1703264.0,
+      "us_per_op": 0.59
+    }
+  },
+  "win32_killswitch_off": {
+    "ntsync_event_roundtrip": {
+      "ops": 500000.0,
+      "sec": 0.254017,
+      "ops_per_sec": 1968374.0,
+      "ns_per_op": 508.0
+    },
+    "win32_srwlock": {
+      "ops": 5000000.0,
+      "sec": 0.170278,
+      "ops_per_sec": 29363695.0,
+      "ns_per_op": 34.1
+    },
+    "win32_fs_case_hit_2500dir": {
+      "ops": 4000.0,
+      "matched": 4000.0,
+      "sec": 0.990659,
+      "ops_per_sec": 4038.0,
+      "us_per_op": 247.66
+    },
+    "win32_fs_case_miss_2500dir": {
+      "ops": 4000.0,
+      "missed": 4000.0,
+      "sec": 3.313565,
+      "ops_per_sec": 1207.0,
+      "us_per_op": 828.39
+    },
+    "win32_gdi_alphablend_720p": {
+      "frames": 120.0,
+      "sec": 0.876941,
+      "fps": 136.8,
+      "mpix_per_sec": 126.1
+    },
+    "win32_virtualalloc_64m": {
+      "iters": 8.0,
+      "sec": 0.030358,
+      "gb_per_sec": 16.47,
+      "ms_per_64m": 3.79
+    },
+    "win32_reg_query": {
+      "ops": 100000.0,
+      "sec": 1.22245,
+      "ops_per_sec": 81803.0,
+      "us_per_op": 12.22
+    }
+  },
+  "zram_4k_page": {
+    "lz4": {
+      "ratio": 4.14,
+      "comp_mb_s": 1143.4,
+      "decomp_mb_s": 2965.7,
+      "fault_us": 1.32
+    },
+    "zstd_3": {
+      "ratio": 4.46,
+      "comp_mb_s": 249.6,
+      "decomp_mb_s": 1024.6,
+      "fault_us": 3.81
+    }
+  },
+  "native_ext4_noatime": {
+    "create_2000_s": 0.0452,
+    "create_files_per_sec": 44220.6,
+    "read_10000_s": 0.0749,
+    "read_files_per_sec": 133476.7
+  }
+}

@@ -83,18 +83,49 @@ def _cpu_model() -> str:
     return platform.processor() or "unknown"
 
 
-def _gpu_info() -> str:
+def _gpu_and_mesa() -> tuple[str, str]:
     vkinfo = shutil.which("vulkaninfo")
-    if not vkinfo:
-        return "unknown"
-    res = _run_cmd([vkinfo, "--summary"], timeout=10.0)
     dev, drv = "", ""
-    for line in res.stdout.splitlines():
-        if "deviceName" in line and not dev:
-            dev = line.split("=", 1)[1].strip()
-        elif "driverInfo" in line and not drv:
-            drv = line.split("=", 1)[1].strip()
-    return f"{dev} ({drv})" if dev else "unknown"
+    if vkinfo:
+        res = _run_cmd([vkinfo, "--summary"], timeout=10.0)
+        for line in res.stdout.splitlines():
+            if "deviceName" in line and not dev:
+                dev = line.split("=", 1)[1].strip()
+            elif "driverInfo" in line and not drv:
+                drv = line.split("=", 1)[1].strip()
+    mesa = drv
+    if not mesa and shutil.which("pacman"):
+        res = _run_cmd(["/usr/bin/pacman", "-Q", "mesa"], timeout=5.0)
+        if res.returncode == 0:
+            mesa = res.stdout.strip()
+    return (f"{dev} ({drv})" if dev and drv else (dev or "unknown")), (mesa or "unknown")
+
+
+def _ac_online() -> bool | None:
+    supply = Path("/sys/class/power_supply")
+    if not supply.is_dir():
+        return None
+    for entry in sorted(supply.iterdir()):
+        try:
+            if (entry / "type").read_text(encoding="utf-8").strip() == "Mains":
+                return (entry / "online").read_text(encoding="utf-8").strip() == "1"
+        except OSError:
+            continue
+    return None
+
+
+def _resolve_neodesk_comp(release_dir: Path | None) -> str:
+    if release_dir is not None:
+        candidate = release_dir / "neodesk-comp"
+        if candidate.is_file():
+            return str(candidate)
+    default_rel = ROOT / "target" / "release" / "neodesk-comp"
+    if default_rel.is_file():
+        return str(default_rel)
+    return "/usr/bin/neodesk-comp"
+
+
+_NEODESK_COMP_BIN = "/usr/bin/neodesk-comp"
 
 
 def _proc_mem_mib(pid: int) -> dict[str, float]:
@@ -258,7 +289,7 @@ def _compositor_command(
         if renderer == "gpu":
             env["NEODESK_HEADLESS_GPU"] = "1"
         return [
-            "/usr/bin/neodesk-comp",
+            _NEODESK_COMP_BIN,
             "--headless",
             "--width",
             "1280",
@@ -386,7 +417,7 @@ def _stop_proc(proc: subprocess.Popen[bytes]) -> None:
 def bench_isolated_compositors(work: Path) -> dict[str, Any]:
     """Measure cold-start, idle memory/CPU/wakeups, and Wayland/IPC latency across compositors."""
     results: dict[str, Any] = {}
-    for name in ("neodesk", "sway", "labwc", "weston"):
+    for name in ("sway", "labwc", "weston", "neodesk"):
         if name != "neodesk" and not shutil.which(name):
             continue
         startups = []
@@ -753,13 +784,20 @@ def _print_scoreboard(isolated: dict[str, Any], gpu: dict[str, Any], live_sessio
 
 def main() -> int:
     """Run all comparator benchmarks and write the provenance-stamped JSON report."""
+    global _NEODESK_COMP_BIN  # noqa: PLW0603 - configured once from CLI --release-dir
     parser = argparse.ArgumentParser(description="NeoDesk head-to-head comparator benchmark suite")
     parser.add_argument("--output", type=Path, default=REPORT_PATH)
+    parser.add_argument("--release-dir", type=Path, default=None, help="directory containing release neodesk-comp")
+    parser.add_argument(
+        "--git-commit", type=str, default=None, help="override provenance git_commit for archive builds"
+    )
     args = parser.parse_args()
+    _NEODESK_COMP_BIN = _resolve_neodesk_comp(args.release_dir)
 
     with tempfile.TemporaryDirectory(prefix="neodesk-cmp-") as tmp:
         work = Path(tmp)
-        print("==> [1/4] Benchmarking isolated compositors (NeoDesk vs Sway vs Labwc vs Weston)...", flush=True)
+        print(f"==> Using neodesk-comp: {_NEODESK_COMP_BIN}", flush=True)
+        print("==> [1/4] Benchmarking isolated compositors (Sway vs Labwc vs Weston vs NeoDesk)...", flush=True)
         isolated = bench_isolated_compositors(work)
         print("==> [2/4] Benchmarking real GPU Vulkan + OpenGL + MangoHud frametimes...", flush=True)
         gpu = bench_gpu_comparators(work)
@@ -768,14 +806,18 @@ def main() -> int:
         print("==> [4/4] Recording systemd-analyze boot phase timings...", flush=True)
         boot = measure_boot_timings()
 
+    gpu_str, mesa_str = _gpu_and_mesa()
     report = {
         "provenance": {
             "measured_at_utc": datetime.now(UTC).isoformat(timespec="seconds"),
-            "git_commit": _git("rev-parse", "HEAD"),
+            "git_commit": args.git_commit or _git("rev-parse", "HEAD"),
             "kernel": platform.uname().release,
             "cpu": _cpu_model(),
             "cores": os.cpu_count(),
-            "gpu": _gpu_info(),
+            "gpu": gpu_str,
+            "mesa": mesa_str,
+            "ac_power": _ac_online(),
+            "neodesk_comp_bin": _NEODESK_COMP_BIN,
         },
         "isolated_compositors": isolated,
         "gpu_workloads": gpu,

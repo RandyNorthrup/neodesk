@@ -1,0 +1,225 @@
+{
+  "provenance": {
+    "measured_at_utc": "2027-01-02T03:56:51+00:00",
+    "git_commit": "3d69842f3cae13dc52b97886fdac2e3beed7aad5",
+    "kernel": "7.3.9-zen1-1-zen",
+    "cpu": "11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz",
+    "cores": 8,
+    "gpu": "Intel(R) Iris(R) Xe Graphics (TGL GT2) (Mesa 26.3.2-arch1.2)",
+    "mesa": "Mesa 26.3.2-arch1.2",
+    "ac_power": true,
+    "neodesk_comp_bin": "/tmp/bench-main-bins/neodesk-comp"
+  },
+  "isolated_compositors": {
+    "sway": {
+      "cold_start_p50_ms": 10.72,
+      "cold_start_min_ms": 10.64,
+      "pss_mib": 25.8,
+      "rss_mib": 25.8,
+      "idle_cpu_pct": 0.0,
+      "wakeups_per_s": 0.0,
+      "wayland_roundtrip": {
+        "p50_us": 8.9,
+        "p95_us": 9.8,
+        "p99_us": 10.6
+      },
+      "ipc_roundtrip": {
+        "p50_us": 17.5,
+        "p95_us": 19.8,
+        "p99_us": 21.3
+      }
+    },
+    "labwc": {
+      "cold_start_p50_ms": 51.46,
+      "cold_start_min_ms": 46.88,
+      "pss_mib": 35.86,
+      "rss_mib": 35.86,
+      "idle_cpu_pct": 0.0,
+      "wakeups_per_s": 0.0,
+      "wayland_roundtrip": {
+        "p50_us": 9.3,
+        "p95_us": 10.2,
+        "p99_us": 14.1
+      },
+      "ipc_roundtrip": null
+    },
+    "weston": {
+      "cold_start_p50_ms": 5.52,
+      "cold_start_min_ms": 5.49,
+      "pss_mib": 9.33,
+      "rss_mib": 15.26,
+      "idle_cpu_pct": 0.0,
+      "wakeups_per_s": 0.0,
+      "wayland_roundtrip": {
+        "p50_us": 9.3,
+        "p95_us": 9.5,
+        "p99_us": 11.1
+      },
+      "ipc_roundtrip": null
+    },
+    "neodesk": {
+      "cold_start_p50_ms": 5.49,
+      "cold_start_min_ms": 5.48,
+      "pss_mib": 7.65,
+      "rss_mib": 11.61,
+      "idle_cpu_pct": 0.0,
+      "wakeups_per_s": 0.0,
+      "wayland_roundtrip": {
+        "p50_us": 10.1,
+        "p95_us": 10.3,
+        "p99_us": 12.3
+      },
+      "ipc_roundtrip": {
+        "p50_us": 12.1,
+        "p95_us": 14.8,
+        "p99_us": 17.2
+      }
+    }
+  },
+  "gpu_workloads": {
+    "sway_headless_gpu": {
+      "start_cpu_temp_c": 38.0,
+      "end_cpu_temp_c": 42.0,
+      "gamemoderun": false,
+      "vkmark": {
+        "vertex": 18326.0,
+        "texture": 16242.0,
+        "shading": 11071.0,
+        "desktop": 2587.0,
+        "score": 12056.0
+      },
+      "glmark2": {
+        "build": 7136.0,
+        "texture": 7146.0,
+        "shading": 5233.0,
+        "score": 6504.0
+      },
+      "vulkan_desktop_pacing": {
+        "avg_fps": 2544.7,
+        "fps_1pct_low": 1376.9,
+        "fps_0_1pct_low": 1149.2,
+        "frame_count": 10155.0,
+        "frametime_p50_ms": 0.388,
+        "frametime_p95_ms": 0.436,
+        "frametime_p99_ms": 0.725
+      }
+    },
+    "labwc_headless_gpu": {
+      "start_cpu_temp_c": 42.0,
+      "end_cpu_temp_c": 42.0,
+      "gamemoderun": false,
+      "vkmark": {
+        "vertex": 10436.0,
+        "texture": 7325.0,
+        "shading": 5670.0,
+        "desktop": 3310.0,
+        "score": 6685.0
+      },
+      "glmark2": {
+        "build": 8499.0,
+        "texture": 8173.0,
+        "shading": 6082.0,
+        "score": 7583.0
+      },
+      "vulkan_desktop_pacing": {
+        "avg_fps": 2730.7,
+        "fps_1pct_low": 1485.2,
+        "fps_0_1pct_low": 1353.9,
+        "frame_count": 10902.0,
+        "frametime_p50_ms": 0.362,
+        "frametime_p95_ms": 0.4,
+        "frametime_p99_ms": 0.673
+      }
+    },
+    "weston_headless_gpu": {
+      "start_cpu_temp_c": 42.0,
+      "end_cpu_temp_c": 42.0,
+      "gamemoderun": false,
+      "vkmark": {
+        "vertex": 10720.0,
+        "texture": 7771.0,
+        "shading": 5793.0,
+        "desktop": 3414.0,
+        "score": 6924.0
+      },
+      "glmark2": {
+        "build": 8764.0,
+        "texture": 8635.0,
+        "shading": 5915.0,
+        "score": 7770.0
+      },
+      "vulkan_desktop_pacing": {
+        "avg_fps": 2738.5,
+        "fps_1pct_low": 1380.1,
+        "fps_0_1pct_low": 1209.3,
+        "frame_count": 10930.0,
+        "frametime_p50_ms": 0.357,
+        "frametime_p95_ms": 0.45,
+        "frametime_p99_ms": 0.711
+      }
+    },
+    "neodesk_headless_gpu": {
+      "start_cpu_temp_c": 42.0,
+      "end_cpu_temp_c": 42.0,
+      "gamemoderun": false,
+      "vkmark": {
+        "vertex": 9996.0,
+        "texture": 7251.0,
+        "shading": 5483.0,
+        "desktop": 3329.0,
+        "score": 6514.0
+      },
+      "glmark2": {
+        "build": 8570.0,
+        "texture": 8198.0,
+        "shading": 5959.0,
+        "score": 7574.0
+      },
+      "vulkan_desktop_pacing": {
+        "avg_fps": 2691.5,
+        "fps_1pct_low": 1889.0,
+        "fps_0_1pct_low": 1569.0,
+        "frame_count": 10745.0,
+        "frametime_p50_ms": 0.368,
+        "frametime_p95_ms": 0.423,
+        "frametime_p99_ms": 0.529
+      }
+    },
+    "neodesk_gamestack_gpu": {
+      "start_cpu_temp_c": 42.0,
+      "end_cpu_temp_c": 42.0,
+      "gamemoderun": true,
+      "vkmark": {
+        "vertex": 10331.0,
+        "texture": 7212.0,
+        "shading": 5453.0,
+        "desktop": 3263.0,
+        "score": 6564.0
+      },
+      "glmark2": {
+        "build": 8574.0,
+        "texture": 8245.0,
+        "shading": 5846.0,
+        "score": 7554.0
+      },
+      "vulkan_desktop_pacing": {
+        "avg_fps": 2644.6,
+        "fps_1pct_low": 1875.0,
+        "fps_0_1pct_low": 1578.3,
+        "frame_count": 10557.0,
+        "frametime_p50_ms": 0.375,
+        "frametime_p95_ms": 0.435,
+        "frametime_p99_ms": 0.528
+      },
+      "scx_lavd_active": false
+    }
+  },
+  "live_neodesk_session": {
+    "processes": {},
+    "combined": {}
+  },
+  "boot_timings": {
+    "systemd_analyze_time": "",
+    "basic_target_chain": []
+  }
+}

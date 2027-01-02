@@ -22,6 +22,7 @@ import argparse
 import json
 import os
 import platform
+import shutil
 import socket
 import statistics
 import subprocess
@@ -111,19 +112,54 @@ def _cpu_model() -> str:
     return platform.processor() or "unknown"
 
 
-def provenance() -> dict[str, object]:
-    """Where these numbers came from: commit, machine, kernel, load and sample counts."""
+def _gpu_and_mesa() -> tuple[str, str]:
+    vkinfo = shutil.which("vulkaninfo")
+    dev, drv = "", ""
+    if vkinfo:
+        res = subprocess.run([vkinfo, "--summary"], check=False, capture_output=True, text=True, timeout=10)  # noqa: S603
+        for line in res.stdout.splitlines():
+            if "deviceName" in line and not dev:
+                dev = line.split("=", 1)[1].strip()
+            elif "driverInfo" in line and not drv:
+                drv = line.split("=", 1)[1].strip()
+    mesa = drv
+    if not mesa and shutil.which("pacman"):
+        res = subprocess.run(["/usr/bin/pacman", "-Q", "mesa"], check=False, capture_output=True, text=True, timeout=5)
+        if res.returncode == 0:
+            mesa = res.stdout.strip()
+    return (f"{dev} ({drv})" if dev and drv else (dev or "unknown")), (mesa or "unknown")
+
+
+def _ac_online() -> bool | None:
+    supply = Path("/sys/class/power_supply")
+    if not supply.is_dir():
+        return None
+    for entry in sorted(supply.iterdir()):
+        kind = _read_text_opt(entry / "type")
+        if kind == "Mains":
+            val = _read_text_opt(entry / "online")
+            if val is not None:
+                return val == "1"
+    return None
+
+
+def provenance(git_commit: str | None = None) -> dict[str, object]:
+    """Where these numbers came from: commit, machine, GPU, Mesa, kernel, load and sample counts."""
     uname = platform.uname()
     dirty = _git("status", "--porcelain")
+    gpu, mesa = _gpu_and_mesa()
     return {
         "measured_at_utc": datetime.now(UTC).isoformat(timespec="seconds"),
-        "git_commit": _git("rev-parse", "HEAD") or "unknown",
-        "git_dirty": None if dirty is None else bool(dirty),
+        "git_commit": git_commit or _git("rev-parse", "HEAD") or "unknown",
+        "git_dirty": None if git_commit is not None else (None if dirty is None else bool(dirty)),
         "os": platform.freedesktop_os_release().get("PRETTY_NAME", uname.system),
         "kernel": uname.release,
         "arch": uname.machine,
         "cpu": _cpu_model(),
         "cores": os.cpu_count(),
+        "gpu": gpu,
+        "mesa": mesa,
+        "ac_power": _ac_online(),
         "python": platform.python_version(),
         "loadavg_at_start": [round(v, 2) for v in os.getloadavg()],
         "samples": {
@@ -425,7 +461,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--release-dir", type=Path, default=ROOT / "target" / "release")
     parser.add_argument("--check", action="store_true", help="exit non-zero if any production budget is exceeded")
-    parser.add_argument("--write-report", action="store_true", help="write reports/benchmarks-os.json")
+    parser.add_argument("--write-report", action="store_true", help="write JSON report")
+    parser.add_argument("--output", type=Path, default=REPORT_PATH, help="output JSON path when --write-report is set")
+    parser.add_argument(
+        "--git-commit", type=str, default=None, help="override provenance git_commit for archive builds"
+    )
     args = parser.parse_args()
 
     sandbox.enter()
@@ -443,7 +483,7 @@ def main() -> int:
         _make_sample_n64_rom(sample_rom)
 
         results: dict[str, object] = {
-            "provenance": provenance(),
+            "provenance": provenance(args.git_commit),
             "cli": {
                 "version_ms": _time_command([str(neodesk), "--version"], CLI_RUNS),
                 "config_check_ms": _time_command([str(neodesk), "config", "check"], CLI_RUNS),
@@ -473,8 +513,8 @@ def main() -> int:
     results["violations"] = violations
     rendered = json.dumps(results, indent=2) + "\n"
     if args.write_report:
-        REPORT_PATH.parent.mkdir(parents=True, exist_ok=True)
-        REPORT_PATH.write_text(rendered, encoding="utf-8")
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(rendered, encoding="utf-8")
     sys.stdout.write(rendered)
     if args.check and violations:
         for v in violations:

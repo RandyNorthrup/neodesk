@@ -61,7 +61,44 @@ def _count_avx2_instructions(binary: Path) -> int:
     return sum(1 for line in res.stdout.splitlines() if _AVX2_YMM_RE.search(line))
 
 
-def _collect_system_provenance() -> dict[str, Any]:
+def _gpu_and_mesa() -> tuple[str, str]:
+    vkinfo = shutil.which("vulkaninfo")
+    dev, drv = "", ""
+    if vkinfo:
+        res = subprocess.run([vkinfo, "--summary"], capture_output=True, text=True, check=False, timeout=10)  # noqa: S603
+        for line in res.stdout.splitlines():
+            if "deviceName" in line and not dev:
+                dev = line.split("=", 1)[1].strip()
+            elif "driverInfo" in line and not drv:
+                drv = line.split("=", 1)[1].strip()
+    mesa = drv
+    if not mesa and shutil.which("pacman"):
+        res = subprocess.run(["/usr/bin/pacman", "-Q", "mesa"], capture_output=True, text=True, check=False, timeout=5)
+        if res.returncode == 0:
+            mesa = res.stdout.strip()
+    return (f"{dev} ({drv})" if dev and drv else (dev or "unknown")), (mesa or "unknown")
+
+
+def _ac_online() -> bool | None:
+    supply = Path("/sys/class/power_supply")
+    if not supply.is_dir():
+        return None
+    for entry in sorted(supply.iterdir()):
+        if _read_text(str(entry / "type")) == "Mains":
+            val = _read_text(str(entry / "online"))
+            if val:
+                return val == "1"
+    return None
+
+
+def _git_head() -> str:
+    res = subprocess.run(  # noqa: S603
+        ["/usr/bin/git", "-C", str(REPO_ROOT), "rev-parse", "HEAD"], capture_output=True, text=True, check=False
+    )
+    return res.stdout.strip() if res.returncode == 0 else "unknown"
+
+
+def _collect_system_provenance(git_commit: str | None = None) -> dict[str, Any]:
     cpu_model = ""
     for line in _read_text("/proc/cpuinfo").splitlines():
         if line.startswith("model name"):
@@ -71,11 +108,16 @@ def _collect_system_provenance() -> dict[str, Any]:
     res = subprocess.run(["/usr/bin/findmnt", "-no", "OPTIONS", "/"], capture_output=True, text=True, check=False)
     if res.returncode == 0:
         root_opts = res.stdout.strip()
+    gpu, mesa = _gpu_and_mesa()
     return {
         "timestamp_utc": datetime.now(UTC).isoformat(),
+        "git_commit": git_commit or _git_head(),
         "kernel": platform.release(),
         "arch": platform.machine(),
         "cpu_model": cpu_model,
+        "gpu": gpu,
+        "mesa": mesa,
+        "ac_power": _ac_online(),
         "cpu_epp": _read_text("/sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference"),
         "gpu_rps_up_pct": _read_text("/sys/class/drm/card1/gt/gt0/rps_up_threshold_pct"),
         "gpu_rps_down_pct": _read_text("/sys/class/drm/card1/gt/gt0/rps_down_threshold_pct"),
@@ -246,6 +288,10 @@ def main() -> int:
         help="Write JSON report to reports/benchmarks-vs-windows.json",
     )
     parser.add_argument("--output", type=Path, default=DEFAULT_REPORT, help="Output JSON report path")
+    parser.add_argument("--release-dir", type=Path, default=None, help="Directory with release neodesk-* binaries")
+    parser.add_argument(
+        "--git-commit", type=str, default=None, help="Override provenance git_commit for archive builds"
+    )
     args = parser.parse_args()
 
     tmp_base = Path(os.environ.get("TMPDIR", str(Path.home() / ".cache" / "neodesk-tests")))
@@ -284,21 +330,29 @@ def main() -> int:
         )
         zram = _bench_zram_4k_pages()
         native_fs = _bench_native_fs(work)
+
+        rel_dir: Path | None = args.release_dir
+
+        def _bin_path(name: str, fallback: str) -> Path:
+            if rel_dir is not None and (rel_dir / name).is_file():
+                return rel_dir / name
+            return Path(fallback)
+
         avx2_counts = {
-            name: _count_avx2_instructions(Path(path))
+            name: _count_avx2_instructions(path)
             for name, path in [
-                ("wineserver", "/usr/bin/wineserver"),
-                ("ntdll.so", "/usr/lib/wine/x86_64-unix/ntdll.so"),
-                ("win32u.so", "/usr/lib/wine/x86_64-unix/win32u.so"),
-                ("winewayland.so", "/usr/lib/wine/x86_64-unix/winewayland.so"),
-                ("neodesk-comp", "/usr/bin/neodesk-comp"),
-                ("neodesk-terminal", "/usr/bin/neodesk-terminal"),
-                ("neodesk-compat", "/usr/bin/neodesk-compat"),
+                ("wineserver", Path("/usr/bin/wineserver")),
+                ("ntdll.so", Path("/usr/lib/wine/x86_64-unix/ntdll.so")),
+                ("win32u.so", Path("/usr/lib/wine/x86_64-unix/win32u.so")),
+                ("winewayland.so", Path("/usr/lib/wine/x86_64-unix/winewayland.so")),
+                ("neodesk-comp", _bin_path("neodesk-comp", "/usr/bin/neodesk-comp")),
+                ("neodesk-terminal", _bin_path("neodesk-terminal", "/usr/bin/neodesk-terminal")),
+                ("neodesk-compat", _bin_path("neodesk-compat", "/usr/bin/neodesk-compat")),
             ]
         }
 
         report: dict[str, Any] = {
-            "provenance": _collect_system_provenance(),
+            "provenance": _collect_system_provenance(args.git_commit),
             "avx2_ymm_instruction_counts": avx2_counts,
             "win32_neodesk_optimized": win32_on,
             "win32_killswitch_off": win32_off,
