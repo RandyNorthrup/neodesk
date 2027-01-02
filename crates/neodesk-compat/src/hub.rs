@@ -657,15 +657,12 @@ fn build_support_menu_button() -> gtk::MenuButton {
         b_index.connect_clicked(move |_| {
             pop.popdown();
             let url = "https://randynorthrup.github.io/neodesk/#submit";
-            let _ = launching::open_target_or_fallback(url, || {
-                Command::new("xdg-open")
-                    .arg(url)
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .spawn()
-                    .map(|_| ())
-            });
+            if let Err(err) = launching::open_target_or_fallback(url, || {
+                gio::AppInfo::launch_default_for_uri(url, gio::AppLaunchContext::NONE)
+                    .map_err(|e| std::io::Error::other(e.to_string()))
+            }) {
+                launching::tell_not_opened_in_background(err);
+            }
         });
     }
 

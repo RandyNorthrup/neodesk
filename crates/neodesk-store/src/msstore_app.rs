@@ -3290,7 +3290,9 @@ fn build_additional_info_expander(
         btn.set_tooltip_text(Some(&url));
         btn.connect_clicked(move |_| {
             let mut run = |argv: &[String]| neodesk_core::launching::spawn_here(argv);
-            let _ = neodesk_core::launching::open_target(&url, &mut run);
+            if let Err(err) = neodesk_core::launching::open_target(&url, &mut run) {
+                neodesk_core::launching::tell_not_opened_in_background(err);
+            }
         });
         body.append(&btn);
     }

@@ -86,6 +86,18 @@ fn open_targets_for_the_parent() {
     let no_app = io::ErrorKind::Unsupported;
     assert_eq!(refused(&model, &mut run), (no_app, "No installed app can open “model.blend”.".to_owned()));
     assert_eq!(refused(&mail, &mut run), (no_app, "No installed app can open “mailto:a@example.org”.".to_owned()));
+    // An unregistered http scheme must fail locally with Unsupported even when text/html has a handler,
+    // and must never probe the host over HTTP (#451).
+    let probe_start = Instant::now();
+    assert_eq!(
+        refused("http://10.255.255.1/x", &mut run),
+        (no_app, "No installed app can open “http://10.255.255.1/x”.".to_owned())
+    );
+    assert_eq!(
+        refused("http://example.com/", &mut run),
+        (no_app, "No installed app can open “http://example.com/”.".to_owned())
+    );
+    assert!(probe_start.elapsed() < Duration::from_secs(2), "default_app must not wait on the network");
     assert_eq!(refused(&here, &mut run).0, io::ErrorKind::InvalidData, "a shortcut starts nothing on this computer");
     assert_eq!(refused(&folder.join("gone.txt").to_string_lossy(), &mut run).0, io::ErrorKind::NotFound);
     drop(run);
@@ -110,7 +122,7 @@ fn targets_open_only_when_an_app_is_there() {
     fs::write(apps.join("reader.desktop"), "[Desktop Entry]\nType=Application\nName=Reader\nExec=true %U\n").unwrap();
     fs::write(
         apps.join("mimeapps.list"),
-        "[Default Applications]\ntext/plain=reader.desktop\nx-scheme-handler/https=reader.desktop\n",
+        "[Default Applications]\ntext/plain=reader.desktop\ntext/html=reader.desktop\nx-scheme-handler/https=reader.desktop\n",
     )
     .unwrap();
     let output = Command::new(std::env::current_exe().unwrap())

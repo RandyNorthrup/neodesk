@@ -530,6 +530,7 @@ impl Default for Desktop {
                 let mut run = |argv: &[String]| neodesk_core::launching::spawn_here(argv);
                 if let Err(err) = neodesk_core::launching::open_target(target, &mut run) {
                     log::warn(&format!("{target} could not be opened: {err}"));
+                    neodesk_core::launching::tell_not_opened_in_background(err);
                 }
             }),
             spawn: Rc::new(|argv| {
