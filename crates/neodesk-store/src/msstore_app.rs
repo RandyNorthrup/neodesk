@@ -18,9 +18,9 @@ use std::time::Duration;
 
 use gtk::prelude::*;
 use gtk::{gdk, glib, pango};
-use neodesk_core::helper;
 use neodesk_core::responsive::{self, Density, Orientation, WidthTier};
 use neodesk_core::window_size;
+use neodesk_core::{helper, process};
 
 use crate::catalog::msstore::{
     SearchMediaFilter, SearchPriceFilter, StoreAppsCatalog, StoreGamesCharts, StoreHomeCharts, StoreProductCard,
@@ -1418,7 +1418,7 @@ impl MsStoreWindow {
             let (ok, message) = match out {
                 Ok(r) if r.status.success() => (true, "Signed in with Microsoft Account".to_owned()),
                 Ok(r) => {
-                    let err = String::from_utf8_lossy(&r.stderr).trim().to_owned();
+                    let err = process::said(&r.stderr);
                     (false, if err.is_empty() { "Microsoft sign-in did not complete".to_owned() } else { err })
                 }
                 Err(err) => (false, format!("Microsoft sign-in failed: {err}")),
@@ -2892,8 +2892,7 @@ impl MsStoreWindow {
             self.last_update_error.borrow().as_deref(),
         );
         if let Some(summary) = summary_text {
-            let status_lbl =
-                gtk::Label::builder().label(&summary).halign(gtk::Align::Start).xalign(0.0).wrap(true).build();
+            let status_lbl = gtk::Label::builder().label(&summary).xalign(0.0).wrap(true).build();
             status_lbl.add_css_class("ms-app-sub");
             self.content_box.append(&status_lbl);
         }
@@ -3330,9 +3329,9 @@ fn run_msstore_install_with_progress(
     if out.status.success() {
         return Ok(());
     }
-    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_owned();
-    let msg = if !stderr.is_empty() {
-        stderr
+    let reason = process::said(&out.stderr);
+    let msg = if !reason.is_empty() {
+        reason
     } else if let Some(last) = tail_output.last() {
         last.clone()
     } else {
@@ -3439,7 +3438,8 @@ fn build_notice_bar() -> (gtk::Box, gtk::Label) {
         .visible(false)
         .build();
     bar.add_css_class("ms-notice-bar");
-    let lbl = gtk::Label::builder().halign(gtk::Align::Start).xalign(0.0).hexpand(true).wrap(true).build();
+    // the label fills the bar: aligned to one side, GTK would give a wrapped text only a narrow column
+    let lbl = gtk::Label::builder().xalign(0.0).hexpand(true).wrap(true).build();
     let dismiss = gtk::Button::from_icon_name("window-close-symbolic");
     dismiss.add_css_class("ms-secondary-btn");
     let bar_c = bar.clone();

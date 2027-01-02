@@ -12,7 +12,7 @@ use std::process::{Command, Stdio};
 
 use neodesk_compat_core::pkgmgr::{PackageLedger, PkgSource, package_ledger_path};
 use neodesk_compat_core::prefix::{load_manifest, prefix_dir, sanitize_app_id};
-use neodesk_core::paths;
+use neodesk_core::{paths, process};
 use serde_json::Value;
 
 use crate::catalog::{AppEntry, PackageSource};
@@ -1364,8 +1364,8 @@ pub fn check_msstore_updates_cli() -> Result<StoreUpdateCheckReport, String> {
         .output()
         .map_err(|err| format!("could not run update check: {err}"))?;
     if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_owned();
-        return Err(if stderr.is_empty() { "update check did not finish".to_owned() } else { stderr });
+        let reason = process::said(&out.stderr);
+        return Err(if reason.is_empty() { "update check did not finish".to_owned() } else { reason });
     }
     let val: Value =
         serde_json::from_slice(&out.stdout).map_err(|err| format!("could not read update check response: {err}"))?;

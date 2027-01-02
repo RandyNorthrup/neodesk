@@ -12,10 +12,10 @@ use gtk::prelude::*;
 use gtk::{gdk, glib, pango};
 use neodesk_core::app_theme;
 use neodesk_core::appmenu::{AppMenuRegistration, MenuEntry, MenuSection};
-use neodesk_core::helper;
 use neodesk_core::responsive::{self, WidthTier};
 use neodesk_core::theme::render::neodesk_css::APP_CHROME_CLASS;
 use neodesk_core::window_size;
+use neodesk_core::{helper, process};
 
 use crate::catalog::{self, AppEntry, Category, PackageDetail, PackageSource, PendingUpdate, RepoIndex, msstore};
 use crate::odrs::{self, AppStorefrontMedia, OdrsRatingsIndex};
@@ -790,7 +790,7 @@ impl StoreWindow {
                     (msg, false)
                 }
                 Ok(out) => {
-                    let err = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+                    let err = process::said(&out.stderr);
                     let msg = if err.is_empty() { "Action could not be completed".to_owned() } else { err };
                     (msg, true)
                 }

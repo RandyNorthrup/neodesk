@@ -11,6 +11,7 @@ use std::sync::LazyLock;
 
 use fancy_regex::Regex;
 use neodesk_core::config::{self, Value as ConfigValue};
+use neodesk_core::helper;
 use neodesk_core::pyrepr;
 use neodesk_core::pyvalue;
 use neodesk_core::theme::{apply, model};
@@ -223,12 +224,10 @@ pub fn apply_login_in_background(desktop: &Rc<Desktop>) -> ApplyLogin {
                     match output {
                         Ok(out) if out.status.success() => {}
                         Ok(out) => {
-                            let detail = String::from_utf8_lossy(&out.stderr).trim().to_owned();
-                            let msg = if detail.is_empty() {
-                                format!("login screen theme helper exited with {}", out.status)
-                            } else {
-                                format!("login screen theme could not be applied: {detail}")
-                            };
+                            let msg = helper::reason(out.status.code(), &out.stderr).map_or_else(
+                                || format!("login screen theme helper exited with {}", out.status),
+                                |reason| format!("login screen theme could not be applied: {reason}"),
+                            );
                             let mut failed: Vec<String> = report.failed.into_iter().map(|(_, p)| p).collect();
                             failed.push(msg);
                             return Ok(failed);
@@ -315,12 +314,8 @@ impl LockPage {
             .filter(|u| pin::is_valid_username(u))
             .ok_or_else(|| SettingError::new("could not determine current UNIX username"))?;
         let payload = format!("{trimmed}\n");
-        neodesk_core::helper::ask_with_stdin(
-            &["pin-set", &user, kind.as_str()],
-            payload.as_bytes(),
-            "the login PIN was not saved",
-        )
-        .map_err(|err| SettingError(err.0))?;
+        helper::ask_with_stdin(&["pin-set", &user, kind.as_str()], payload.as_bytes(), "the login PIN was not saved")
+            .map_err(|err| SettingError(err.0))?;
         self.s.desktop.changed();
         Ok(())
     }

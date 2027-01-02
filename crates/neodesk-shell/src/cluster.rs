@@ -29,6 +29,7 @@ use neodesk_core::cluster::{
     self, CLUSTER_BRIDGE, CLUSTER_MTU, ClusterCodec, ClusterConfig, ClusterNodeInfo, ClusterPoolSummary, ClusterRole,
     ClusterRuntimeState, ClusterTransport, PairedLanPeer, PairingOffer,
 };
+use neodesk_core::helper;
 use neodesk_core::paths::XdgDirs;
 use neodesk_core::theme::render::neodesk_css::APP_CHROME_CLASS;
 
@@ -2323,8 +2324,8 @@ fn run_pkexec_helper(args: &[&str], stdin_payload: Option<&str>) -> Result<Strin
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     } else {
-        let err = String::from_utf8_lossy(&out.stderr).trim().to_owned();
-        Err(if err.is_empty() { "privileged action was canceled or failed".to_owned() } else { err })
+        Err(helper::reason(out.status.code(), &out.stderr)
+            .unwrap_or_else(|| "privileged action was canceled or failed".to_owned()))
     }
 }
 

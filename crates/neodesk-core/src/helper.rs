@@ -19,8 +19,6 @@ pub const PKEXEC: &str = "/usr/bin/pkexec";
 pub const TIMEOUT: Duration = Duration::from_secs(600);
 /// The helper's own "refused: nothing was done".
 pub const EXIT_REFUSED: i32 = 2;
-/// The prefix the helper puts on its messages.
-const HELPER_PREFIX: &str = "neodesk-helper: ";
 
 /// Packages whose removal would break the system or NeoDesk itself.
 pub const PROTECTED: [&str; 20] = [
@@ -286,6 +284,18 @@ pub fn pkexec_reason(code: i32) -> Option<&'static str> {
     }
 }
 
+/// Why the helper, started through pkexec, did not do it: from its exit status (`None`: a signal ended it) and its error
+/// output. `None` when it said nothing.
+#[must_use]
+pub fn reason(code: Option<i32>, output: &[u8]) -> Option<String> {
+    if let Some(reason) = code.and_then(pkexec_reason) {
+        return Some(reason.to_owned());
+    }
+    let said = process::said(output);
+    let said = said.strip_prefix("failed: ").unwrap_or(&said); // whoever shows it says so
+    (!said.is_empty()).then(|| said.to_owned())
+}
+
 /// The helper did not do it; the message says why (refused, cancelled, failed).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HelperError(pub String);
@@ -307,7 +317,10 @@ pub type StatusRunner<'a> = &'a dyn Fn(&[String]) -> Result<(i32, String), Strin
 /// The command could not start or did not finish in time (Python's wording).
 pub fn run_status(argv: &[String]) -> Result<(i32, String), String> {
     match process::run(argv, TIMEOUT) {
-        Ok(out) => Ok((out.code, if out.stderr.is_empty() { out.stdout } else { out.stderr })),
+        Ok(out) => {
+            let output = if out.stderr.is_empty() { out.stdout } else { out.stderr };
+            Ok((out.code, if out.code == 0 { output } else { process::said(output.as_bytes()) }))
+        }
         Err(err @ (RunError::Spawn(_) | RunError::TimedOut | RunError::Wait(_))) => {
             Err(err.python_message(argv, TIMEOUT))
         }
@@ -361,7 +374,8 @@ pub fn run_status_with_stdin(argv: &[String], stdin_bytes: &[u8]) -> Result<(i32
     let out = read_out.join().unwrap_or_default();
     let err = read_err.join().unwrap_or_default();
     let code = status.code().unwrap_or(1);
-    Ok((code, if err.is_empty() { out } else { err }))
+    let output = if err.is_empty() { out } else { err };
+    Ok((code, if code == 0 { output } else { process::said(output.as_bytes()) }))
 }
 
 /// Run one helper action through pkexec passing `stdin_bytes` on stdin (never in argv), returning its trimmed stdout.
@@ -391,15 +405,7 @@ pub fn ask_output(action: &[&str], what: &str, run: StatusRunner<'_>) -> Result<
     if code == 0 {
         return Ok(pyrepr::strip(&output).to_owned());
     }
-    let stripped = pyrepr::strip(&output);
-    let reason = pkexec_reason(code).map_or_else(
-        || {
-            let message = stripped.strip_prefix(HELPER_PREFIX).unwrap_or(stripped);
-            let message = message.strip_prefix("failed: ").unwrap_or(message); // `what` says so
-            if message.is_empty() { format!("exit {code}") } else { message.to_owned() }
-        },
-        str::to_owned,
-    );
+    let reason = reason(Some(code), output.as_bytes()).unwrap_or_else(|| format!("exit {code}"));
     Err(HelperError(format!("{what}: {reason}")))
 }
 
@@ -476,6 +482,12 @@ mod tests {
         assert_eq!(pkexec_reason(126), Some("the administrator password was not given"));
         assert_eq!(pkexec_reason(127), Some("authorization failed"));
         assert_eq!(pkexec_reason(1), None);
+        assert_eq!(
+            reason(Some(126), b"Error executing command").as_deref(),
+            Some("the administrator password was not given")
+        );
+        assert_eq!(reason(Some(1), b"neodesk-helper: failed: no room\n").as_deref(), Some("no room"));
+        assert_eq!(reason(None, b"\n"), None);
 
         let err = ask_output(&["op"], "failed op", &|_| Err("spawn failed".to_owned())).unwrap_err();
         assert_eq!(err.0, "failed op: spawn failed");

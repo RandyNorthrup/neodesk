@@ -20,6 +20,7 @@ use neodesk_core::drive_share::{
     self, DEFAULT_SMB_PORT, DriveShareRequest, DriveShareStatus, ShareSpec, ShareTransport, ShareableDrive,
     TransportCapabilities,
 };
+use neodesk_core::helper;
 use neodesk_core::paths::XdgDirs;
 use neodesk_core::theme::render::neodesk_css::APP_CHROME_CLASS;
 use neodesk_services::qr::{self, QrMatrix};
@@ -896,12 +897,8 @@ fn invoke_helper_start(payload_json: &str) -> Result<DriveShareStatus, String> {
     }
     let out = child.wait_with_output().map_err(|err| format!("helper wait failed: {err}"))?;
     if !out.status.success() {
-        let err_msg = String::from_utf8_lossy(&out.stderr).trim().to_owned();
-        return Err(if err_msg.is_empty() {
-            "Target Drive Share was canceled or failed to start.".to_owned()
-        } else {
-            err_msg
-        });
+        return Err(helper::reason(out.status.code(), &out.stderr)
+            .unwrap_or_else(|| "Target Drive Share was canceled or failed to start.".to_owned()));
     }
     let stdout = String::from_utf8_lossy(&out.stdout);
     DriveShareStatus::from_json(stdout.trim())
@@ -919,8 +916,8 @@ fn invoke_helper_stop() -> Result<(), String> {
         .output()
         .map_err(|err| format!("failed to stop target drive share: {err}"))?;
     if !out.status.success() {
-        let msg = String::from_utf8_lossy(&out.stderr).trim().to_owned();
-        return Err(if msg.is_empty() { "Failed to stop Target Drive Share.".to_owned() } else { msg });
+        return Err(helper::reason(out.status.code(), &out.stderr)
+            .unwrap_or_else(|| "Failed to stop Target Drive Share.".to_owned()));
     }
     Ok(())
 }

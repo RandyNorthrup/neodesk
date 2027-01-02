@@ -39,6 +39,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
+use crate::helper;
 use crate::paths::{APP_NAME, XdgDirs};
 
 /// Persistent cluster config file (`0600`) under `$XDG_CONFIG_HOME/neodesk/`.
@@ -1597,12 +1598,9 @@ pub fn run_cluster_helper(args: &[&str]) -> Result<String, String> {
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     } else {
-        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_owned();
-        Err(if stderr.is_empty() {
+        Err(helper::reason(out.status.code(), &out.stderr).unwrap_or_else(|| {
             format!("neodesk-helper {:?} exited with {}", args.first().copied().unwrap_or(""), out.status)
-        } else {
-            stderr
-        })
+        }))
     }
 }
 

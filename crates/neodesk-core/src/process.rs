@@ -189,6 +189,26 @@ pub fn feed(argv: &[String], input: &[u8], timeout: Duration) -> Result<i32, Run
     wait_for(&mut child, timeout)
 }
 
+/// What a program said on its error output, for the person who asked for it: NeoDesk's own programs begin each line with
+/// their name, and nobody outside needs to know which of them did the work.
+#[must_use]
+pub fn said(output: &[u8]) -> String {
+    let text = String::from_utf8_lossy(output);
+    text.trim().lines().map(without_program_name).collect::<Vec<_>>().join("\n")
+}
+
+/// `line` without `neodesk: ` or `neodesk-something: ` at its start.
+fn without_program_name(line: &str) -> &str {
+    line.split_once(": ")
+        .filter(|(program, _)| {
+            program.strip_prefix("neodesk").is_some_and(|rest| {
+                rest.is_empty()
+                    || (rest.starts_with('-') && rest.chars().all(|c| c == '-' || c.is_ascii_alphanumeric()))
+            })
+        })
+        .map_or(line, |(_, message)| message)
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Instant;
@@ -196,6 +216,21 @@ mod tests {
     use neodesk_test_program::Background;
 
     use super::*;
+
+    #[test]
+    fn a_reason_is_told_without_the_name_of_our_program() {
+        for (output, told) in [
+            ("neodesk-compat: Close IrfanView to update it.\n", "Close IrfanView to update it."),
+            ("neodesk: no such account\n", "no such account"),
+            ("neodesk-helper: warning: one\nneodesk-helper: failed: two\n", "warning: one\nfailed: two"),
+            ("error: failed to commit transaction: conflict\n", "error: failed to commit transaction: conflict"),
+            ("neodesktop: another program", "neodesktop: another program"),
+            ("neodesk says: nothing", "neodesk says: nothing"),
+            (" \n", ""),
+        ] {
+            assert_eq!(said(output.as_bytes()), told, "{output:?}");
+        }
+    }
 
     fn argv(items: &[&str]) -> Vec<String> {
         items.iter().map(|s| (*s).to_owned()).collect()
