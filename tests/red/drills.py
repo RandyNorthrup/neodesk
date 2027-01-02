@@ -4457,6 +4457,60 @@ DRILLS = [
         (CARGO, "test", "-p", "neodesk-core", "--locked", "--lib", "theme::render::neodesk_css::tests"),
         r"tooltips_use_top_level_theme_rules_and_meet_aa_contrast_in_every_theme",
     ),
+    Drill(
+        "rom-disc-content-beats-folder-hint",
+        "deep disc-image magic beats parent folder hints when identifying optical ROMs (#524)",
+        "crates/neodesk-compat-core/src/rom.rs",
+        "        if let Some(sys) = deep_xbox {\n            return Some((sys, None));\n        }\n",
+        "        let _ = deep_xbox;\n",
+        (
+            CARGO,
+            "test",
+            "-p",
+            "neodesk-compat-core",
+            "--locked",
+            "--lib",
+            "rom::tests::path_hints_require_whole_words_prefer_closest_folder_and_yield_to_disc_content",
+        ),
+        r"path_hints_require_whole_words_prefer_closest_folder_and_yield_to_disc_content",
+    ),
+    Drill(
+        "rom-path-hint-closest-folder-first",
+        "ROM folder path hints prefer the closest folder to the file over ancestor folders (#524)",
+        "crates/neodesk-compat-core/src/rom.rs",
+        "    for component in path.parent()?.components().rev() {",
+        "    for component in path.parent()?.components() {",
+        (
+            CARGO,
+            "test",
+            "-p",
+            "neodesk-compat-core",
+            "--locked",
+            "--lib",
+            "rom::tests::path_hints_require_whole_words_prefer_closest_folder_and_yield_to_disc_content",
+        ),
+        r"path_hints_require_whole_words_prefer_closest_folder_and_yield_to_disc_content",
+    ),
+    Drill(
+        "rom-path-hint-whole-words-only",
+        "ROM folder path hints match whole words instead of substrings inside usernames or temp dirs (#524)",
+        "crates/neodesk-compat-core/src/rom.rs",
+        "    !phrase.is_empty() && words.windows(phrase.len()).any(|win| win.iter().zip(phrase).all(|(w, p)| w == p))",
+        (
+            "    !phrase.is_empty() && words.windows(phrase.len())"
+            ".any(|win| win.iter().zip(phrase).all(|(w, p)| w.contains(p)))"
+        ),
+        (
+            CARGO,
+            "test",
+            "-p",
+            "neodesk-compat-core",
+            "--locked",
+            "--lib",
+            "rom::tests::path_hints_require_whole_words_prefer_closest_folder_and_yield_to_disc_content",
+        ),
+        r"path_hints_require_whole_words_prefer_closest_folder_and_yield_to_disc_content",
+    ),
 ]
 
 
