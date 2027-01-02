@@ -4791,12 +4791,13 @@ mod primary_launcher_selection_tests {
         make_msix(&v2_msix, b"VER_2");
 
         // While a process is running in the prefix (`WINEPREFIX=<pfx>/pfx`), updating MUST be refused
-        // with a plain message without touching or moving any installed file. Wait for the child to
-        // print "ready" after `execve` so `/proc/<pid>/environ` is populated before probing.
+        // with a plain message without touching or moving any installed file. The process has its
+        // `/proc/<pid>/environ` once it prints "ready", and stays the same program from then on.
         let mut live_proc = KillOnDrop(
             Command::new("/bin/sh")
-                .args(["-c", "echo ready; exec /usr/bin/sleep 30"])
+                .args(["-c", "echo ready; read _"])
                 .env("WINEPREFIX", pfx.join("pfx"))
+                .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .spawn()
                 .expect("spawn dummy prefix process"),
