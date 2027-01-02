@@ -2669,6 +2669,9 @@ pub fn session_env_pairs(
         ("XDG_CURRENT_DESKTOP", "neodesk:GNOME".to_owned()),
         ("XDG_SESSION_TYPE", "wayland".to_owned()),
         ("XDG_SESSION_DESKTOP", "neodesk".to_owned()),
+        // xdg-open, xdg-mime, and their like look for GNOME at the start of XDG_CURRENT_DESKTOP only, and then ask the
+        // X server for Xfce, which would start it each time. Before that they look at this one, and go GIO's way.
+        ("GNOME_DESKTOP_SESSION_ID", "this-is-deprecated".to_owned()),
         ("NEODESK_COMP_SOCKET", control_socket.to_string_lossy().into_owned()),
         ("NEODESK_COMP_EVENTS_SOCKET", events_socket.to_string_lossy().into_owned()),
     ];
@@ -2778,8 +2781,13 @@ fn should_enable_nvidia_vaapi(drm_root: &Path) -> bool {
     has_nvidia && !has_other_hw_gpu
 }
 
-fn start_bare_metal_session_services(wayland_display: &str, control_socket: &Path, events_socket: &Path) {
-    let mut pairs = session_env_pairs(wayland_display, None, control_socket, events_socket);
+fn start_bare_metal_session_services(
+    wayland_display: &str,
+    x11_display: Option<&str>,
+    control_socket: &Path,
+    events_socket: &Path,
+) {
+    let mut pairs = session_env_pairs(wayland_display, x11_display, control_socket, events_socket);
     if should_enable_nvidia_vaapi(Path::new("/sys/class/drm")) {
         for (key, val) in [("LIBVA_DRIVER_NAME", "nvidia"), ("NVD_BACKEND", "direct")] {
             if std::env::var(key).ok().is_none_or(|v| v.is_empty()) {
@@ -2853,10 +2861,10 @@ fn start_drm_session_clients(
         }
         return child;
     }
-    // Start XWayland first so its DISPLAY=:0 socket initializes concurrently while resident desktop
-    // services boot (and `export_env_pairs` publishes DISPLAY as soon as XWayland signals Ready).
-    let _ = crate::xwayland::start_xwayland(state);
-    start_bare_metal_session_services(&state.wayland_socket_name, control_path, events_path);
+    // First, so that every service starts with the right DISPLAY.
+    crate::x11_server::offer(state);
+    let x11_display = state.xwayland_display.as_deref();
+    start_bare_metal_session_services(&state.wayland_socket_name, x11_display, control_path, events_path);
     if !config.startup_command.is_empty() {
         state.spawn_client(&config.startup_command);
     } else if Path::new("/usr/bin/neodesk-setup").is_file() {
@@ -2972,18 +2980,11 @@ pub fn run_drm(config: &CompConfig) -> Result<(), String> {
 
     let mut greeter_child = start_drm_session_clients(config, &mut state, &control_path, &events_path);
 
-    let mut exported_x11_display: Option<String> = None;
     let _ = display.borrow_mut().flush_clients();
     while !state.should_quit {
         if greeter_child_exited(&mut greeter_child) {
             state.should_quit = true;
             break;
-        }
-        if !config.greeter && state.xwayland_display != exported_x11_display {
-            exported_x11_display.clone_from(&state.xwayland_display);
-            if let Some(disp) = &exported_x11_display {
-                export_env_pairs(&[("DISPLAY", disp.clone())]);
-            }
         }
         if !state.windows.is_empty() || !state.lock_surfaces.is_empty() {
             state.space.refresh();
@@ -3168,6 +3169,7 @@ mod tests {
         assert!(base.contains(&("WAYLAND_DISPLAY", "wayland-1".to_owned())));
         assert!(base.contains(&("XDG_CURRENT_DESKTOP", "neodesk:GNOME".to_owned())));
         assert!(base.contains(&("XDG_SESSION_TYPE", "wayland".to_owned())));
+        assert!(base.iter().any(|(k, v)| *k == "GNOME_DESKTOP_SESSION_ID" && !v.is_empty()), "or xdg-open asks X11");
         assert!(base.contains(&("NEODESK_COMP_SOCKET", ctrl.display().to_string())));
         assert!(base.contains(&("NEODESK_COMP_EVENTS_SOCKET", ev.display().to_string())));
         assert!(base.iter().any(|(k, v)| *k == "QT_QPA_PLATFORM" && !v.is_empty()));

@@ -56,10 +56,15 @@ fn find_program(name: &str, path_var: Option<OsString>) -> Option<PathBuf> {
         .find(|candidate| candidate.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0))
 }
 
-/// Resolve a live X11/`XWayland` `DISPLAY` string (e.g. `":0"`) when the caller's environment does not
-/// carry one (for example, resident services started by `neodesk-comp` in parallel before `XWayland`
-/// finished initializing). Queries `systemctl --user show-environment` first and falls back to the
-/// first active `/tmp/.X11-unix/X<n>` socket.
+/// Whether `name` is a program in one of the folders of `PATH`.
+#[must_use]
+pub fn is_installed(name: &str) -> bool {
+    find_program(name, std::env::var_os("PATH")).is_some()
+}
+
+/// Resolve the session's X11 `DISPLAY` string (e.g. `":0"`) when the caller's environment does not
+/// carry one (for example, resident services started without the session's environment). Queries `systemctl --user show-environment` first and falls back to the
+/// first `/tmp/.X11-unix/X<n>` socket.
 fn resolve_session_display() -> Option<String> {
     if let Ok(out) = Command::new("systemctl")
         .args(["--user", "show-environment"])

@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import contextlib
 import datetime as dt
 import fcntl
 import hashlib
@@ -492,26 +493,19 @@ class HeadlessComp:
         self.proc: subprocess.Popen[bytes] | None = None
         self.x11_display: str | None = None
 
-    def _detect_child_xwayland(self) -> str | None:
-        if self.proc is None:
-            return None
-        pid_str = str(self.proc.pid)
-        try:
-            out = subprocess.check_output(["ps", "-eo", "ppid=,args="], text=True, timeout=3)
-            for ln in out.splitlines():
-                parts = ln.strip().split(None, 1)
-                if len(parts) == 2 and parts[0] == pid_str and "Xwayland" in parts[1]:
-                    m = re.search(r"Xwayland\s+(:\d+)", parts[1])
-                    if m:
-                        return m.group(1)
-        except Exception:
-            pass
+    def _find_x11_display(self) -> str | None:
+        """Return the session's DISPLAY: its lock file names the compositor, which starts Xwayland when it is needed."""
+        for number in range(33):
+            lock = Path(f"/tmp/.X{number}-lock")
+            with contextlib.suppress(OSError):
+                if self.proc is not None and lock.read_text().strip() == str(self.proc.pid):
+                    return f":{number}"
         return None
 
     def ensure_running(self) -> None:
         if self.proc is not None and self.proc.poll() is None and (self.rt_dir / self.sock_name).exists():
             if not self.x11_display:
-                self.x11_display = self._detect_child_xwayland()
+                self.x11_display = self._find_x11_display()
             return
         self.stop()
         if self.rt_dir.exists():
@@ -557,7 +551,7 @@ class HeadlessComp:
         for _ in range(60):
             if (self.rt_dir / self.sock_name).exists() and self.ipc_path.exists():
                 for _ in range(15):
-                    self.x11_display = self._detect_child_xwayland()
+                    self.x11_display = self._find_x11_display()
                     if self.x11_display:
                         break
                     time.sleep(0.1)

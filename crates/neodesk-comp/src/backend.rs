@@ -355,7 +355,7 @@ pub fn run_headless(config: &CompConfig) -> Result<(), String> {
         }
     }
     if std::env::var("NEODESK_HEADLESS_XWAYLAND").is_ok_and(|v| v == "1") {
-        let _ = crate::xwayland::start_xwayland(&mut state);
+        crate::x11_server::offer(&mut state);
     }
     let mut cursor_cache = CursorThemeCache::with_preferences(&state.cursor_theme, state.cursor_size);
 
@@ -546,7 +546,7 @@ pub fn run_nested(config: &CompConfig) -> Result<(), String> {
     );
     let blur_shaders = crate::blur::BlurShaders::compile(backend.renderer()).ok();
     if std::env::var("NEODESK_HEADLESS_XWAYLAND").is_ok_and(|v| v == "1") {
-        let _ = crate::xwayland::start_xwayland(&mut state);
+        crate::x11_server::offer(&mut state);
     }
     let mut cursor_cache = CursorThemeCache::with_preferences(&state.cursor_theme, state.cursor_size);
 

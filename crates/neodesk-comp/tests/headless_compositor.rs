@@ -8181,28 +8181,17 @@ fn sibling_split_defers_left_tile_until_resized_buffer_commits() -> TestResult {
     Ok(())
 }
 
-/// Connect to the `Xwayland` that the compositor `comp` started, as an X11 app does.
+/// Connect to the X11 display of the compositor `comp`, as an X11 app does. Its lock file names the compositor.
 fn connect_x11(comp: u32) -> Result<(RustConnection, usize), Box<dyn Error>> {
+    let owner = |number: &u32| std::fs::read_to_string(format!("/tmp/.X{number}-lock")).unwrap_or_default();
     let deadline = Instant::now() + Duration::from_secs(20);
     while Instant::now() < deadline {
-        for entry in std::fs::read_dir("/proc")?.flatten() {
-            let stat = std::fs::read_to_string(entry.path().join("stat")).unwrap_or_default();
-            // The name of the program is in parentheses and can have any character; the parent is the second field after it.
-            let parent =
-                stat.rsplit_once(')').and_then(|(_, rest)| rest.split_whitespace().nth(1)?.parse::<u32>().ok());
-            if parent != Some(comp) {
-                continue;
-            }
-            let arguments = std::fs::read_to_string(entry.path().join("cmdline")).unwrap_or_default();
-            if let Some(display) = arguments.split('\0').find(|argument| argument.starts_with(':'))
-                && let Ok(connected) = RustConnection::connect(Some(display))
-            {
-                return Ok(connected);
-            }
+        if let Some(number) = (0..33).find(|number| owner(number).trim() == comp.to_string()) {
+            return Ok(RustConnection::connect(Some(&format!(":{number}")))?);
         }
-        thread::sleep(Duration::from_millis(50));
+        thread::sleep(Duration::from_millis(20));
     }
-    Err("the compositor started no Xwayland that answers".into())
+    Err("the session has no DISPLAY".into())
 }
 
 /// `count` X11 windows on the screen, each with a picture in it.

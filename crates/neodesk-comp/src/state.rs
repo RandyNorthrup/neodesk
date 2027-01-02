@@ -927,8 +927,10 @@ pub struct NeoDeskComp {
     pub xwm: Option<X11Wm>,
     /// Wayland client handle for rootless `XWayland` so we can synchronize its native `HiDPI` `client_scale`.
     pub xwayland_client: Option<smithay::reexports::wayland_server::Client>,
-    /// Active `XWayland` `DISPLAY` string (e.g. `":0"`), exported to spawned clients when running.
+    /// The `DISPLAY` of the session (e.g. `":0"`). A program that connects there starts `Xwayland`.
     pub xwayland_display: Option<String>,
+    /// The address behind it, and the X server while one runs.
+    pub(crate) x11: crate::x11_server::X11,
     /// Tells X11 apps when a native window is active.
     pub x11_active: Option<crate::x11_active::ActiveForX11>,
     /// Tracks repeated identical `HiDPI` `X11` `ConfigureRequest` sizes.
@@ -1169,6 +1171,7 @@ impl NeoDeskComp {
             xwm: None,
             xwayland_client: None,
             xwayland_display: None,
+            x11: crate::x11_server::X11::default(),
             x11_active: None,
             x11_cfg_repeat: None,
             game_mode: GameModeStatus { enabled: game_mode_enabled, vrr_active: false },
