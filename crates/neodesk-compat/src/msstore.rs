@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use neodesk_compat_core::pkgmgr::{InstalledPackage, ResolvedWingetInstaller, WingetInstallerType, WingetSwitches};
-use neodesk_compat_core::prefix::sanitize_app_id;
+use neodesk_compat_core::prefix::{load_manifest, prefix_dir, sanitize_app_id};
 use neodesk_core::paths::XdgDirs;
 use serde_json::{Value, json};
 
@@ -34,6 +34,7 @@ use crate::uninstall_installed_app;
 
 const STOREEDGE_SEARCH_URL: &str = "https://storeedgefd.dsx.mp.microsoft.com/v9.0/manifestSearch";
 const STOREEDGE_MANIFEST_BASE: &str = "https://storeedgefd.dsx.mp.microsoft.com/v9.0/packageManifests";
+const STOREEDGE_PRODUCTS_BASE: &str = "https://storeedgefd.dsx.mp.microsoft.com/v9.0/products";
 const DISPLAY_CATALOG_BASE: &str = "https://displaycatalog.mp.microsoft.com/v7.0/products";
 const FE3_ENDPOINT: &str = "https://fe3.delivery.mp.microsoft.com/ClientWebService/client.asmx";
 const FE3_SECURED_ENDPOINT: &str = "https://fe3.delivery.mp.microsoft.com/ClientWebService/client.asmx/secured";
@@ -665,18 +666,205 @@ fn resolve_fe3_msix_download(
     Ok((dl_url, cand.filename, ver_str, cand.digest))
 }
 
-/// Download, verify, silently install, and natively integrate any official Microsoft Store application
+/// Canonical Microsoft Store web product page URL (`https://apps.microsoft.com/detail/<ID>`).
+#[must_use]
+pub fn msstore_web_url(product_id: &str) -> String {
+    format!("https://apps.microsoft.com/detail/{}", product_id.trim().to_ascii_uppercase())
+}
+
+/// Pricing metadata returned by Microsoft Store catalog endpoints for a product.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MsStorePricing {
+    /// Human-readable product title.
+    pub title: String,
+    /// Display price text reported by Microsoft Store (e.g. `"Free"`, `"$4.99"`, `"Paid"`, `"Included"`).
+    pub display_price: String,
+    /// Numeric price reported by Microsoft Store, when present.
+    pub price: Option<f64>,
+    /// `true` only when the catalog positively confirms the product is free to download.
+    pub is_free: bool,
+}
+
+/// Return `true` only when Microsoft Store pricing fields positively confirm a free download.
+///
+/// Paid Win32 (`XP*`) listings report `"DisplayPrice": "Paid"` with `"Price": 0.0`, and Game Pass
+/// titles report `"DisplayPrice": "Included"` with `"Price": 0.0`, so `Price == 0.0` alone must
+/// never mark an app free.
+#[must_use]
+pub fn is_store_price_free(display_price: &str, price: Option<f64>) -> bool {
+    if price.is_some_and(|p| !p.is_finite() || p > 0.0) {
+        return false;
+    }
+    let trimmed = display_price.trim();
+    if trimmed.is_empty() {
+        price == Some(0.0)
+    } else {
+        trimmed.eq_ignore_ascii_case("Free") || trimmed.eq_ignore_ascii_case("Free+")
+    }
+}
+
+/// Parse product pricing from Microsoft's `storeedgefd.dsx.mp.microsoft.com/v9.0/products/<ID>` payload
+/// (covers both Win32 `XP*` and MSIX `9*` products).
+#[must_use]
+pub fn parse_store_product_pricing(val: &Value, product_id: &str) -> Option<MsStorePricing> {
+    let payload = val.get("Payload")?;
+    let title = payload
+        .get("Title")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(product_id)
+        .to_owned();
+    let full_sku = payload.get("Skus").and_then(Value::as_array).and_then(|skus| {
+        skus.iter().find(|s| s.get("SkuType").and_then(Value::as_str).is_some_and(|t| t.eq_ignore_ascii_case("full")))
+    });
+    let display_price = payload
+        .get("DisplayPrice")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            full_sku
+                .and_then(|s| s.get("DisplayPrice"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        })
+        .unwrap_or("")
+        .to_owned();
+    let price = payload
+        .get("Price")
+        .and_then(Value::as_f64)
+        .or_else(|| full_sku.and_then(|s| s.get("Price")).and_then(Value::as_f64));
+    if display_price.is_empty() && price.is_none() {
+        return None;
+    }
+    let is_free = is_store_price_free(&display_price, price);
+    Some(MsStorePricing { title, display_price, price, is_free })
+}
+
+/// Parse product pricing from Microsoft's `displaycatalog.mp.microsoft.com/v7.0/products` payload,
+/// inspecting only `Purchase` availabilities so `$0` trial/license availabilities never mask a paid app.
+#[must_use]
+pub fn parse_display_catalog_pricing(val: &Value, product_id: &str) -> Option<MsStorePricing> {
+    let prod = val.get("Products")?.as_array()?.first()?;
+    let title = prod
+        .get("LocalizedProperties")
+        .and_then(Value::as_array)
+        .and_then(|a| a.first())
+        .and_then(|p| p.get("ProductTitle"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(product_id)
+        .to_owned();
+
+    let mut purchase_price: Option<(f64, String)> = None;
+    for sku_avail in prod.get("DisplaySkuAvailabilities")?.as_array()? {
+        for avail in sku_avail.get("Availabilities").and_then(Value::as_array).into_iter().flatten() {
+            let has_purchase = avail.get("Actions").and_then(Value::as_array).is_some_and(|acts| {
+                acts.iter().any(|a| a.as_str().is_some_and(|s| s.eq_ignore_ascii_case("Purchase")))
+            });
+            if !has_purchase {
+                continue;
+            }
+            let Some(price_obj) = avail.get("OrderManagementData").and_then(|o| o.get("Price")) else {
+                continue;
+            };
+            let Some(list_price) = price_obj.get("ListPrice").and_then(Value::as_f64) else {
+                continue;
+            };
+            let currency = price_obj.get("CurrencyCode").and_then(Value::as_str).unwrap_or("USD").trim().to_owned();
+            if list_price > 0.0 {
+                purchase_price = Some((list_price, currency));
+                break;
+            }
+            if purchase_price.is_none() {
+                purchase_price = Some((list_price, currency));
+            }
+        }
+        if purchase_price.as_ref().is_some_and(|(p, _)| *p > 0.0) {
+            break;
+        }
+    }
+
+    let (list_price, currency) = purchase_price?;
+    let display_price = if list_price == 0.0 {
+        "Free".to_owned()
+    } else if currency.eq_ignore_ascii_case("USD") {
+        format!("${list_price:.2}")
+    } else {
+        format!("{list_price:.2} {currency}")
+    };
+    let is_free = is_store_price_free(&display_price, Some(list_price));
+    Some(MsStorePricing { title, display_price, price: Some(list_price), is_free })
+}
+
+/// Refuse installing any non-free Microsoft Store product with a plain user-facing explanation.
+///
+/// # Errors
+/// Returns a plain-language sentence directing the user to Microsoft's website whenever the product
+/// is paid, requires a subscription, or cannot be confirmed free.
+pub fn ensure_product_is_free_for_install(product_id: &str, pricing: &MsStorePricing) -> Result<(), String> {
+    if pricing.is_free {
+        return Ok(());
+    }
+    let pid = product_id.trim().to_ascii_uppercase();
+    let web_url = msstore_web_url(&pid);
+    let name = if pricing.title.trim().is_empty() { pid.as_str() } else { pricing.title.trim() };
+    let dp = pricing.display_price.trim();
+    if dp.eq_ignore_ascii_case("Included") {
+        return Err(format!(
+            "{name} requires a Microsoft Store purchase or subscription, and NeoDesk cannot check which apps your Microsoft account owns. Buy or check ownership on Microsoft's website: {web_url}"
+        ));
+    }
+    if dp.is_empty() || dp.eq_ignore_ascii_case("Paid") {
+        return Err(format!(
+            "{name} is a paid Microsoft Store app, and NeoDesk cannot check which apps your Microsoft account owns. Buy it on Microsoft's website: {web_url}"
+        ));
+    }
+    Err(format!(
+        "{name} is a paid Microsoft Store app ({dp}), and NeoDesk cannot check which apps your Microsoft account owns. Buy it on Microsoft's website: {web_url}"
+    ))
+}
+
+fn verify_msstore_product_is_free(pid: &str) -> Result<MsStorePricing, String> {
+    let v9_url = format!("{STOREEDGE_PRODUCTS_BASE}/{pid}?market=US&locale=en-us&deviceFamily=Windows.Desktop");
+    if let Ok(v9_json) = curl_json(&v9_url, None)
+        && let Some(pricing) = parse_store_product_pricing(&v9_json, pid)
+    {
+        ensure_product_is_free_for_install(pid, &pricing)?;
+        return Ok(pricing);
+    }
+    let dc_url = format!("{DISPLAY_CATALOG_BASE}?bigIds={pid}&market=US&languages=en-US");
+    if let Ok(dc_json) = curl_json(&dc_url, None)
+        && let Some(pricing) = parse_display_catalog_pricing(&dc_json, pid)
+    {
+        ensure_product_is_free_for_install(pid, &pricing)?;
+        return Ok(pricing);
+    }
+    Err(format!(
+        "Could not confirm whether Microsoft Store app '{pid}' is free. Refusing to install without checking its price. View it on Microsoft's website: {}",
+        msstore_web_url(pid)
+    ))
+}
+
+/// Download, verify, silently install, and natively integrate any free official Microsoft Store application
 /// (both Win32 `XP*` installers and MSIX/APPX `9*` Store packages) (`H264`).
 ///
 /// # Errors
-/// Returns a user-facing error if the product ID is invalid, unavailable, fails checksum validation,
-/// or fails installation.
+/// Returns a user-facing error if the product ID is invalid, paid/non-free, unavailable, fails
+/// checksum validation, or fails installation.
 pub fn install_msstore_product(dirs: &XdgDirs, product_id: &str) -> Result<InstalledPackage, String> {
     let pid = product_id.trim();
     if !is_valid_msstore_id(pid) {
         return Err(format!("invalid Microsoft Store Product ID '{pid}'"));
     }
+    // Always verify live pricing before downloading any payload or preparing a prefix (#503).
+    let _pricing = verify_msstore_product_is_free(pid)?;
+
     let app_id = msstore_app_id(pid);
+    let existed_before = load_manifest(&prefix_dir(dirs, &app_id)).is_ok();
     let work = TempWorkDir(pkgmgr_temp_dir(dirs, &app_id)?);
     emit_gui_progress(0, "", "", "Starting download");
 
@@ -762,7 +950,7 @@ pub fn install_msstore_product(dirs: &XdgDirs, product_id: &str) -> Result<Insta
     if res.is_ok() {
         emit_gui_progress(100, "", "", "Installed");
     }
-    if res.is_err() {
+    if res.is_err() && !existed_before {
         let _ = uninstall_installed_app(dirs, &app_id);
     }
     res
@@ -878,5 +1066,94 @@ mod tests {
         assert!(verify_fe3_digest(&payload, &sha256_ok).is_err());
         assert!(verify_fe3_digest(&payload, &sha1_ok).is_err());
         assert_eq!(decode_base64_to_hex("not!valid!b64"), None);
+    }
+
+    #[test]
+    fn refuses_recorded_paid_store_products_and_accepts_free_win32_and_msix() {
+        // Recorded live Microsoft Store v9 response for paid MSIX app Crosshair X ($4.99).
+        let paid_msix_v9 = json!({
+            "Payload": {
+                "ProductId": "9P8PRDD1ZM6L",
+                "Title": "Crosshair X",
+                "PublisherName": "CenterPoint Gaming",
+                "DisplayPrice": "$4.99",
+                "Price": 4.99,
+                "Skus": [{
+                    "SkuId": "0010",
+                    "SkuType": "full",
+                    "DisplayPrice": "$4.99",
+                    "Price": 4.99,
+                    "CurrencyCode": "USD"
+                }]
+            }
+        });
+        let p_crosshair = parse_store_product_pricing(&paid_msix_v9, "9P8PRDD1ZM6L").expect("crosshair pricing");
+        assert!(!p_crosshair.is_free);
+        let err = ensure_product_is_free_for_install("9P8PRDD1ZM6L", &p_crosshair).expect_err("must refuse paid app");
+        assert!(err.contains("Crosshair X"), "{err}");
+        assert!(err.contains("$4.99"), "{err}");
+        assert!(err.contains("https://apps.microsoft.com/detail/9P8PRDD1ZM6L"), "{err}");
+
+        // Recorded live DisplayCatalog response for HEVC Video Extensions ($0.99 Purchase + $0.00 License/trial).
+        let paid_dc = json!({
+            "Products": [{
+                "LocalizedProperties": [{ "ProductTitle": "HEVC Video Extensions" }],
+                "DisplaySkuAvailabilities": [{
+                    "Availabilities": [
+                        { "Actions": ["Details", "Fulfill", "Purchase", "Browse"], "OrderManagementData": { "Price": { "ListPrice": 0.99, "CurrencyCode": "USD" } } },
+                        { "Actions": ["License", "Browse", "Details"], "OrderManagementData": { "Price": { "ListPrice": 0.0, "CurrencyCode": "USD" } } }
+                    ]
+                }]
+            }]
+        });
+        let p_hevc = parse_display_catalog_pricing(&paid_dc, "9NMZLZ57R3T7").expect("hevc pricing");
+        assert!(!p_hevc.is_free, "$0 license availability must never mask $0.99 Purchase price");
+        let err_hevc = ensure_product_is_free_for_install("9NMZLZ57R3T7", &p_hevc).expect_err("must refuse HEVC");
+        assert!(err_hevc.contains("$0.99"), "{err_hevc}");
+
+        // Recorded live v9 response for paid Win32 XP* app Adobe Photoshop (DisplayPrice "Paid", Price 0.0!).
+        let paid_xp_v9 = json!({
+            "Payload": {
+                "ProductId": "XPFD4T9N395QN6",
+                "Title": "Adobe Photoshop",
+                "DisplayPrice": "Paid",
+                "Price": 0.0,
+                "Skus": [{ "SkuId": "XPFD4T9N395QN6", "SkuType": "Full", "DisplayPrice": "Paid", "Price": 0.0 }]
+            }
+        });
+        let p_ps = parse_store_product_pricing(&paid_xp_v9, "XPFD4T9N395QN6").expect("photoshop pricing");
+        assert!(!p_ps.is_free, "DisplayPrice=Paid with Price=0.0 must be treated as paid");
+        let err_ps = ensure_product_is_free_for_install("XPFD4T9N395QN6", &p_ps).expect_err("must refuse Photoshop");
+        assert!(err_ps.contains("https://apps.microsoft.com/detail/XPFD4T9N395QN6"), "{err_ps}");
+
+        // Subscription-included title ("Included", Price 0.0) must also be refused.
+        let sub_v9 = json!({
+            "Payload": { "ProductId": "9NXP44L49SHJ", "Title": "Minecraft", "DisplayPrice": "Included", "Price": 0.0 }
+        });
+        let p_sub = parse_store_product_pricing(&sub_v9, "9NXP44L49SHJ").expect("sub pricing");
+        assert!(!p_sub.is_free);
+        assert!(ensure_product_is_free_for_install("9NXP44L49SHJ", &p_sub).is_err());
+
+        // Free Win32 XP* (VS Code) and free MSIX 9* (Windows Terminal) pass cleanly.
+        let free_xp = json!({
+            "Payload": { "ProductId": "XP9KHM4BK9FZ7Q", "Title": "Visual Studio Code", "DisplayPrice": "Free", "Price": 0.0 }
+        });
+        let free_msix = json!({
+            "Payload": { "ProductId": "9N0DX20HK701", "Title": "Windows Terminal", "DisplayPrice": "Free", "Price": 0.0 }
+        });
+        assert!(
+            ensure_product_is_free_for_install(
+                "XP9KHM4BK9FZ7Q",
+                &parse_store_product_pricing(&free_xp, "XP9KHM4BK9FZ7Q").expect("vscode")
+            )
+            .is_ok()
+        );
+        assert!(
+            ensure_product_is_free_for_install(
+                "9N0DX20HK701",
+                &parse_store_product_pricing(&free_msix, "9N0DX20HK701").expect("terminal")
+            )
+            .is_ok()
+        );
     }
 }
