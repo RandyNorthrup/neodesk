@@ -319,6 +319,7 @@ PY
 		133-comdlg32-native-file-dialog.patch \
 		134-user32-message-boxes.patch \
 		136-win32u-release-follows-press.patch \
+		137-user32-wineboot-end-session-block-reason.patch \
 		138-winewayland-no-older-configure.patch \
 		140-winebus-ends-on-sigterm.patch; do
 		if [ -f "$patch_dir/$p" ]; then
