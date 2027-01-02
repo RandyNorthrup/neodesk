@@ -1783,7 +1783,7 @@ impl DrmRuntime {
                             }
                             // Deliver VSync-aligned frame callbacks right on page-flip completion so active
                             // video playback, animations, and scrolling stay locked to this monitor's refresh.
-                            Self::send_output_frames(comp, &output);
+                            comp.send_output_frames(&output);
                         }
                         if needs_next_frame {
                             comp.needs_redraw = true;
@@ -2258,12 +2258,12 @@ impl DrmRuntime {
                         clear,
                     );
                 }
-                // Only send frame callbacks immediately when no page-flip VBlank is in flight (e.g. damage was
-                // empty so no flip was queued). When a flip IS queued, real hardware VBlank delivers the
-                // callback so video playback and animations stay strictly locked to the monitor's refresh rate
-                // with zero double-firing or dropped frames.
-                if !active.waiting_vblank {
-                    Self::send_output_frames(state, &active.output);
+                // The page flip tells the programs about the frame when it is done. Without a flip a timer does, at the
+                // time of the next refresh, so that the pace is the monitor's in both cases.
+                if active.waiting_vblank {
+                    state.frame_is_coming(&active.output);
+                } else {
+                    state.send_output_frames_at_next_refresh(&active.output);
                 }
             }
             resets.extend(gpu_resets.into_iter().map(|crtc| (*dev_id, crtc)));
@@ -2282,66 +2282,6 @@ impl DrmRuntime {
         self.caches.decor.retain(|address, _| live.contains(address.as_str()));
         self.caches.blur.retain(|surface, _| state.display_handle.object_info(surface.clone()).is_ok());
         self.reset_failed_outputs(&resets, state);
-    }
-
-    /// Notify mapped windows, layer surfaces, and lock surfaces belonging to `output` that a frame completed.
-    ///
-    /// Strictly scoped to `output` so multi-monitor setups (`eDP-1` + `DVI-I-1`, or mixed 60 Hz / 144 Hz panels)
-    /// never cross-fire out-of-phase `VBlank` callbacks into windows on other monitors. Mirrors do not duplicate
-    /// callbacks already driven by their primary output. Uses `Duration::ZERO` throttling because hardware DRM
-    /// `VBlank` already paces scanout to the panel's exact refresh rate.
-    fn send_output_frames(state: &mut NeoDeskComp, output: &Output) {
-        let (render_output, _, _) = state.render_target_for_output(output);
-        if render_output != *output {
-            // Mirrored output: its source primary output owns frame pacing for the mirrored windows/layers.
-            return;
-        }
-        let time = state.start_time.elapsed();
-        let now: smithay::wayland::commit_timing::Timestamp = Clock::<Monotonic>::new().now().into();
-        let no_throttle = Some(std::time::Duration::ZERO);
-        let mut barrier_released = false;
-        for window in state.space.elements() {
-            if state.window_belongs_to_output(window, output) {
-                if let Some(surf) = window.wl_surface()
-                    && NeoDeskComp::release_surface_frame_barriers(&surf, now)
-                {
-                    barrier_released = true;
-                }
-                window.send_frame(output, time, no_throttle, |_, _| Some(output.clone()));
-            }
-        }
-        if state.send_background_frames(output, time) | state.send_drag_picture_frame(output, time) {
-            barrier_released = true;
-        }
-        let layer_map = layer_map_for_output(output);
-        for layer in layer_map.layers() {
-            if NeoDeskComp::release_surface_frame_barriers(layer.wl_surface(), now) {
-                barrier_released = true;
-            }
-            layer.send_frame(output, time, no_throttle, |_, _| Some(output.clone()));
-        }
-        if let Some(lock_surface) = state.lock_surfaces.get(&output.name()) {
-            if NeoDeskComp::release_surface_frame_barriers(lock_surface.wl_surface(), now) {
-                barrier_released = true;
-            }
-            smithay::desktop::utils::send_frames_surface_tree(
-                lock_surface.wl_surface(),
-                output,
-                time,
-                no_throttle,
-                |_, _| Some(output.clone()),
-            );
-        }
-        if let CursorImageStatus::Surface(cursor_surf) = &state.cursor_status
-            && state.space.output_geometry(output).is_some_and(|geo| geo.to_f64().contains(state.pointer_location))
-        {
-            smithay::desktop::utils::send_frames_surface_tree(cursor_surf, output, time, no_throttle, |_, _| {
-                Some(output.clone())
-            });
-        }
-        if barrier_released {
-            state.needs_redraw = true;
-        }
     }
 
     fn any_waiting_vblank(&self) -> bool {
@@ -2997,6 +2937,7 @@ pub fn run_drm(config: &CompConfig) -> Result<(), String> {
             rt.apply_monitor_changes(&mut state);
             if state.needs_redraw {
                 state.look_under_pointer();
+                state.watch_unseen_windows();
             }
             rt.render_all(&mut state);
             rt.any_waiting_vblank()

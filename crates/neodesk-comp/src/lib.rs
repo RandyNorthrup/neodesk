@@ -17,6 +17,7 @@ pub mod cursor;
 pub mod decor;
 pub mod drm;
 pub mod effects;
+mod frames;
 #[cfg(test)]
 mod gpu_test;
 pub mod handlers;
