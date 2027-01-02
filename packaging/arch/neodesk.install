@@ -18,12 +18,22 @@ post_install() {
 	fi
 	find_network_devices /var/lib/neodesk || true
 	if [ -d /run/systemd/system ]; then
-		# Clean legacy default.target.wants symlinks before enabling under graphical-session.target (#134).
+		# Clean legacy graphical-session.target / default.target / timers.target symlinks before enabling under
+		# neodesk-session.target so NeoDesk services never auto-start inside KDE Plasma, GNOME, or COSMIC (#518).
 		systemctl --global disable \
+			neodesk-warm.service \
+			neodesk-bar.service \
+			neodesk-indexer.service \
+			neodesk-explorer.service \
+			neodesk-office-update.timer \
+			neodesk-adobe-update.timer \
+			neodesk-onedrive.timer \
 			neodesk-usbmux-bridge.service \
 			neodesk-ble-bridge.service \
 			neodesk-android-sync.service \
-			neodesk-vr-bridge.service >/dev/null 2>&1 || true
+			neodesk-vr-bridge.service \
+			neodesk-headless-audio.service \
+			neodesk-update-check.timer >/dev/null 2>&1 || true
 		systemctl --global enable \
 			neodesk-warm.service \
 			neodesk-bar.service \

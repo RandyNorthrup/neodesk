@@ -1,7 +1,8 @@
 [Unit]
 Description=NeoDesk OS Background Update Check
 ConditionUser=!@system
-After=graphical-session.target network-online.target
+PartOf=neodesk-session.target
+After=neodesk-session.target network-online.target
 
 [Service]
 Type=oneshot
