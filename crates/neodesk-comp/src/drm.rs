@@ -37,7 +37,6 @@ use smithay::backend::libinput::{LibinputInputBackend, LibinputSessionInterface}
 use smithay::backend::renderer::Bind;
 use smithay::backend::renderer::damage::OutputDamageTracker;
 use smithay::backend::renderer::element::memory::MemoryRenderBufferRenderElement;
-use smithay::backend::renderer::element::solid::{SolidColorBuffer, SolidColorRenderElement};
 use smithay::backend::renderer::element::surface::{WaylandSurfaceRenderElement, render_elements_from_surface_tree};
 use smithay::backend::renderer::element::{Kind, RenderElementStates, default_primary_scanout_output_compare};
 use smithay::backend::renderer::multigpu::GpuManager;
@@ -105,7 +104,7 @@ smithay::backend::renderer::element::render_elements! {
     Snapshot = SnapshotSurface,
     Decoration = Decoration,
     Blur = crate::blur::BlurElement,
-    Solid = SolidColorRenderElement,
+    Tint = crate::night_light::TintElement,
 }
 
 /// Choose an integer output scale from physical mode dimensions and EDID panel size in millimeters.
@@ -1147,6 +1146,7 @@ fn light_connector(
                         vrr_desired: None,
                         gamma_generation: u64::MAX,
                         hw_gamma_supported: true,
+                        tint: crate::night_light::ScreenTint::default(),
                     },
                 );
                 state.needs_redraw = true;
@@ -1505,6 +1505,8 @@ struct ActiveCrtc {
     gamma_generation: u64,
     /// Whether this CRTC accepted hardware 16-bit gamma LUT programming via `drm.set_gamma`.
     hw_gamma_supported: bool,
+    /// Night Light, if it doesn't.
+    tint: crate::night_light::ScreenTint,
 }
 
 /// What a monitor gets from its display controller.
@@ -1545,7 +1547,7 @@ impl ActiveCrtc {
 ///
 /// Updates `active.hw_gamma_supported`: real hardware GPUs (Intel, AMD, NVIDIA) apply lossless 16-bit
 /// CRTC LUTs with zero frame overhead; display-only drivers lacking CRTC gamma (e.g. `DisplayLink` `evdi`)
-/// automatically fall back to a soft warm overlay element in [`build_output_elements`].
+/// have it drawn over the picture instead ([`crate::night_light`]).
 fn sync_crtc_gamma(device: &DrmDevice, crtc_handle: crtc::Handle, active: &mut ActiveCrtc, state: &NeoDeskComp) {
     let target_gen = state.protocols.gamma_generation;
     if active.gamma_generation == target_gen {
@@ -1566,7 +1568,7 @@ fn sync_crtc_gamma(device: &DrmDevice, crtc_handle: crtc::Handle, active: &mut A
         Err(err) => {
             if active.hw_gamma_supported {
                 log_drm(&format!(
-                    "hardware gamma LUT unavailable on {} (len={gamma_len}): {err}; using warm tint fallback",
+                    "hardware gamma LUT unavailable on {} (len={gamma_len}): {err}; Night Light is drawn instead",
                     active.connector_name
                 ));
             }
@@ -2358,34 +2360,16 @@ impl DrmRuntime {
                     continue;
                 }
                 active.pending_redraw = false;
-                let (mut elements, mut cursor_count, direct_scanout_window) =
+                let (mut elements, cursor_count, direct_scanout_window) =
                     build_output_elements(state, &active.output, gpu.shaders.as_ref(), &mut self.caches, &mut renderer);
-                let mut sw_gamma_overlay = false;
-                // DisplayLink / virtual CRTCs without hardware gamma LUTs receive a warm software tint overlay.
-                if !active.hw_gamma_supported
-                    && !state.is_locked()
-                    && let Some(lut) = state.protocols.output_gamma.get(&active.connector_name)
-                    && let Some(rgba) = crate::protocols::gamma_fallback_tint_rgba(lut)
-                    && let Some(mode) = active.output.current_mode()
-                {
-                    let buf = SolidColorBuffer::new(
-                        mode.size.to_f64().to_logical(active.output.current_scale().fractional_scale()).to_i32_round(),
-                        Color32F::from(premultiplied(rgba)),
-                    );
-                    let tint = SolidColorRenderElement::from_buffer(
-                        &buf,
-                        smithay::utils::Point::from((0, 0)),
-                        active.output.current_scale().fractional_scale(),
-                        1.0,
-                        Kind::Unspecified,
-                    );
-                    elements.insert(
-                        0,
-                        RelocateRenderElement::from_element(DrmElement::Solid(tint), (0, 0), Relocate::Relative),
-                    );
-                    cursor_count += 1;
-                    sw_gamma_overlay = true;
-                }
+                let tint = (!active.hw_gamma_supported).then(|| active.tint.over(state, &active.output)).flatten();
+                let sw_gamma_overlay = tint.is_some();
+                elements.splice(
+                    0..0,
+                    tint.map(|tint| {
+                        RelocateRenderElement::from_element(DrmElement::Tint(tint), (0, 0), Relocate::Relative)
+                    }),
+                );
 
                 let clear =
                     Color32F::from(if state.is_locked() { LOCKED_BLACK_RGBA } else { state.effects.backdrop_rgba });
@@ -2450,7 +2434,7 @@ impl DrmRuntime {
                         state,
                         &mut renderer,
                         &active.output,
-                        &elements,
+                        &elements[usize::from(sw_gamma_overlay)..],
                         cursor_count,
                         clear,
                     );

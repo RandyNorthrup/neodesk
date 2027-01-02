@@ -21,7 +21,6 @@ use neodesk_core::compositor::neodesk::Reply;
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::damage::OutputDamageTracker;
 use smithay::backend::renderer::element::memory::MemoryRenderBufferRenderElement;
-use smithay::backend::renderer::element::solid::SolidColorRenderElement;
 use smithay::backend::renderer::element::surface::{WaylandSurfaceRenderElement, render_elements_from_surface_tree};
 use smithay::backend::renderer::element::utils::{Relocate, RelocateRenderElement};
 use smithay::backend::renderer::element::{AsRenderElements, Id, Kind, RenderElement};
@@ -48,6 +47,7 @@ use wayland_protocols_wlr::screencopy::v1::server::zwlr_screencopy_frame_v1::Fla
 use crate::backend::{LayerPart, surface_cursor_hotspot};
 use crate::blur::{BlurElement, BlurMarker, BlurShaders, layer_uses_fullscreen_glass_blur};
 use crate::cursor::CursorThemeCache;
+use crate::night_light::TintElement;
 use crate::protocols::{PendingCapture, PendingScreencopy};
 use crate::state::{NeoDeskComp, upright_output_size};
 
@@ -57,7 +57,7 @@ smithay::backend::renderer::element::render_elements! {
     Surface = WaylandSurfaceRenderElement<GlesRenderer>,
     Cursor = MemoryRenderBufferRenderElement<GlesRenderer>,
     Blur = BlurElement,
-    Tint = SolidColorRenderElement,
+    Tint = TintElement,
 }
 
 /// Target for an offscreen IPC PNG capture (`CaptureWindow` or `CaptureWorkspace`).
@@ -250,7 +250,7 @@ pub(crate) fn fulfill_pending_screencopies(
 /// windows overlapping `output`, Bottom/Background layers, plus frosted-glass backdrop blur matching bare-metal DRM).
 /// The nested backend draws its window with them too.
 /// Returns `(elements, cursor_count)`.
-#[allow(clippy::too_many_lines)] // full front-to-back scene assembly across layers, windows, tint, and blur
+#[allow(clippy::too_many_lines)] // full front-to-back scene assembly across layers, windows, and blur
 pub(crate) fn build_capture_output_elements(
     state: &NeoDeskComp,
     output: &Output,
@@ -299,22 +299,6 @@ pub(crate) fn build_capture_output_elements(
                 .into_iter()
                 .map(CaptureOutputElement::Surface),
         );
-    }
-
-    // Apply Night Light warm tint on headless / non-CRTC capture outputs when a non-identity LUT is active (`H183`).
-    if let Some(lut) = state.protocols.output_gamma.get(&output.name())
-        && let Some(rgba) = crate::protocols::gamma_fallback_tint_rgba(lut)
-    {
-        let phys_rect = Rectangle::new(Point::from((0, 0)), out_geo.size.to_physical_precise_round(scale));
-        let a = rgba[3];
-        let color = Color32F::new(rgba[0] * a, rgba[1] * a, rgba[2] * a, a);
-        elements.push(CaptureOutputElement::Tint(SolidColorRenderElement::new(
-            Id::new(),
-            phys_rect,
-            0,
-            color,
-            Kind::Unspecified,
-        )));
     }
 
     let (in_front, behind) = crate::backend::layers_around_windows_on(state, &render_output);

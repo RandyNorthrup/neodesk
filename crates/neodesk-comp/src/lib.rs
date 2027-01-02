@@ -27,6 +27,7 @@ pub mod input_prefs;
 pub mod ipc;
 pub mod layout;
 mod menus;
+pub mod night_light;
 pub mod protocols;
 mod screens_off;
 pub mod smooth_scroll;
