@@ -1,21 +1,18 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Randy Northrup
 
-//! Rootless `XWayland` server lifecycle and `X11Wm` window management for `neodesk-comp`.
+//! Rootless `XWayland` window management for `neodesk-comp`. The server itself is in [`crate::x11_server`].
 //!
 //! Enables legacy X11 Linux apps, Steam, and older Wine/Proton titles to map seamlessly alongside
-//! native Wayland surfaces inside `NeoDeskComp::space`, propagating `DISPLAY=:N` automatically to
-//! spawned clients. If `Xwayland` is not installed (e.g. minimal headless CI containers), startup
-//! degrades gracefully without affecting native Wayland functionality.
+//! native Wayland surfaces inside `NeoDeskComp::space`.
 
 use std::os::fd::OwnedFd;
-use std::process::Stdio;
 
 use smithay::desktop::Window;
 use smithay::desktop::space::RenderZindex;
 use smithay::reexports::x11rb::properties::WmHintsState;
-use smithay::utils::{Logical, Rectangle};
-use smithay::wayland::compositor::{CompositorClientState, with_states};
+use smithay::utils::{IsAlive as _, Logical, Rectangle};
+use smithay::wayland::compositor::with_states;
 use smithay::wayland::selection::SelectionTarget;
 use smithay::wayland::selection::data_device::{
     clear_data_device_selection, current_data_device_selection_userdata, request_data_device_client_selection,
@@ -27,79 +24,9 @@ use smithay::wayland::selection::primary_selection::{
 };
 use smithay::wayland::xwayland_shell::{XWaylandShellCachedState, XWaylandShellHandler};
 use smithay::xwayland::xwm::{Reorder, ResizeEdge, XwmId};
-use smithay::xwayland::{X11Surface, X11Wm, XWayland, XWaylandEvent, XwmHandler};
+use smithay::xwayland::{X11Surface, X11Wm, XwmHandler};
 
 use crate::state::NeoDeskComp;
-
-/// Spawn a rootless `XWayland` server attached to `state`'s Wayland display and `calloop`.
-///
-/// Returns `Ok(true)` if `XWayland` was launched, or `Ok(false)` if `Xwayland` is unavailable.
-///
-/// # Errors
-/// Returns an error string only if registering the `XWayland` source on `calloop` fails.
-pub fn start_xwayland(state: &mut NeoDeskComp) -> Result<bool, String> {
-    let Ok((xwayland, client)) = XWayland::spawn(
-        &state.display_handle,
-        None,
-        std::iter::empty::<(String, String)>(),
-        std::iter::empty::<String>(),
-        true,
-        Stdio::null(),
-        Stdio::null(),
-        |data| {
-            data.insert_if_missing(CompositorClientState::default);
-        },
-    ) else {
-        return Ok(false);
-    };
-
-    let xwayland_client = client.clone();
-    state.xwayland_client = Some(client.clone());
-    state.sync_xwayland_client_scale();
-
-    state
-        .loop_handle
-        .insert_source(xwayland, move |event, (), comp| match event {
-            XWaylandEvent::Ready { x11_socket, display_number } => {
-                comp.xwayland_client = Some(xwayland_client.clone());
-                comp.sync_xwayland_client_scale();
-                if let Ok(wm) = X11Wm::start_wm(
-                    comp.loop_handle.clone(),
-                    &comp.display_handle.clone(),
-                    x11_socket,
-                    xwayland_client.clone(),
-                ) {
-                    comp.xwm = Some(wm);
-                    let display = format!(":{display_number}");
-                    comp.xwayland_display = Some(display.clone());
-                    comp.sync_xwayland_client_scale();
-                    crate::log_line(&format!("XWayland ready on DISPLAY={display}"));
-                    match crate::x11_active::ActiveForX11::start(&display) {
-                        Ok(active) => comp.x11_active = Some(active),
-                        Err(err) => crate::log_line(&format!("X11 apps are not told of native windows: {err}")),
-                    }
-                    match crate::x11_tray::X11TrayHost::start(&display) {
-                        Ok(tray) => {
-                            comp.x11_tray = Some(tray);
-                            comp.sync_xwayland_client_scale();
-                            comp.sync_x11_tray_work_areas();
-                        }
-                        Err(err) => crate::log_line(&format!("X11 system tray host did not start: {err}")),
-                    }
-                    comp.tell_x11_apps_who_is_active();
-                }
-            }
-            XWaylandEvent::Error => {
-                comp.xwm = None;
-                comp.xwayland_client = None;
-                comp.xwayland_display = None;
-                comp.x11_active = None;
-                comp.x11_tray = None;
-            }
-        })
-        .map_err(|err| format!("failed registering XWayland source: {err}"))?;
-    Ok(true)
-}
 
 /// The visible part of an X11 window that covers `bounds`: some toolkits draw a shadow around their windows and
 /// tell its width in `_GTK_FRAME_EXTENTS`.
@@ -463,6 +390,7 @@ impl XwmHandler for NeoDeskComp {
     }
 
     fn new_selection(&mut self, _xwm: XwmId, selection: SelectionTarget, mime_types: Vec<String>) {
+        self.x11.remember_offer(selection, None);
         match selection {
             SelectionTarget::Clipboard => {
                 set_data_device_selection(&self.display_handle, &self.seat, mime_types, ());
@@ -474,6 +402,17 @@ impl XwmHandler for NeoDeskComp {
     }
 
     fn cleared_selection(&mut self, _xwm: XwmId, selection: SelectionTarget) {
+        self.clear_x11_selection(selection);
+    }
+
+    fn disconnected(&mut self, xwm: XwmId) {
+        crate::x11_server::lost_windows(self, xwm);
+    }
+}
+
+impl NeoDeskComp {
+    /// An X11 program no longer offers what it copied or selected. What a native program offers stays.
+    pub(crate) fn clear_x11_selection(&self, selection: SelectionTarget) {
         match selection {
             SelectionTarget::Clipboard => {
                 if current_data_device_selection_userdata(&self.seat).is_some() {
@@ -486,5 +425,15 @@ impl XwmHandler for NeoDeskComp {
                 }
             }
         }
+    }
+
+    /// The X server is gone, and the windows of its programs with it, menus and tooltips too.
+    pub(crate) fn close_dead_x11_windows(&mut self) {
+        let dead: Vec<Window> = self.space.elements().filter(|w| w.is_x11() && !w.alive()).cloned().collect();
+        for window in dead {
+            self.space.unmap_elem(&window);
+        }
+        self.prune_closed_windows();
+        self.needs_redraw = true;
     }
 }

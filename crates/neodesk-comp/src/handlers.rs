@@ -862,9 +862,10 @@ impl SelectionHandler for NeoDeskComp {
     type SelectionUserData = ();
 
     fn new_selection(&mut self, ty: SelectionTarget, source: Option<SelectionSource>, _seat: Seat<Self>) {
+        let types = source.map(|source| source.mime_types());
+        self.x11.remember_offer(ty, types.clone());
         if let Some(xwm) = self.xwm.as_mut() {
-            let mimes = source.map(|src| src.mime_types());
-            let _ = xwm.new_selection(ty, mimes);
+            let _ = xwm.new_selection(ty, types);
         }
     }
 

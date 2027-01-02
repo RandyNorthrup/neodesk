@@ -84,26 +84,17 @@ fn wait_for_socket(path: &Path, timeout: Duration) -> bool {
     false
 }
 
+/// Connect to the X11 display of the compositor, as an X11 app does. Its lock file names the compositor.
 fn connect_x11(comp_pid: u32) -> Result<(RustConnection, usize), Box<dyn Error>> {
+    let owner = |number: &u32| std::fs::read_to_string(format!("/tmp/.X{number}-lock")).unwrap_or_default();
     let deadline = Instant::now() + Duration::from_secs(20);
     while Instant::now() < deadline {
-        for entry in std::fs::read_dir("/proc")?.flatten() {
-            let stat = std::fs::read_to_string(entry.path().join("stat")).unwrap_or_default();
-            let parent =
-                stat.rsplit_once(')').and_then(|(_, rest)| rest.split_whitespace().nth(1)?.parse::<u32>().ok());
-            if parent != Some(comp_pid) {
-                continue;
-            }
-            let cmdline = std::fs::read_to_string(entry.path().join("cmdline")).unwrap_or_default();
-            if let Some(display) = cmdline.split('\0').find(|arg| arg.starts_with(':'))
-                && let Ok(conn) = RustConnection::connect(Some(display))
-            {
-                return Ok(conn);
-            }
+        if let Some(number) = (0..33).find(|number| owner(number).trim() == comp_pid.to_string()) {
+            return Ok(RustConnection::connect(Some(&format!(":{number}")))?);
         }
-        thread::sleep(Duration::from_millis(50));
+        thread::sleep(Duration::from_millis(20));
     }
-    Err("neodesk-comp did not start an Xwayland server".into())
+    Err("the session has no DISPLAY".into())
 }
 
 mod mock_watcher {
