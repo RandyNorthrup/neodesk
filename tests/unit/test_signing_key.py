@@ -8,7 +8,13 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
+from collections.abc import Iterator
 from pathlib import Path
+
+import pytest
+
+from tests.sandbox import SOCKET_ROOT
 
 ROOT = Path(__file__).resolve().parents[2]
 KEYRING_DIR = ROOT / "packaging" / "repo" / "neodesk-keyring"
@@ -57,6 +63,17 @@ def _gpg(home: Path, *args: str, stdin_text: str | None = None) -> str:
     )
 
 
+@pytest.fixture
+def gpg_homes() -> Iterator[Path]:
+    """Give a folder for gpg's homes whose path is short.
+
+    Without ``/run/user/<uid>`` (a container, CI) gpg-agent makes its socket in gpg's home, and a socket's path is
+    limited to 107 characters. Under ``tmp_path`` it has 110, so the agent didn't start.
+    """
+    with tempfile.TemporaryDirectory(prefix="nd-gpg-", dir=SOCKET_ROOT) as folder:
+        yield Path(folder)
+
+
 def _kill_gpg_daemons(home: Path) -> None:
     subprocess.run(  # noqa: S603
         [GPGCONF, "--homedir", str(home), "--kill", "all"],
@@ -99,10 +116,10 @@ def test_signing_key_pkgbuild_sha256_matches_exported_key() -> None:
     assert match.group(1) == digest
 
 
-def test_existing_keyring_upgrade_stays_trusted_after_faked_trustdb_check(tmp_path: Path) -> None:
+def test_existing_keyring_upgrade_stays_trusted_after_faked_trustdb_check(tmp_path: Path, gpg_homes: Path) -> None:
     """Upgrading a key whose old UID is revoked keeps trust after a future trustdb check only when re-lsigned."""
-    signer = tmp_path / "signer"
-    pacman_gnupg = tmp_path / "pacman-gnupg"
+    signer = gpg_homes / "signer"
+    pacman_gnupg = gpg_homes / "pacman"
     for directory in (signer, pacman_gnupg):
         directory.mkdir(mode=0o700)
 
