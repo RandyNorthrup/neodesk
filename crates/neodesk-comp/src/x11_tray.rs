@@ -27,13 +27,14 @@ use x11rb::connection::Connection as _;
 use x11rb::protocol::Event;
 use x11rb::protocol::composite::{ConnectionExt as _, Redirect};
 use x11rb::protocol::damage::{ConnectionExt as _, Damage, ReportLevel};
-use x11rb::protocol::shape;
+use x11rb::protocol::shape::{self, ConnectionExt as _};
 use x11rb::protocol::xfixes::{ConnectionExt as _, Region};
 use x11rb::protocol::xproto::{
     Atom, AtomEnum, BUTTON_PRESS_EVENT, BUTTON_RELEASE_EVENT, ButtonPressEvent, ButtonReleaseEvent,
     ChangeWindowAttributesAux, ClientMessageEvent, Colormap, ColormapAlloc, ConfigureWindowAux, ConnectionExt as _,
     CreateWindowAux, ENTER_NOTIFY_EVENT, EnterNotifyEvent, EventMask, ImageFormat, KeyButMask, MOTION_NOTIFY_EVENT,
-    NotifyDetail, NotifyMode, PropMode, Screen, SetMode, StackMode, VisualClass, Visualid, Window, WindowClass,
+    NotifyDetail, NotifyMode, PropMode, Rectangle, Screen, SetMode, StackMode, VisualClass, Visualid, Window,
+    WindowClass,
 };
 use x11rb::protocol::xtest::ConnectionExt as _;
 use x11rb::rust_connection::RustConnection;
@@ -666,8 +667,18 @@ impl X11Worker {
             .and_then(|c| c.reply().ok())
             .map_or((self.screen_width, self.screen_height), |g| (g.width, g.height));
         let areas = self.work_areas.lock().map_or_default(|g| g.clone());
-        let (root_x, root_y, container_x, container_y) =
-            scale_click_point(logical_x, logical_y, scale, icon.width, icon.height, screen_w, screen_h, &areas);
+        let hit_rects = read_client_hit_rects(&self.conn, client_win);
+        let (root_x, root_y, container_x, container_y) = scale_click_point(
+            logical_x,
+            logical_y,
+            scale,
+            icon.width,
+            icon.height,
+            screen_w,
+            screen_h,
+            &areas,
+            &hit_rects,
+        );
         // Place and temporarily make the redirected container input-hittable at the edge of the usable
         // work area so toolkits (GTK 3 XI2, Java AWT, Qt, Wine) receive real pointer/button events and
         // open popup menus flush outside the bar rather than behind it.
@@ -699,63 +710,75 @@ impl X11Worker {
                 .is_some();
 
         if !xtest_ok {
-            let event_x = root_x.saturating_sub(container_x);
-            let event_y = root_y.saturating_sub(container_y);
-            let enter = EnterNotifyEvent {
-                response_type: ENTER_NOTIFY_EVENT,
-                detail: NotifyDetail::NONLINEAR,
-                sequence: 0,
-                time: CURRENT_TIME,
-                root: self.root,
-                event: client_win,
-                child: NONE,
-                root_x,
-                root_y,
-                event_x,
-                event_y,
-                state: KeyButMask::default(),
-                mode: NotifyMode::NORMAL,
-                same_screen_focus: 1,
-            };
-            let _ = self.conn.send_event(false, client_win, EventMask::NO_EVENT, enter);
-            let press = ButtonPressEvent {
-                response_type: BUTTON_PRESS_EVENT,
-                detail: button,
-                sequence: 0,
-                time: CURRENT_TIME,
-                root: self.root,
-                event: client_win,
-                child: NONE,
-                root_x,
-                root_y,
-                event_x,
-                event_y,
-                state: KeyButMask::default(),
-                same_screen: true,
-            };
-            let _ = self.conn.send_event(false, client_win, EventMask::NO_EVENT, press);
-            let release = ButtonReleaseEvent {
-                response_type: BUTTON_RELEASE_EVENT,
-                detail: button,
-                sequence: 0,
-                time: CURRENT_TIME,
-                root: self.root,
-                event: client_win,
-                child: NONE,
-                root_x,
-                root_y,
-                event_x,
-                event_y,
-                state: button_mask_for(button),
-                same_screen: true,
-            };
-            let _ = self.conn.send_event(false, client_win, EventMask::NO_EVENT, release);
+            self.send_fallback_click(client_win, button, root_x, root_y, container_x, container_y);
         }
 
         // Restore click-through immediately after the click has been processed by the X server.
         let _ = self.conn.xfixes_set_window_shape_region(icon.container, shape::SK::INPUT, 0, 0, self.empty_region);
         let _ = self.conn.configure_window(icon.container, &ConfigureWindowAux::new().stack_mode(StackMode::BELOW));
         let _ = self.conn.flush();
+    }
+
+    fn send_fallback_click(
+        &self,
+        client_win: Window,
+        button: u8,
+        root_x: i16,
+        root_y: i16,
+        container_x: i16,
+        container_y: i16,
+    ) {
+        let event_x = root_x.saturating_sub(container_x);
+        let event_y = root_y.saturating_sub(container_y);
+        let enter = EnterNotifyEvent {
+            response_type: ENTER_NOTIFY_EVENT,
+            detail: NotifyDetail::NONLINEAR,
+            sequence: 0,
+            time: CURRENT_TIME,
+            root: self.root,
+            event: client_win,
+            child: NONE,
+            root_x,
+            root_y,
+            event_x,
+            event_y,
+            state: KeyButMask::default(),
+            mode: NotifyMode::NORMAL,
+            same_screen_focus: 1,
+        };
+        let _ = self.conn.send_event(false, client_win, EventMask::NO_EVENT, enter);
+        let press = ButtonPressEvent {
+            response_type: BUTTON_PRESS_EVENT,
+            detail: button,
+            sequence: 0,
+            time: CURRENT_TIME,
+            root: self.root,
+            event: client_win,
+            child: NONE,
+            root_x,
+            root_y,
+            event_x,
+            event_y,
+            state: KeyButMask::default(),
+            same_screen: true,
+        };
+        let _ = self.conn.send_event(false, client_win, EventMask::NO_EVENT, press);
+        let release = ButtonReleaseEvent {
+            response_type: BUTTON_RELEASE_EVENT,
+            detail: button,
+            sequence: 0,
+            time: CURRENT_TIME,
+            root: self.root,
+            event: client_win,
+            child: NONE,
+            root_x,
+            root_y,
+            event_x,
+            event_y,
+            state: button_mask_for(button),
+            same_screen: true,
+        };
+        let _ = self.conn.send_event(false, client_win, EventMask::NO_EVENT, release);
     }
 
     fn deliver_scroll(&self, client_win: Window, delta: i32, vertical: bool) {
@@ -1078,6 +1101,104 @@ fn decode_net_wm_icon(words: &[u32]) -> Option<SniPixmap> {
     Some((i32::try_from(w).ok()?, i32::try_from(h).ok()?, bytes))
 }
 
+fn intersect_rect_lists(a: &[Rectangle], b: &[Rectangle]) -> Vec<Rectangle> {
+    let mut out = Vec::new();
+    for ra in a {
+        let ax0 = i32::from(ra.x);
+        let ay0 = i32::from(ra.y);
+        let ax1 = ax0 + i32::from(ra.width);
+        let ay1 = ay0 + i32::from(ra.height);
+        for rb in b {
+            let x0 = ax0.max(i32::from(rb.x));
+            let y0 = ay0.max(i32::from(rb.y));
+            let x1 = ax1.min(i32::from(rb.x) + i32::from(rb.width));
+            let y1 = ay1.min(i32::from(rb.y) + i32::from(rb.height));
+            if x1 > x0 && y1 > y0 {
+                out.push(Rectangle {
+                    x: i16::try_from(x0).unwrap_or(0),
+                    y: i16::try_from(y0).unwrap_or(0),
+                    width: u16::try_from(x1 - x0).unwrap_or(0),
+                    height: u16::try_from(y1 - y0).unwrap_or(0),
+                });
+            }
+        }
+    }
+    out
+}
+
+/// Read the effective X11 hit-test rectangles of `client_win` (`ShapeBounding` intersected with
+/// `ShapeInput` per the X11 Shape extension).
+fn read_client_hit_rects(conn: &RustConnection, client_win: Window) -> Vec<Rectangle> {
+    let bounding = conn
+        .shape_get_rectangles(client_win, shape::SK::BOUNDING)
+        .ok()
+        .and_then(|c| c.reply().ok())
+        .map_or_default(|r| r.rectangles);
+    let input = conn
+        .shape_get_rectangles(client_win, shape::SK::INPUT)
+        .ok()
+        .and_then(|c| c.reply().ok())
+        .map_or_default(|r| r.rectangles);
+    match (bounding.is_empty(), input.is_empty()) {
+        (false, false) => intersect_rect_lists(&bounding, &input),
+        (false, true) => bounding,
+        (true, false) => input,
+        (true, true) => Vec::new(),
+    }
+}
+
+/// Pick a guaranteed hit-testable client-local point `(hit_x, hit_y)` inside `client_win`'s `XShape`
+/// rectangles (clamped to `[0, icon_w) x [0, icon_h)`).
+///
+/// Wine shapes each X11 tray icon window to its drawn non-transparent pixels (`ShapeBounding`),
+/// so an icon with transparent margins or a hollow middle (such as a ring, triangle, or letter) can
+/// have no hit-testable pixel on the container's outer row or center column.
+#[must_use]
+fn pick_hit_point(icon_w: u16, icon_h: u16, from_above: bool, from_below: bool, hit_rects: &[Rectangle]) -> (i32, i32) {
+    let max_x = i32::from(icon_w).saturating_sub(1).max(0);
+    let max_y = i32::from(icon_h).saturating_sub(1).max(0);
+    let fallback = (
+        i32::from(icon_w) / 2,
+        if from_above {
+            max_y
+        } else if from_below {
+            0
+        } else {
+            i32::from(icon_h) / 2
+        },
+    );
+    let mut best: Option<(i32, i32, i32)> = None;
+    let center_x = i32::from(icon_w) / 2;
+    let center_y = i32::from(icon_h) / 2;
+    for rect in hit_rects {
+        let x0 = i32::from(rect.x).max(0);
+        let y0 = i32::from(rect.y).max(0);
+        let x1 = (i32::from(rect.x) + i32::from(rect.width) - 1).min(max_x);
+        let y1 = (i32::from(rect.y) + i32::from(rect.height) - 1).min(max_y);
+        if x1 < x0 || y1 < y0 {
+            continue;
+        }
+        let hx = i32::midpoint(x0, x1);
+        let (hy, score) = if from_above {
+            (y1, y1 * 1024 - (hx - center_x).abs())
+        } else if from_below {
+            (y0, (max_y - y0) * 1024 - (hx - center_x).abs())
+        } else {
+            let cy = center_y.clamp(y0, y1);
+            let cx = center_x.clamp(x0, x1);
+            let cand_score = -((cx - center_x).abs() + (cy - center_y).abs());
+            if best.is_none_or(|(s, _, _)| cand_score > s) {
+                best = Some((cand_score, cx, cy));
+            }
+            continue;
+        };
+        if best.is_none_or(|(s, _, _)| score > s) {
+            best = Some((score, hx, hy));
+        }
+    }
+    best.map_or(fallback, |(_, hx, hy)| (hx, hy))
+}
+
 fn pick_work_area(logical_x: i32, logical_y: i32, work_areas: &[OutputWorkArea]) -> Option<OutputWorkArea> {
     work_areas
         .iter()
@@ -1098,10 +1219,10 @@ fn pick_work_area(logical_x: i32, logical_y: i32, work_areas: &[OutputWorkArea])
 /// clamped container placement `(root_x, root_y, container_x, container_y)`.
 ///
 /// When `work_areas` excludes a top or bottom bar, the pointer target is clamped to the first pixel
-/// row inside the usable work area and the hidden icon container is anchored so its outer edge
-/// touches that row: pointer-anchored menus (Java AWT, Wine) start flush against the bar and
-/// icon-bottom-anchored menus (GTK 3) start one pixel beyond it, while `(root_x, root_y)` stays
-/// inside the container bounds so `XTest` hits the embedded client icon.
+/// row inside the usable work area and the hidden icon container is aligned so a guaranteed
+/// `XShape`-hittable pixel of the client window sits directly under `(root_x, root_y)`: pointer-anchored
+/// menus (Java AWT, Wine) start flush against the bar and icon-bottom-anchored menus (GTK 3) start
+/// cleanly below it, even for shaped icons with transparent margins or hollow centers.
 #[must_use]
 #[allow(clippy::too_many_arguments)] // pure geometry helper tested directly in unit tests
 fn scale_click_point(
@@ -1113,6 +1234,7 @@ fn scale_click_point(
     screen_w: u16,
     screen_h: u16,
     work_areas: &[OutputWorkArea],
+    hit_rects: &[Rectangle],
 ) -> (i16, i16, i16, i16) {
     let scale_i = i32::try_from(scale.clamp(1, 4)).unwrap_or(1);
     let root_max_x = i32::from(screen_w).saturating_sub(1).max(0);
@@ -1122,7 +1244,8 @@ fn scale_click_point(
     let scaled_x = logical_x.saturating_mul(scale_i);
     let scaled_y = logical_y.saturating_mul(scale_i);
 
-    let (rx, ry, from_above, from_below) = if let Some(area) = pick_work_area(logical_x, logical_y, work_areas)
+    let (target_x, target_y, from_above, from_below) = if let Some(area) =
+        pick_work_area(logical_x, logical_y, work_areas)
         && area.usable.2 > 0
         && area.usable.3 > 0
     {
@@ -1138,14 +1261,11 @@ fn scale_click_point(
         (scaled_x.clamp(0, root_max_x), scaled_y.clamp(0, root_max_y), false, false)
     };
 
-    let cx = (rx - i32::from(icon_w) / 2).clamp(0, box_max_x);
-    let cy = if from_above {
-        (ry + 1 - i32::from(icon_h)).clamp(0, box_max_y)
-    } else if from_below {
-        ry.clamp(0, box_max_y)
-    } else {
-        (ry - i32::from(icon_h) / 2).clamp(0, box_max_y)
-    };
+    let (hit_x, hit_y) = pick_hit_point(icon_w, icon_h, from_above, from_below, hit_rects);
+    let cx = (target_x - hit_x).clamp(0, box_max_x);
+    let cy = (target_y - hit_y).clamp(0, box_max_y);
+    let rx = (cx + hit_x).clamp(0, root_max_x);
+    let ry = (cy + hit_y).clamp(0, root_max_y);
     (
         i16::try_from(rx).unwrap_or(0),
         i16::try_from(ry).unwrap_or(0),
@@ -1519,19 +1639,44 @@ mod tests {
         assert_eq!(embed_size_from_hints(1, 1, Some((22, 22)), 1), (22, 22));
         assert_eq!(embed_size_from_hints(200, 200, None, 1), (24, 24));
 
-        assert_eq!(scale_click_point(500, 14, 1, 24, 24, 1280, 800, &[]), (500, 14, 488, 2));
-        assert_eq!(scale_click_point(500, 14, 2, 48, 48, 2560, 1600, &[]), (1000, 28, 976, 4));
-        assert_eq!(scale_click_point(0, 0, 1, 24, 24, 1280, 800, &[]), (0, 0, 0, 0));
+        assert_eq!(scale_click_point(500, 14, 1, 24, 24, 1280, 800, &[], &[]), (500, 14, 488, 2));
+        assert_eq!(scale_click_point(500, 14, 2, 48, 48, 2560, 1600, &[], &[]), (1000, 28, 976, 4));
+        assert_eq!(scale_click_point(0, 0, 1, 24, 24, 1280, 800, &[], &[]), (12, 12, 0, 0));
 
         // Top bar (32 px): click inside bar clamps to first usable row (y=32) and anchors container bottom there.
         let top_bar = [OutputWorkArea { output: (0, 0, 1920, 1080), usable: (0, 32, 1920, 1048) }];
-        assert_eq!(scale_click_point(1600, 14, 1, 24, 24, 1920, 1080, &top_bar), (1600, 32, 1588, 9));
+        assert_eq!(scale_click_point(1600, 14, 1, 24, 24, 1920, 1080, &top_bar, &[]), (1600, 32, 1588, 9));
         // Top bar at 2x HiDPI: logical y=32 -> physical y=64, 48x48 container bottom row is 64 (y=17..65).
-        assert_eq!(scale_click_point(1600, 14, 2, 48, 48, 3840, 2160, &top_bar), (3200, 64, 3176, 17));
+        assert_eq!(scale_click_point(1600, 14, 2, 48, 48, 3840, 2160, &top_bar, &[]), (3200, 64, 3176, 17));
+
+        // Shaped Wine icon (20x20 window with 16x16 drawn shape at y=2..18): aligns lowest drawn row (y=17) with root_y=32.
+        let wine_shape = [Rectangle { x: 2, y: 2, width: 16, height: 16 }];
+        assert_eq!(scale_click_point(1600, 14, 1, 20, 20, 1920, 1080, &top_bar, &wine_shape), (1600, 32, 1591, 15));
+
+        // Hollow 'n'-shaped icon (two separate feet on lowest row y=16 with a gap at the middle column x=10):
+        // click aligns one of the feet directly under (1600, 32), never missing into the center hole.
+        let hollow_shape =
+            [Rectangle { x: 3, y: 14, width: 3, height: 3 }, Rectangle { x: 14, y: 14, width: 3, height: 3 }];
+        let (rx, ry, cx, cy) = scale_click_point(1600, 14, 1, 20, 20, 1920, 1080, &top_bar, &hollow_shape);
+        assert_eq!((rx, ry), (1600, 32));
+        let (lx, ly) = (rx - cx, ry - cy);
+        assert!(
+            hollow_shape.iter().any(|r| {
+                lx >= r.x
+                    && lx < r.x + i16::try_from(r.width).unwrap()
+                    && ly >= r.y
+                    && ly < r.y + i16::try_from(r.height).unwrap()
+            }),
+            "click local point ({lx}, {ly}) missed hollow icon shape"
+        );
 
         // Bottom bar (32 px): click inside bottom bar clamps to last usable row (y=1047) and anchors container top there.
         let bottom_bar = [OutputWorkArea { output: (0, 0, 1920, 1080), usable: (0, 0, 1920, 1048) }];
-        assert_eq!(scale_click_point(1600, 1064, 1, 24, 24, 1920, 1080, &bottom_bar), (1600, 1047, 1588, 1047));
+        assert_eq!(scale_click_point(1600, 1064, 1, 24, 24, 1920, 1080, &bottom_bar, &[]), (1600, 1047, 1588, 1047));
+        assert_eq!(
+            scale_click_point(1600, 1064, 1, 20, 20, 1920, 1080, &bottom_bar, &wine_shape),
+            (1600, 1047, 1591, 1045)
+        );
     }
 
     #[test]

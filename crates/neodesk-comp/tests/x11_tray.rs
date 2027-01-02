@@ -28,9 +28,10 @@ use wayland_client::{Connection as WlConnection, Dispatch, QueueHandle, delegate
 use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_layer_surface_v1};
 use x11rb::connection::Connection as _;
 use x11rb::protocol::Event as X11Event;
+use x11rb::protocol::shape::{self, ConnectionExt as _};
 use x11rb::protocol::xproto::{
-    AtomEnum, ChangeGCAux, ClientMessageEvent, ConnectionExt as _, CreateGCAux, CreateWindowAux, EventMask, PropMode,
-    Rectangle as X11Rect, WindowClass,
+    AtomEnum, ChangeGCAux, ClientMessageEvent, ClipOrdering, ConnectionExt as _, CreateGCAux, CreateWindowAux,
+    EventMask, PropMode, Rectangle as X11Rect, WindowClass,
 };
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
@@ -379,6 +380,22 @@ fn x11_tray_docks_publishes_clicks_repaints_reregisters_and_cleans_up() -> TestR
     x11.change_property8(PropMode::REPLACE, icon_win, net_wm_name, utf8_string, b"Classic Tray App")?;
     x11.change_property8(PropMode::REPLACE, icon_win, AtomEnum::WM_CLASS, AtomEnum::STRING, b"classic\0Classic\0")?;
     x11.change_property32(PropMode::REPLACE, icon_win, xembed_info_atom, xembed_info_atom, &[0, 1])?;
+    // Apply a hollow non-rectangular XShape bounding region (two feet with a center gap and
+    // transparent top/bottom margins, like Wine's shaped tray icons) so clicks on unshaped edges
+    // or the empty center column would fall through instead of hitting the window.
+    x11.shape_rectangles(
+        shape::SO::SET,
+        shape::SK::BOUNDING,
+        ClipOrdering::UNSORTED,
+        icon_win,
+        0,
+        0,
+        &[
+            X11Rect { x: 3, y: 4, width: 18, height: 10 },
+            X11Rect { x: 3, y: 14, width: 4, height: 4 },
+            X11Rect { x: 17, y: 14, width: 4, height: 4 },
+        ],
+    )?;
 
     let dock_msg =
         ClientMessageEvent::new(32, tray_owner, opcode_atom, [CURRENT_TIME, SYSTEM_TRAY_REQUEST_DOCK, icon_win, 0, 0]);
