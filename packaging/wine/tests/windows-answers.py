@@ -53,6 +53,7 @@ LIBRARIES = {
     "two-sizes": ["-lgdi32"],
     "link-control": ["-lgdi32"],
     "free-library": [],
+    "caption-buttons": ["-lgdi32"],
 }
 # Programs that bring libraries of their own: the name of each one, and the one that it is linked to.
 # They come from the same source as the program.
@@ -874,6 +875,25 @@ two libraries use it
 a library frees it when it goes
   load keeper: 1, loaded: used keeper
   free keeper: 1, loaded:
+""",
+    "caption-buttons": """a main window
+  active: 1
+    minimize: the bar's color, a sign
+    maximize: the bar's color, a sign
+    close: the bar's color, a sign
+  inactive: 1
+    minimize: the bar's color, a sign
+    maximize: the bar's color, a sign
+    close: the bar's color, a sign
+a dialog
+  active: 1
+    minimize: none
+    maximize: none
+    close: the bar's color, a sign
+  inactive: 1
+    minimize: none
+    maximize: none
+    close: the bar's color, a sign
 """,
 }
 # Windows 11 itself empties the folder that a link leads to here. NeoDesk keeps the files.
