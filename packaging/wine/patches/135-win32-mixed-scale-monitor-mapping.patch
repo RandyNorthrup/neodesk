@@ -1,3 +1,14 @@
+
+From: Randy Northrup <randy.northrup@gmail.com>
+Date: Thu, 31 Dec 2026 13:29:18 -0800
+Subject: [PATCH] win32u, server: Place windows on monitors with different
+ scales as Windows does.
+
+With one monitor at 100 % and another at 150 %, programs that know nothing about
+scaling saw both on top of each other, and their windows and menus opened on the
+wrong one. Places and sizes are mapped as on Windows 11 now, measured there with
+five pairs of scales.
+
 diff --git a/dlls/win32u/d3dkmt.c b/dlls/win32u/d3dkmt.c
 index 62d1018..cf48acc 100644
 --- a/dlls/win32u/d3dkmt.c
