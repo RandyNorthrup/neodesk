@@ -815,14 +815,16 @@ pub(crate) fn panel_for_the_keyboard(state: &NeoDeskComp, opened: Option<&WlSurf
     })
 }
 
-/// The panel in front of all others on every screen that are shown and that `is_meant` is true for.
+/// The panel in front of all others on every screen that the user sees and that `is_meant` is true for. One that a
+/// fullscreen window covers is not seen.
 fn front_panel(state: &NeoDeskComp, is_meant: impl Fn(&WlSurface, KeyboardInteractivity) -> bool) -> Option<WlSurface> {
     let is_shown = |surface: &WlSurface| {
         smithay::backend::renderer::utils::with_renderer_surface_state(surface, |s| s.buffer().is_some())
             .unwrap_or(false)
     };
     [Layer::Overlay, Layer::Top].into_iter().find_map(|target| {
-        let front_of_each_output = state.outputs.iter().filter_map(|output| {
+        let in_front_of_windows = |output: &&Output| layers_around_windows_on(state, output).0.contains(&target);
+        let front_of_each_output = state.outputs.iter().filter(in_front_of_windows).filter_map(|output| {
             let map = layer_map_for_output(output);
             let layers = ordered_layers_front_to_back(&map, target);
             let panel = layers.into_iter().find(|layer| {

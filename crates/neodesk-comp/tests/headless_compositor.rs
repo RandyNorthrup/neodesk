@@ -3936,6 +3936,21 @@ impl MenuApp {
         Ok((surface, layer))
     }
 
+    /// Move a panel to `layer` and let it ask for the keyboard with `keys`.
+    fn ask_for_keys(
+        &mut self,
+        (surface, panel): &Panel,
+        layer: zwlr_layer_shell_v1::Layer,
+        keys: zwlr_layer_surface_v1::KeyboardInteractivity,
+    ) -> TestResult {
+        panel.set_layer(layer);
+        panel.set_keyboard_interactivity(keys);
+        surface.commit();
+        self.queue.roundtrip(&mut self.state)?;
+        self.queue.roundtrip(&mut self.state)?;
+        Ok(())
+    }
+
     fn click(&mut self, (x, y): (i32, i32)) -> TestResult {
         self.pointer.motion_absolute(10, u32::try_from(x)?, u32::try_from(y)?, 1280, 800);
         self.pointer.frame();
@@ -4508,25 +4523,17 @@ fn the_panel_that_opens_last_is_in_front_and_has_the_keyboard() -> TestResult {
         let at = usize::try_from((ON_DOCK.1 * i32::try_from(shot.width)? + ON_DOCK.0) * 4)?;
         Ok([shot.pixels[at], shot.pixels[at + 1], shot.pixels[at + 2], shot.pixels[at + 3]])
     };
-    let ask = |app: &mut MenuApp, (surface, panel): &Panel, layer, keys| -> TestResult {
-        panel.set_layer(layer);
-        panel.set_keyboard_interactivity(keys);
-        surface.commit();
-        app.queue.roundtrip(&mut app.state)?;
-        app.queue.roundtrip(&mut app.state)?;
-        Ok(())
-    };
     let (top, overlay) = (zwlr_layer_shell_v1::Layer::Top, zwlr_layer_shell_v1::Layer::Overlay);
     let (small, large) = (((400, 100), 0), ((1280, 800), -1));
     let docks = [0, 1].map(|monitor| app.panel_on(Some(monitor), (top, "dock"), Anchor::Bottom, small, DOCK));
     let [dock, other_dock] = docks;
     let (dock, other_dock) = (dock?, other_dock?);
     let settings = app.panel_on(Some(0), (overlay, "neodesk-settings"), Anchor::empty(), large, SETTINGS)?;
-    ask(&mut app, &settings, overlay, Keys::Exclusive)?;
+    app.ask_for_keys(&settings, overlay, Keys::Exclusive)?;
     assert_eq!(app.state.keyboard_focus, Some(settings.0.id()));
     assert_eq!(color_of_dock()?, SETTINGS, "Settings covers the resting dock");
 
-    ask(&mut app, &dock, overlay, Keys::OnDemand)?;
+    app.ask_for_keys(&dock, overlay, Keys::OnDemand)?;
     assert_eq!(app.state.keyboard_focus, Some(dock.0.id()), "the open dock has the keyboard");
     assert_eq!(color_of_dock()?, DOCK, "and is in front");
     app.click(ON_DOCK)?;
@@ -4536,20 +4543,20 @@ fn the_panel_that_opens_last_is_in_front_and_has_the_keyboard() -> TestResult {
     assert_eq!(app.state.keyboard_focus, Some(dock.0.id()), "a picture of Settings doesn't take the keyboard back");
     assert_eq!(color_of_dock()?, DOCK, "or bring Settings to the front");
 
-    ask(&mut app, &dock, top, Keys::None)?;
+    app.ask_for_keys(&dock, top, Keys::None)?;
     assert_eq!(app.state.keyboard_focus, Some(settings.0.id()), "the dock is closed");
     assert_eq!(color_of_dock()?, SETTINGS);
-    ask(&mut app, &dock, overlay, Keys::Exclusive)?;
+    app.ask_for_keys(&dock, overlay, Keys::Exclusive)?;
     assert_eq!(app.state.keyboard_focus, Some(dock.0.id()), "all applications, which has the keyboard to itself");
-    ask(&mut app, &other_dock, overlay, Keys::Exclusive)?;
+    app.ask_for_keys(&other_dock, overlay, Keys::Exclusive)?;
     assert_eq!(app.state.keyboard_focus, Some(other_dock.0.id()), "the one on the other monitor was opened last");
-    ask(&mut app, &other_dock, top, Keys::None)?;
+    app.ask_for_keys(&other_dock, top, Keys::None)?;
 
     let prompt = app.panel_on(Some(0), (overlay, "neodesk-polkit"), Anchor::Bottom, small, SETTINGS)?;
-    ask(&mut app, &prompt, overlay, Keys::Exclusive)?;
+    app.ask_for_keys(&prompt, overlay, Keys::Exclusive)?;
     assert_eq!(app.state.keyboard_focus, Some(prompt.0.id()));
-    ask(&mut app, &dock, top, Keys::None)?;
-    ask(&mut app, &dock, overlay, Keys::OnDemand)?;
+    app.ask_for_keys(&dock, top, Keys::None)?;
+    app.ask_for_keys(&dock, overlay, Keys::OnDemand)?;
     assert_eq!(app.state.keyboard_focus, Some(prompt.0.id()), "nothing takes the keyboard from the password prompt");
     assert_eq!(color_of_dock()?, SETTINGS, "or opens in front of it");
     prompt.1.destroy();
@@ -4557,6 +4564,59 @@ fn the_panel_that_opens_last_is_in_front_and_has_the_keyboard() -> TestResult {
     app.queue.roundtrip(&mut app.state)?;
     app.queue.roundtrip(&mut app.state)?;
     assert_eq!(app.state.keyboard_focus, Some(dock.0.id()), "the dock waited for it behind the prompt");
+
+    NeoDeskComp::new(&control).exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}
+
+#[test]
+fn a_panel_under_a_fullscreen_window_does_not_take_its_keyboard() -> TestResult {
+    use zwlr_layer_surface_v1::{Anchor, KeyboardInteractivity as Keys};
+
+    const VIDEO: [u8; 4] = [90, 90, 90, 255];
+    const PANEL: [u8; 4] = [255, 255, 255, 255];
+    let tmp = tempfile::tempdir()?;
+    let runtime = tmp.path().join("run");
+    let name = "wayland-neodesk-covered-panel";
+    let (mut guard, control, _) = spawn_headless_with(
+        &runtime,
+        &tmp.path().join("config"),
+        &tmp.path().join("state"),
+        name,
+        "1",
+        &["--output", "1280x800@1"],
+    )?;
+    let mut app = MenuApp::open(&runtime.join(name), "Video", (600, 700), VIDEO)?;
+    let keyboard = app.state.seat.as_ref().ok_or("no wl_seat")?.get_keyboard(&app.queue.handle(), ());
+    app.state.keyboard = Some(keyboard);
+    let (top, overlay) = (zwlr_layer_shell_v1::Layer::Top, zwlr_layer_shell_v1::Layer::Overlay);
+    let small = ((400, 100), 0);
+    let dock = app.panel_on(Some(0), (top, "dock"), Anchor::Bottom, small, PANEL)?;
+    let surface = app.surface.clone();
+    app.toplevel.set_fullscreen(None);
+    app.show(&surface, (1280, 800), VIDEO)?;
+    app.queue.roundtrip(&mut app.state)?;
+    assert_eq!(app.state.keyboard_focus, Some(surface.id()));
+
+    for keys in [Keys::OnDemand, Keys::None, Keys::Exclusive, Keys::None, Keys::OnDemand] {
+        app.ask_for_keys(&dock, top, keys)?;
+        assert_eq!(app.state.keyboard_focus, Some(surface.id()), "nobody sees the dock that asks with {keys:?}");
+    }
+    app.toplevel.unset_fullscreen();
+    app.show(&surface, (600, 700), VIDEO)?;
+    let launcher = app.panel_on(Some(0), (overlay, "launcher"), Anchor::empty(), small, PANEL)?;
+    app.ask_for_keys(&launcher, overlay, Keys::Exclusive)?;
+    assert_eq!(app.state.keyboard_focus, Some(launcher.0.id()));
+    launcher.1.destroy();
+    launcher.0.destroy();
+    app.queue.roundtrip(&mut app.state)?;
+    app.queue.roundtrip(&mut app.state)?;
+    assert_eq!(app.state.keyboard_focus, Some(surface.id()), "the dock has not waited for the keyboard since then");
+
+    app.ask_for_keys(&dock, top, Keys::None)?;
+    app.ask_for_keys(&dock, top, Keys::OnDemand)?;
+    assert_eq!(app.state.keyboard_focus, Some(dock.0.id()), "the dock is seen again");
 
     NeoDeskComp::new(&control).exit_session()?;
     assert!(guard.child.wait()?.success());

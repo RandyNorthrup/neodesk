@@ -345,7 +345,7 @@ impl CompositorHandler for NeoDeskComp {
             // it without a click inside. A picture of a panel behind the one with the keyboard never takes it away.
             let opened = if release_layer_focus { opened_panel.or(self.waiting_panel.take()) } else { opened_panel };
             let front = crate::backend::panel_for_the_keyboard(self, opened.as_ref());
-            if opened.is_some() && front != opened {
+            if front.is_some() && opened.is_some() && front != opened {
                 self.waiting_panel = opened;
             }
             if let Some(layer_surface) = front {
