@@ -257,6 +257,19 @@ pub const fn conflicting_driver_packages(branch: NvidiaDriverBranch) -> &'static
     }
 }
 
+/// Every package in `installed` that belongs to one of NVIDIA's own drivers, for a PC that has no card for them.
+///
+/// Such a driver isn't idle there. The Vulkan and EGL loaders open it at the start of every program, and it looks for its
+/// card and connects to the X server. Each app opens about 160 ms later for it (#525).
+#[must_use]
+pub fn installed_driver_packages(installed: &BTreeSet<String>) -> Vec<&'static str> {
+    let mut all = BTreeSet::from_iter(conflicting_driver_packages(NvidiaDriverBranch::NouveauFallback).iter().copied());
+    all.extend(driver_packages(NvidiaDriverBranch::OpenModern, true));
+    all.extend(driver_packages(NvidiaDriverBranch::Legacy580, true));
+    all.retain(|package| installed.contains(*package));
+    all.into_iter().collect()
+}
+
 /// Determine which proprietary NVIDIA driver branch is currently installed from `pacman -Qq`.
 #[must_use]
 pub fn installed_branch_from_packages(installed: &BTreeSet<String>) -> Option<NvidiaDriverBranch> {
@@ -491,6 +504,16 @@ mod tests {
         assert!(conflicting_driver_packages(NvidiaDriverBranch::OpenModern).contains(&"nvidia-580xx-dkms"));
         assert!(conflicting_driver_packages(NvidiaDriverBranch::NouveauFallback).contains(&"nvidia-open-dkms"));
         assert!(conflicting_driver_packages(NvidiaDriverBranch::NouveauFallback).contains(&"nvidia-580xx-dkms"));
+
+        let mut installed: BTreeSet<String> = ["mesa", "vulkan-intel", "linux-zen"].map(str::to_owned).into();
+        assert_eq!(installed_driver_packages(&installed), [] as [&str; 0]);
+        for branch in [NvidiaDriverBranch::OpenModern, NvidiaDriverBranch::Legacy580] {
+            let driver = driver_packages(branch, true);
+            installed.extend(driver.iter().map(|package| (*package).to_owned()));
+            let found = installed_driver_packages(&installed);
+            assert!(driver.iter().all(|package| found.contains(package)), "{branch:?}: {found:?}");
+            assert!(!found.contains(&"mesa"));
+        }
 
         // Installed branch detection & satisfaction checks across kernel-module variants and hybrid iGPU flag.
         let empty = BTreeSet::new();
