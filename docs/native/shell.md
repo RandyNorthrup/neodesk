@@ -184,7 +184,11 @@ power menu).
   after start, 73.9 MB after use (100.7 before; pictures on the GPU alone: 67.0 and 77.4).
 * **The dock's click catcher** is shown once the dock's frame on the overlay layer is out, so it maps under the dock:
   shown at once, it could map above it for a moment, the pointer resting on the dock left it, and the open dock
-  closed itself after 1.2 s (in the Python dock too; fixed in both).
+  closed itself after 1.2 s (in the Python dock too; fixed in both). It is on the top layer, so a fullscreen window
+  covers it; the open dock and All applications also close when they lose the keyboard, which a click there takes.
+* **The open dock has the keyboard.** NeoDesk's compositor gives it to a layer surface that starts to ask for it
+  "on demand" when that surface was on the screen already or comes up on the overlay layer, and takes it back when the
+  surface stops asking. A surface that is there from the start and only may have the keyboard gets it with a click.
 * **GTK's warning** `gdk_frame_timings_throttling_hint: runtime check failed (self->result != GDK_FRAME_PREPARING)`
   is GTK 4.24.1's: a frame clock cycle that only delivers events still makes frame timings, which stay "preparing",
   and the next start of the clock (a surface shown) checks them. GTK fixed it in 03ca5821 ("gdk/frameclock: avoid
@@ -419,7 +423,9 @@ before and after 41 captures, which left the anonymous memory within 3.5 MB of w
 * **The orb stops when it cannot be seen** (owner, 2026-11-24: "stop when not seen"). It keeps its look and 20 frames
   a second whenever it can be seen, and draws no frame at all while its output is off (DPMS, idle blanking), the
   session is locked, or a fullscreen window covers the resting dock on its output (the open dock is on the overlay
-  layer, over it); it moves on at once when it can be seen again. What can be seen is followed from the compositor's
+  layer, over it); it moves on at once when it can be seen again. NeoDesk's compositor says itself which outputs a
+  fullscreen window covers (`panels_covered` in its `monitors` answer, read again after `panels_covered_changed`):
+  the same answer that puts the windows of the background, bottom and top layers behind that window. What can be seen is followed from the compositor's
   events, never asked again and again (`neodesk_services::compositor::sight`): each output's power from
   wlr-output-power-management's `mode` events (Hyprland's event socket says nothing of DPMS), the lock from Hyprland's
   lock notifier (hyprlock tells logind nothing: its `LockedHint` stays false), fullscreen windows from Hyprland's

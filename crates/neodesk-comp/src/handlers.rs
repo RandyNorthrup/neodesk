@@ -123,8 +123,14 @@ fn apply_pending_desync_subsurface_positions(parent: &WlSurface) -> bool {
     moved
 }
 
-/// Tracks whether a `wlr-layer-shell` surface has already presented an initial buffer.
-struct LayerSurfaceMapped(std::sync::atomic::AtomicBool);
+/// What a `wlr-layer-shell` surface was at its last commit.
+#[derive(Default)]
+struct LayerSurfaceWas {
+    /// It had a picture.
+    shown: std::sync::atomic::AtomicBool,
+    /// It had one, and asked for the keyboard.
+    asking: std::sync::atomic::AtomicBool,
+}
 
 impl CompositorHandler for NeoDeskComp {
     fn compositor_state(&mut self) -> &mut CompositorState {
@@ -253,7 +259,7 @@ impl CompositorHandler for NeoDeskComp {
         let mut layer_mapping_changed = false;
         let mut touched_layer = false;
         let mut release_layer_focus = false;
-        let mut newly_mapped_on_demand: Option<WlSurface> = None;
+        let mut opened_panel: Option<WlSurface> = None;
         let focused_id = self
             .seat
             .get_keyboard()
@@ -293,33 +299,19 @@ impl CompositorHandler for NeoDeskComp {
                 let has_buffer =
                     smithay::backend::renderer::utils::with_renderer_surface_state(&root, |s| s.buffer().is_some())
                         .unwrap_or(false);
-                let was_mapped = with_states(&root, |states| {
-                    let inserted = states
-                        .data_map
-                        .insert_if_missing_threadsafe(|| LayerSurfaceMapped(std::sync::atomic::AtomicBool::new(false)));
-                    if inserted {
-                        false
-                    } else {
-                        states
-                            .data_map
-                            .get::<LayerSurfaceMapped>()
-                            .is_some_and(|b| b.0.load(std::sync::atomic::Ordering::Relaxed))
-                    }
+                let asking = has_buffer && interactivity != KeyboardInteractivity::None;
+                let (was_shown, was_asking) = with_states(&root, |states| {
+                    let was = states.data_map.get_or_insert_threadsafe(LayerSurfaceWas::default);
+                    let order = std::sync::atomic::Ordering::Relaxed;
+                    (was.shown.swap(has_buffer, order), was.asking.swap(asking, order))
                 });
-                with_states(&root, |states| {
-                    if let Some(flag) = states.data_map.get::<LayerSurfaceMapped>() {
-                        flag.0.store(has_buffer, std::sync::atomic::Ordering::Relaxed);
-                    }
-                });
-                if was_mapped != has_buffer {
+                if was_shown != has_buffer {
                     layer_mapping_changed = true;
                 }
-                if !was_mapped
-                    && has_buffer
-                    && layer.layer() == Layer::Overlay
-                    && interactivity == KeyboardInteractivity::OnDemand
-                {
-                    newly_mapped_on_demand = Some(root.clone());
+                // A flyout opens by being shown. The dock is always shown: it opens by asking for the keyboard.
+                let opened = asking && !was_asking && (was_shown || layer.layer() == Layer::Overlay);
+                if opened && interactivity == KeyboardInteractivity::OnDemand {
+                    opened_panel = Some(root.clone());
                 }
                 if (interactivity == KeyboardInteractivity::None || !has_buffer)
                     && focused_id.as_ref().is_some_and(|id| *id == root.id())
@@ -343,9 +335,9 @@ impl CompositorHandler for NeoDeskComp {
                         SERIAL_COUNTER.next_serial(),
                     );
                 }
-            } else if let Some(layer_surface) = newly_mapped_on_demand {
-                // Give newly opened OnDemand Overlay popups (such as Notifications and bar flyouts opened via
-                // mouse click) immediate keyboard focus so Escape closes them without needing a click inside.
+            } else if let Some(layer_surface) = opened_panel {
+                // A panel that just opened (a flyout of the bar, the dock) has the keyboard at once, so that Escape
+                // closes it without a click inside.
                 if let Some(keyboard) = self.seat.get_keyboard() {
                     keyboard.set_focus(
                         self,
@@ -453,23 +445,17 @@ impl XdgShellHandler for NeoDeskComp {
     }
 
     fn fullscreen_request(&mut self, surface: ToplevelSurface, _output: Option<WlOutput>) {
-        if let Some(m) = self.windows.iter_mut().find(|w| w.window.toplevel().is_some_and(|t| t == &surface)) {
-            m.fullscreen = true;
+        if let Some(idx) = self.windows.iter().position(|w| w.window.toplevel() == Some(&surface)) {
+            self.set_fullscreen(idx, true);
         }
-        surface.with_pending_state(|state| {
-            state.states.set(xdg_toplevel::State::Fullscreen);
-        });
         self.relayout_workspace();
         self.sync_idle_inhibitors();
     }
 
     fn unfullscreen_request(&mut self, surface: ToplevelSurface) {
-        if let Some(m) = self.windows.iter_mut().find(|w| w.window.toplevel().is_some_and(|t| t == &surface)) {
-            m.fullscreen = false;
+        if let Some(idx) = self.windows.iter().position(|w| w.window.toplevel() == Some(&surface)) {
+            self.set_fullscreen(idx, false);
         }
-        surface.with_pending_state(|state| {
-            state.states.unset(xdg_toplevel::State::Fullscreen);
-        });
         self.relayout_workspace();
         self.sync_idle_inhibitors();
     }
@@ -1177,9 +1163,9 @@ pub fn focus_at(state: &mut NeoDeskComp, pos: Point<f64, Logical>) {
     if let Some(output) = state.output_at(pos) {
         state.focus_output(&output.name());
     }
-    // Check interactive Overlay/Top layer surfaces first (open dock, launcher, settings, popups).
-    for target_layer in [Layer::Overlay, Layer::Top] {
-        if let Some((surface, interactivity)) = crate::backend::layer_focus_under(state, pos, target_layer) {
+    // Check interactive layer surfaces in front of the windows first (open dock, launcher, settings, popups).
+    for target_layer in crate::backend::layers_around_windows(state, pos).0 {
+        if let Some((surface, interactivity)) = crate::backend::layer_focus_under(state, pos, *target_layer) {
             if interactivity != KeyboardInteractivity::None
                 && let Some(keyboard) = state.seat.get_keyboard()
             {
