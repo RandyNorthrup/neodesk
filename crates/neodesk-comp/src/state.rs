@@ -1054,6 +1054,8 @@ pub struct NeoDeskComp {
     pub drag_picture: Option<DragPicture>,
     /// What tells the programs about the next frame when no screen does.
     pub(crate) frame_timers: crate::frames::FrameTimers,
+    /// The windows whose newest picture waits for a frame, with the screen that the frame is for.
+    pub(crate) held_pictures: Vec<(WlSurface, Output)>,
     /// `app_id`s registered as drop-down overlay (scratchpad) windows by a `@scratchpad` shortcut.
     pub scratchpad_apps: HashSet<String>,
     /// Tracks whether any non-modifier key was pressed while Super was held (for lone Super-tap).
@@ -1248,6 +1250,7 @@ impl NeoDeskComp {
             dragging: None,
             drag_picture: None,
             frame_timers: crate::frames::FrameTimers::default(),
+            held_pictures: Vec::new(),
             scratchpad_apps: HashSet::new(),
             super_chord_dirty: false,
             shortcuts,

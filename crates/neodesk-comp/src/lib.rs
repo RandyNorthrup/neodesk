@@ -21,6 +21,7 @@ mod frames;
 #[cfg(test)]
 mod gpu_test;
 pub mod handlers;
+mod held_pictures;
 mod hover;
 pub mod input_prefs;
 pub mod ipc;

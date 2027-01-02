@@ -239,6 +239,11 @@ impl NeoDeskComp {
             .or_else(|| self.outputs.first())
     }
 
+    /// The time between two pictures of the screen that shows `surface`.
+    pub(crate) fn refresh_with(&self, surface: &WlSurface) -> Duration {
+        self.output_with(surface).map_or(crate::FRAME_INTERVAL, refresh_of)
+    }
+
     /// The windows that no lit screen shows: minimized, on another workspace, locked away, or all screens are off.
     fn unseen_windows(&self) -> impl Iterator<Item = &Window> {
         let unmanaged =
