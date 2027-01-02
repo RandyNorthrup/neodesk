@@ -118,11 +118,12 @@ $env:WINELOADER = "$env:TOOLS/wine"
 $env:WINESERVER = '/usr/bin/true'
 Set-Content "$env:TOOLS/setup.exe" 'stub'
 Check 'an installer that leaves its program open' 'True' {
-    Set-Content $env:WINELOADER "#!/bin/sh`nsleep 30 &`nexit 0"
+    Set-Content $env:WINELOADER "#!/bin/sh`nsleep 30 &`necho `$! > '$env:TOOLS/open'`nexit 0"
     chmod +x $env:WINELOADER
     $time = [System.Diagnostics.Stopwatch]::StartNew()
     Install-ChocolateyInstallPackage -PackageName test -FileType exe -File "$env:TOOLS\setup.exe" -SilentArgs '/S'
     $time.Elapsed.TotalSeconds -lt 20
+    Stop-Process -Id (Get-Content "$env:TOOLS/open") -ErrorAction SilentlyContinue
 }
 Check 'an installer that fails' 'True' {
     Set-Content $env:WINELOADER "#!/bin/sh`nexit 67"

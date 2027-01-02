@@ -4695,7 +4695,7 @@ mod primary_launcher_selection_tests {
         let busy =
             "end=$(($(date +%s) + 4)); while [ $(date +%s) -lt $end ]; do head -c 200000 /dev/zero >/dev/null; done";
         assert_eq!(run(&format!("{busy}; exit 7")), Ok(7), "it worked all the time");
-        let stopped = run("sleep 30").expect_err("it only waits");
+        let stopped = run("exec sleep 30").expect_err("it only waits");
         assert!(stopped.contains("waits for an answer"), "{stopped}");
     }
 

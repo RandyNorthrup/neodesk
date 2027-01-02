@@ -1366,6 +1366,8 @@ function Get-CimInstance {
     return (Get-NeoDeskWmiResult -ClassName $ClassName)
 }
 
+# Packages give everybody the right to run a program, or keep others from changing it. An app's drive belongs to one
+# person here, and nobody else gets in, so there are no rights to read or change.
 function Get-Acl {
     param([Parameter(ValueFromRemainingArguments = $true)] $ExtraArgs)
     $acl = [pscustomobject]@{
