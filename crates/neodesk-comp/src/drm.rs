@@ -1523,6 +1523,11 @@ impl ActiveCrtc {
         crate::held_pictures::frame_under_way(&self.output, waiting);
     }
 
+    /// Whether the next frame can't be drawn yet: the last one isn't on the screen, or a picture for it isn't finished.
+    fn has_to_wait(&self, state: &NeoDeskComp) -> bool {
+        self.waiting_vblank || state.waits_for_a_picture(&self.output)
+    }
+
     /// Stop the signal to the monitor. The last frame must have arrived (`waiting_vblank`).
     fn turn_off(&mut self) {
         self.pending_redraw = false;
@@ -2284,7 +2289,7 @@ impl DrmRuntime {
         // so an output can never freeze permanently.
         self.recover_stalled_vblanks(std::time::Instant::now(), state);
         let any_crtc_dirty =
-            self.devices.values().any(|g| g.crtcs.values().any(|a| !a.waiting_vblank && a.pending_redraw));
+            self.devices.values().flat_map(|g| g.crtcs.values()).any(|a| a.pending_redraw && !a.has_to_wait(state));
         if !any_crtc_dirty
             && state.protocols.pending_captures.is_empty()
             && state.pending_file_captures.is_empty()
@@ -2331,7 +2336,7 @@ impl DrmRuntime {
             }
             let mut gpu_resets: Vec<crtc::Handle> = Vec::new();
             for (crtc_handle, active) in &mut gpu.crtcs {
-                if active.waiting_vblank {
+                if active.has_to_wait(state) {
                     continue;
                 }
                 if state.protocols.is_output_powered_off(&active.output.name()) {
@@ -2474,6 +2479,15 @@ impl DrmRuntime {
         self.caches.decor.retain(|address, _| live.contains(address.as_str()));
         self.caches.blur.retain(|surface, _| state.display_handle.object_info(surface.clone()).is_ok());
         self.reset_failed_outputs(&resets, state);
+    }
+
+    /// The frames that were begun and didn't come about, because there was nothing new to draw or no screen for it.
+    fn forget_undrawn_frames(&self, state: &NeoDeskComp) {
+        for active in self.devices.values().flat_map(|gpu| gpu.crtcs.values()) {
+            if !active.waiting_vblank && !state.has_chosen_picture(&active.output) {
+                crate::held_pictures::frame_under_way(&active.output, false);
+            }
+        }
     }
 
     fn any_waiting_vblank(&self) -> bool {
@@ -3232,6 +3246,7 @@ pub fn run_drm(config: &CompConfig) -> Result<(), String> {
                 state.watch_unseen_windows();
             }
             rt.render_all(&mut state);
+            rt.forget_undrawn_frames(&state);
             rt.any_waiting_vblank()
         };
         if waiting_vblank {

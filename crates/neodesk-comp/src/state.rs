@@ -94,6 +94,7 @@ use smithay::xwayland::{X11Surface, X11Wm};
 use crate::backend::later;
 use crate::closing::Answer;
 use crate::effects::{EffectsState, WindowTransition};
+use crate::held_pictures::ChosenPicture;
 use crate::protocols::ProtocolState;
 
 /// Compositor protocol revision returned by `Ping`.
@@ -1055,7 +1056,9 @@ pub struct NeoDeskComp {
     /// What tells the programs about the next frame when no screen does.
     pub(crate) frame_timers: crate::frames::FrameTimers,
     /// The windows whose newest picture waits for a frame, with the screen that the frame is for.
-    pub(crate) held_pictures: Vec<(WlSurface, Output)>,
+    pub(crate) held_pictures: Vec<(WlSurface, Option<Output>)>,
+    /// The windows whose next picture is chosen but not finished.
+    pub(crate) chosen_pictures: Vec<ChosenPicture>,
     /// `app_id`s registered as drop-down overlay (scratchpad) windows by a `@scratchpad` shortcut.
     pub scratchpad_apps: HashSet<String>,
     /// Tracks whether any non-modifier key was pressed while Super was held (for lone Super-tap).
@@ -1251,6 +1254,7 @@ impl NeoDeskComp {
             drag_picture: None,
             frame_timers: crate::frames::FrameTimers::default(),
             held_pictures: Vec::new(),
+            chosen_pictures: Vec::new(),
             scratchpad_apps: HashSet::new(),
             super_chord_dirty: false,
             shortcuts,
