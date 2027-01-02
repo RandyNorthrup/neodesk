@@ -3345,6 +3345,10 @@ fn run_winget_upgrade(dirs: &XdgDirs, args: &[String]) -> ExitCode {
         }
     };
     let installed = collect_winget_upgrade_candidates(dirs, &ledger, target);
+    if target.is_some() && installed.is_empty() {
+        err_line("No installed package found matching input criteria.");
+        return ExitCode::FAILURE;
+    }
 
     let has_catalog_pkg =
         installed.iter().any(|p| matches!(classify_winget_upgrade_source(&p.id), WingetUpgradeSource::WingetCatalog));
@@ -3416,6 +3420,9 @@ fn run_winget_upgrade(dirs: &XdgDirs, args: &[String]) -> ExitCode {
         return print_winget_upgrade_list(&pending, had_lookup_err);
     }
 
+    if pending.is_empty() && !had_lookup_err {
+        out_line("No available upgrade found.");
+    }
     let mut had_err = had_lookup_err;
     for (pkg, avail, src) in pending {
         out_line(&format!("Upgrading {} ({} -> {avail})...", pkg.id, pkg.version));
@@ -3423,9 +3430,12 @@ fn run_winget_upgrade(dirs: &XdgDirs, args: &[String]) -> ExitCode {
             WingetUpgradeSource::WingetCatalog => install_winget_package(dirs, &pkg.id, Some(&avail), None, true, None),
             WingetUpgradeSource::MicrosoftStore(pid) => crate::msstore::install_msstore_product(dirs, &pid),
         };
-        if let Err(err) = res {
-            err_line(&format!("winget upgrade {}: {err}", pkg.id));
-            had_err = true;
+        match res {
+            Ok(done) => out_line(&format!("Successfully upgraded {} [{}] to v{}", done.name, done.id, done.version)),
+            Err(err) => {
+                err_line(&format!("winget upgrade {}: {err}", pkg.id));
+                had_err = true;
+            }
         }
     }
     if had_err { ExitCode::FAILURE } else { ExitCode::SUCCESS }
