@@ -4084,6 +4084,26 @@ DRILLS = [
         r"osk_start_position_pre_map_setup_and_fast_path_avoid_post_open_movement",
     ),
     Drill(
+        "window-size-between-styles",
+        "apps change their look for a new window size at the start of a frame, never while GTK lays the window out",
+        "crates/neodesk-core/src/window_size.rs",
+        "            window.add_tick_callback(move |window, _| {\n"
+        "                waiting.set(false);\n"
+        "                let size = size_of(window);\n"
+        "                if told.replace(size) != size {\n"
+        "                    adapt(size.0, size.1);\n"
+        "                }\n"
+        "                glib::ControlFlow::Break\n"
+        "            });",
+        "            waiting.set(false);\n"
+        "            let size = size_of(&window);\n"
+        "            if told.replace(size) != size {\n"
+        "                adapt(size.0, size.1);\n"
+        "            }",
+        _pytest("tests/ui/test_responsive_apps.py", "-k", "every_window_size and camera"),
+        r"Trying to measure GtkLabel",
+    ),
+    Drill(
         "keyboard-responsive-form-factor",
         "On-Screen Keyboard adapts layout form factor between Landscape, Portrait, and PortraitTall by live dimensions",
         "crates/neodesk-shell/src/keyboard/layout.rs",

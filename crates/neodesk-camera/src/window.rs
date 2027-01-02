@@ -14,6 +14,7 @@ use neodesk_core::appmenu::{AppMenuRegistration, MenuEntry, MenuSection};
 use neodesk_core::launching;
 use neodesk_core::paths::{self, XdgDirs};
 use neodesk_core::theme::render::neodesk_css::APP_CHROME_CLASS;
+use neodesk_core::window_size;
 
 use crate::capture::{
     CameraDevice, CameraStream, FRAME_H, FRAME_W, PhotoFilter, discover_cameras, list_captures, photos_dir,
@@ -372,10 +373,7 @@ impl CameraWindow {
 
     fn wire_responsive(self: &Rc<Self>) {
         let s = Rc::clone(self);
-        let apply = move |w: i32, h: i32| {
-            if w <= 0 || h <= 0 {
-                return;
-            }
+        window_size::follow(&self.window, move |w, h| {
             let short_landscape = w >= 580 && h <= 460;
             let compact = w < 620 || h < 500;
             if compact {
@@ -394,29 +392,6 @@ impl CameraWindow {
                 s.controls_top_row.set_spacing(16);
                 s.film_scroll.set_height_request(if compact { 58 } else { 82 });
             }
-        };
-        let apply_realize = apply.clone();
-        self.window.connect_realize(move |win| {
-            if let Some(surface) = win.surface() {
-                let prev = Cell::new((0_i32, 0_i32));
-                let cb = apply_realize.clone();
-                surface.connect_layout(move |surf, w, h| {
-                    let (eff_w, eff_h) = surf.display().monitor_at_surface(surf).map_or((w, h), |mon| {
-                        let g = mon.geometry();
-                        (w.min(g.width().max(320)), h.min(g.height().max(300)))
-                    });
-                    if eff_w > 0 && eff_h > 0 && prev.get() != (eff_w, eff_h) {
-                        prev.set((eff_w, eff_h));
-                        cb(eff_w, eff_h);
-                    }
-                });
-            }
-        });
-        let apply_map = apply;
-        self.window.connect_map(move |win| {
-            let w_ref = win.clone();
-            let cb = apply_map.clone();
-            glib::idle_add_local_once(move || cb(w_ref.width(), w_ref.height()));
         });
     }
 

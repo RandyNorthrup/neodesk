@@ -15,6 +15,7 @@ use neodesk_core::config;
 use neodesk_core::question;
 use neodesk_core::responsive::WidthTier;
 use neodesk_core::theme::render::neodesk_css::APP_CHROME_CLASS;
+use neodesk_core::window_size;
 
 use crate::document::{self, Encoding, LineEnding, LoadError, Loaded, Stamp};
 use crate::drafts::{Draft, Drafts};
@@ -508,7 +509,7 @@ impl EditorWindow {
         let bar = status_bar.clone();
         let fbar = find_bar.clone();
         let slbl = save_lbl.clone();
-        let apply = Rc::new(move |w: i32| {
+        window_size::follow(&self.window, move |w, _| {
             let compact = matches!(WidthTier::for_width(w), WidthTier::Compact);
             if compact {
                 win_ref.add_css_class("tier-compact");
@@ -518,31 +519,6 @@ impl EditorWindow {
             bar.set_spacing(if compact { 6 } else { 18 });
             fbar.set_orientation(if compact { gtk::Orientation::Vertical } else { gtk::Orientation::Horizontal });
             slbl.set_visible(w >= 540);
-        });
-        let apply_realize = Rc::clone(&apply);
-        self.window.connect_realize(move |win| {
-            if let Some(surface) = win.surface() {
-                let prev = Cell::new(0_i32);
-                let cb = Rc::clone(&apply_realize);
-                surface.connect_layout(move |surf, w, _| {
-                    let eff_w =
-                        surf.display().monitor_at_surface(surf).map_or(w, |mon| w.min(mon.geometry().width().max(320)));
-                    if eff_w > 0 && prev.get() != eff_w {
-                        prev.set(eff_w);
-                        cb(eff_w);
-                    }
-                });
-            }
-        });
-        self.window.connect_map(move |win| {
-            let w_ref = win.clone();
-            let cb = Rc::clone(&apply);
-            glib::idle_add_local_once(move || {
-                let w = w_ref.width();
-                if w > 0 {
-                    cb(w);
-                }
-            });
         });
     }
 

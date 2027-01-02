@@ -49,3 +49,5 @@ pub mod shortcuts;
 pub mod text;
 pub mod theme;
 pub mod web_shortcut;
+#[cfg(feature = "gtk")]
+pub mod window_size;
