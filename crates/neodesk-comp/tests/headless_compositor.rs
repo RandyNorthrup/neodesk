@@ -645,11 +645,11 @@ impl Dispatch<xdg_wm_base::XdgWmBase, ()> for ProtoClient {
         wm: &xdg_wm_base::XdgWmBase,
         event: xdg_wm_base::Event,
         (): &(),
-        _: &Connection,
+        conn: &Connection,
         _: &QueueHandle<Self>,
     ) {
         if let xdg_wm_base::Event::Ping { serial } = event {
-            wm.pong(serial);
+            answer_ping(wm, serial, conn);
         }
     }
 }
@@ -843,6 +843,12 @@ struct TestWindow {
     toplevel: xdg_toplevel::XdgToplevel,
     buffer: wl_buffer::WlBuffer,
     _file: std::fs::File,
+}
+
+/// Answer the compositor's ping at once: `EventQueue::roundtrip()` can read it last and return with the answer unsent.
+fn answer_ping(wm: &xdg_wm_base::XdgWmBase, serial: u32, conn: &Connection) {
+    wm.pong(serial);
+    let _ = conn.flush(); // a lost connection shows at the next read
 }
 
 /// Map a window titled `title`: a 200x100 buffer whose visible frame is 160x60 at (20, 20).
@@ -2223,11 +2229,11 @@ impl Dispatch<xdg_wm_base::XdgWmBase, ()> for ScaleClient {
         wm: &xdg_wm_base::XdgWmBase,
         event: xdg_wm_base::Event,
         (): &(),
-        _: &Connection,
+        conn: &Connection,
         _: &QueueHandle<Self>,
     ) {
         if let xdg_wm_base::Event::Ping { serial } = event {
-            wm.pong(serial);
+            answer_ping(wm, serial, conn);
         }
     }
 }
@@ -3572,6 +3578,9 @@ struct PointerCoordClient {
     shm: Option<wl_shm::WlShm>,
     seat: Option<wl_seat::WlSeat>,
     pointer: Option<wl_pointer::WlPointer>,
+    keyboard: Option<wl_keyboard::WlKeyboard>,
+    /// The surface that has the keyboard.
+    keyboard_focus: Option<wayland_client::backend::ObjectId>,
     xdg_wm_base: Option<xdg_wm_base::XdgWmBase>,
     vptr_mgr: Option<ZwlrVirtualPointerManagerV1>,
     last_pointer_surface: Option<wayland_client::backend::ObjectId>,
@@ -3714,6 +3723,22 @@ impl Dispatch<wl_surface::WlSurface, ()> for PointerCoordClient {
 impl Dispatch<wl_seat::WlSeat, ()> for PointerCoordClient {
     fn event(_: &mut Self, _: &wl_seat::WlSeat, _: wl_seat::Event, (): &(), _: &Connection, _: &QueueHandle<Self>) {}
 }
+impl Dispatch<wl_keyboard::WlKeyboard, ()> for PointerCoordClient {
+    fn event(
+        state: &mut Self,
+        _: &wl_keyboard::WlKeyboard,
+        event: wl_keyboard::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_keyboard::Event::Enter { surface, .. } => state.keyboard_focus = Some(surface.id()),
+            wl_keyboard::Event::Leave { .. } => state.keyboard_focus = None,
+            _ => {}
+        }
+    }
+}
 impl Dispatch<wl_pointer::WlPointer, ()> for PointerCoordClient {
     fn event(
         state: &mut Self,
@@ -3749,11 +3774,11 @@ impl Dispatch<xdg_wm_base::XdgWmBase, ()> for PointerCoordClient {
         wm: &xdg_wm_base::XdgWmBase,
         event: xdg_wm_base::Event,
         (): &(),
-        _: &Connection,
+        conn: &Connection,
         _: &QueueHandle<Self>,
     ) {
         if let xdg_wm_base::Event::Ping { serial } = event {
-            wm.pong(serial);
+            answer_ping(wm, serial, conn);
         }
     }
 }
@@ -3864,7 +3889,9 @@ struct MenuApp {
     state: PointerCoordClient,
     queue: EventQueue<PointerCoordClient>,
     pointer: ZwlrVirtualPointerV1,
+    surface: wl_surface::WlSurface,
     window: xdg_surface::XdgSurface,
+    toplevel: xdg_toplevel::XdgToplevel,
     files: Vec<tempfile::NamedTempFile>,
 }
 
@@ -3880,6 +3907,17 @@ enum MenuOf<'a> {
 
 impl MenuApp {
     fn open(socket: &Path, title: &str, size: (i32, i32), bgra: [u8; 4]) -> Result<Self, Box<dyn Error>> {
+        Self::open_as(socket, title, size, bgra, |_| {})
+    }
+
+    /// Open with what `asks` asks for before the window shows, like a game that starts fullscreen.
+    fn open_as(
+        socket: &Path,
+        title: &str,
+        size: (i32, i32),
+        bgra: [u8; 4],
+        asks: impl FnOnce(&xdg_toplevel::XdgToplevel),
+    ) -> Result<Self, Box<dyn Error>> {
         let conn = Connection::from_socket(UnixStream::connect(socket)?)?;
         let mut queue = conn.new_event_queue::<PointerCoordClient>();
         let qh = queue.handle();
@@ -3892,11 +3930,31 @@ impl MenuApp {
         let toplevel = window.get_toplevel(&qh, ());
         toplevel.set_app_id(format!("org.neodesk.{title}"));
         toplevel.set_title(title.to_owned());
+        asks(&toplevel);
         surface.commit();
         queue.roundtrip(&mut state)?;
-        let mut app = Self { state, queue, pointer, window, files: Vec::new() };
+        let mut app = Self { state, queue, pointer, surface: surface.clone(), window, toplevel, files: Vec::new() };
         app.show(&surface, size, bgra)?;
         Ok(app)
+    }
+
+    /// Open a dialog of the window, in one color and with a fixed size.
+    fn dialog(
+        &mut self,
+        (w, h): (i32, i32),
+        bgra: [u8; 4],
+    ) -> Result<(wl_surface::WlSurface, xdg_surface::XdgSurface, xdg_toplevel::XdgToplevel), Box<dyn Error>> {
+        let qh = self.queue.handle();
+        let surface = self.state.compositor.as_ref().ok_or("no wl_compositor")?.create_surface(&qh, ());
+        let window = self.state.xdg_wm_base.as_ref().ok_or("no xdg_wm_base")?.get_xdg_surface(&surface, &qh, ());
+        let toplevel = window.get_toplevel(&qh, ());
+        toplevel.set_parent(Some(&self.toplevel));
+        toplevel.set_min_size(w, h);
+        toplevel.set_max_size(w, h);
+        surface.commit();
+        self.queue.roundtrip(&mut self.state)?;
+        self.show(&surface, (w, h), bgra)?;
+        Ok((surface, window, toplevel))
     }
 
     /// Fill `surface` with one color.
@@ -4303,6 +4361,255 @@ fn a_tooltip_of_the_bar_is_in_front_of_the_strip_below_it_and_nothing_covers_the
     assert_eq!(app.state.last_pointer_surface, Some(prompt_surface.id()), "or takes its clicks");
 
     NeoDeskComp::new(&control).exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}
+
+/// The bar and the dock's orb stood in front of every fullscreen video and game, and took its clicks there (#459).
+#[test]
+fn a_fullscreen_window_covers_the_bar_but_not_what_is_on_the_overlay_layer() -> TestResult {
+    const BAR: [u8; 4] = [240, 40, 20, 255];
+    const LAUNCHER: [u8; 4] = [255, 255, 255, 255];
+    const VIDEO: [u8; 4] = [90, 90, 90, 255];
+    const QUESTION: [u8; 4] = [30, 40, 240, 255];
+    const OTHER: [u8; 4] = [20, 230, 30, 255];
+    const ON_BAR: (i32, i32) = (300, 15);
+    let tmp = tempfile::tempdir()?;
+    let runtime = tmp.path().join("run");
+    let name = "wayland-neodesk-fullscreen";
+    let (mut guard, control, events) = spawn_headless_with(
+        &runtime,
+        &tmp.path().join("config"),
+        &tmp.path().join("state"),
+        name,
+        "1",
+        &["--output", "1280x800@1"],
+    )?;
+    let socket = runtime.join(name);
+    let client = NeoDeskComp::new(&control);
+    let mut app = MenuApp::open(&socket, "Video", (600, 700), VIDEO)?;
+    let color_at = |(x, y): (i32, i32)| -> Result<[u8; 4], Box<dyn Error>> {
+        thread::sleep(Duration::from_millis(60));
+        let shot = screencopy_blocking(&socket, "HEADLESS-1", None, false)?;
+        let at = usize::try_from((y * i32::try_from(shot.width)? + x) * 4)?;
+        Ok([shot.pixels[at], shot.pixels[at + 1], shot.pixels[at + 2], shot.pixels[at + 3]])
+    };
+    let covered = || -> Result<bool, Box<dyn Error>> {
+        let Reply::Monitors { monitors } = client.send(&Request::Monitors)? else { return Err("no monitors".into()) };
+        let [first, second] = monitors.as_slice() else { return Err("not two monitors".into()) };
+        assert!(!second.panels_covered, "the other monitor shows no window");
+        Ok(first.panels_covered)
+    };
+    let (top, overlay) = (zwlr_layer_shell_v1::Layer::Top, zwlr_layer_shell_v1::Layer::Overlay);
+    let bar = app.panel((top, "bar"), zwlr_layer_surface_v1::Anchor::Top, ((1280, 30), 30), BAR)?;
+    app.click(ON_BAR)?;
+    assert_eq!((color_at(ON_BAR)?, covered()?), (BAR, false), "a window leaves the bar free");
+    assert_eq!(app.state.last_pointer_surface, Some(bar.0.id()));
+
+    let stream = UnixStream::connect(&events)?;
+    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+    let mut heard = BufReader::new(stream).lines();
+    let mut is_told = |wanted: bool| -> TestResult {
+        loop {
+            let line = heard.next().ok_or("the events ended")??;
+            if let Event::WindowFullscreenChanged { fullscreen, .. } = serde_json::from_str(&line)? {
+                return if fullscreen == wanted { Ok(()) } else { Err("the wrong way round".into()) };
+            }
+        }
+    };
+    app.toplevel.set_fullscreen(None);
+    let surface = app.surface.clone();
+    app.show(&surface, (1280, 800), VIDEO)?;
+    is_told(true)?;
+    assert_eq!((color_at(ON_BAR)?, covered()?), (VIDEO, true), "nothing is in front of a fullscreen window");
+    app.click(ON_BAR)?;
+    assert_eq!(app.state.last_pointer_surface, Some(surface.id()), "and it gets its clicks");
+
+    let middle = zwlr_layer_surface_v1::Anchor::empty();
+    let launcher = app.panel((overlay, "launcher"), middle, ((400, 300), -1), LAUNCHER)?;
+    assert_eq!((color_at((640, 400))?, color_at(ON_BAR)?), (LAUNCHER, VIDEO), "the launcher opens over it");
+    launcher.1.destroy();
+    launcher.0.destroy();
+    let dialog = app.dialog((300, 200), QUESTION)?;
+    assert_eq!((color_at((640, 400))?, color_at(ON_BAR)?), (QUESTION, VIDEO), "and so does its dialog");
+    dialog.2.destroy();
+    dialog.1.destroy();
+    dialog.0.destroy();
+    app.queue.roundtrip(&mut app.state)?;
+
+    let other = MenuApp::open(&socket, "Other", (600, 700), OTHER)?;
+    assert_eq!((color_at(ON_BAR)?, covered()?), (BAR, false), "the user went to another window: the bar is back");
+    drop(other);
+    assert_eq!((color_at(ON_BAR)?, covered()?), (VIDEO, true), "and back to the video");
+
+    app.toplevel.unset_fullscreen();
+    app.show(&surface, (600, 700), VIDEO)?;
+    is_told(false)?;
+    assert_eq!((color_at(ON_BAR)?, covered()?), (BAR, false));
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}
+
+/// A game that opens fullscreen covers the bar with its first picture, and nothing told the desktop then: the dock's
+/// orb went on drawing behind it.
+#[test]
+fn the_desktop_hears_when_a_window_that_opens_fullscreen_covers_the_bar() -> TestResult {
+    const GAME: [u8; 4] = [90, 90, 90, 255];
+    let tmp = tempfile::tempdir()?;
+    let runtime = tmp.path().join("run");
+    let name = "wayland-neodesk-game";
+    let (mut guard, control, events) =
+        spawn_headless_with(&runtime, &tmp.path().join("config"), &tmp.path().join("state"), name, "1", &[])?;
+    let socket = runtime.join(name);
+    let client = NeoDeskComp::new(&control);
+    let stream = UnixStream::connect(&events)?;
+    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+    let mut heard = BufReader::new(stream).lines();
+    let mut is_told = |wanted: bool| -> TestResult {
+        loop {
+            let line = heard.next().ok_or("the events ended")??;
+            if let Event::PanelsCoveredChanged { monitor, covered } = serde_json::from_str(&line)? {
+                assert_eq!((monitor.as_str(), covered), ("HEADLESS-1", wanted));
+                break;
+            }
+        }
+        let Reply::Monitors { monitors } = client.send(&Request::Monitors)? else { return Err("no monitors".into()) };
+        assert_eq!(monitors[0].panels_covered, wanted, "the answer says the same as the event");
+        Ok(())
+    };
+    let game = MenuApp::open_as(&socket, "Game", (1280, 800), GAME, |window| window.set_fullscreen(None))?;
+    is_told(true)?;
+    let windows = client.wire_windows()?;
+    let [window] = windows.as_slice() else { return Err("not one window".into()) };
+    for (workspace, covered) in [("2", false), ("1", true)] {
+        let (address, workspace) = (window.address.clone(), workspace.to_owned());
+        assert!(matches!(client.send(&Request::MoveWindowToWorkspace { address, workspace })?, Reply::Ok));
+        is_told(covered)?;
+    }
+    drop(game);
+    is_told(false)?;
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}
+
+/// Start `neodesk-comp --nested` as an app of the desktop at `host`, and wait until it takes commands.
+fn spawn_nested_in(runtime: &Path, host: &str, name: &str) -> Result<(CompGuard, PathBuf), Box<dyn Error>> {
+    let (control, events) = (runtime.join("nested.sock"), runtime.join("nested-events.sock"));
+    let child = Command::new(env!("CARGO_BIN_EXE_neodesk-comp"))
+        .args(["--nested", "--socket", name, "--ipc-socket"])
+        .arg(&control)
+        .arg("--events-socket")
+        .arg(&events)
+        .env("XDG_RUNTIME_DIR", runtime)
+        .env("XDG_CONFIG_HOME", runtime.join("nested-config"))
+        .env("XDG_STATE_HOME", runtime.join("nested-state"))
+        .env("WAYLAND_DISPLAY", host)
+        .env("LIBGL_ALWAYS_SOFTWARE", "1")
+        .env_remove("DISPLAY")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let guard = CompGuard { child };
+    assert!(wait_for_socket(&control, Duration::from_secs(10)), "the nested desktop takes commands");
+    Ok((guard, control))
+}
+
+/// The first and the last row of a picture that show a color, if any does.
+type Rows = Option<(usize, usize)>;
+
+/// The nested desktop was drawn upside down (#466), and with the bar in front of a fullscreen window.
+#[test]
+fn a_nested_desktop_is_drawn_upright_and_a_fullscreen_window_covers_its_bar() -> TestResult {
+    const BAR: [u8; 4] = [240, 40, 20, 255];
+    const VIDEO: [u8; 4] = [90, 200, 90, 255];
+    let tmp = tempfile::tempdir()?;
+    let runtime = tmp.path().join("run");
+    let (host, name) = ("wayland-neodesk-host", "wayland-neodesk-nested");
+    let (_host_guard, _, _) =
+        spawn_headless(&runtime, &tmp.path().join("config"), &tmp.path().join("state"), host, "1")?;
+    let (mut guard, control) = spawn_nested_in(&runtime, host, name)?;
+    let (host, nested) = (runtime.join(host), runtime.join(name));
+    let mut app = MenuApp::open(&nested, "Video", (600, 400), VIDEO)?;
+    let top = zwlr_layer_shell_v1::Layer::Top;
+    app.panel((top, "bar"), zwlr_layer_surface_v1::Anchor::Top, ((600, 30), 30), BAR)?;
+
+    let rows_of = |color: [u8; 4]| -> Result<Rows, Box<dyn Error>> {
+        let shot = screencopy_blocking(&host, "HEADLESS-1", None, false)?;
+        let rows = shot.pixels.chunks_exact(usize::try_from(shot.width)? * 4).enumerate();
+        let mut with_it = rows.filter(|(_, row)| row.as_chunks::<4>().0.contains(&color)).map(|(y, _)| y);
+        Ok(with_it.next().map(|first| (first, with_it.next_back().unwrap_or(first))))
+    };
+    // Wait until the bar and the window are where they belong; where they are.
+    let look = |wanted: &dyn Fn(Rows, Rows) -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let (bar, window) = (rows_of(BAR)?, rows_of(VIDEO)?);
+            let settled = wanted(bar, window);
+            if settled || Instant::now() > deadline {
+                return Ok::<_, Box<dyn Error>>((settled, bar, window));
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+    };
+    let upright = look(&|bar, window| bar.zip(window).is_some_and(|(bar, window)| bar.1 < window.0))?;
+    assert!(upright.0, "the bar is above the window: {upright:?}");
+    app.toplevel.set_fullscreen(None);
+    let surface = app.surface.clone();
+    app.show(&surface, (1280, 800), VIDEO)?;
+    let covered = look(&|bar, window| bar.is_none() && window.is_some())?;
+    assert!(covered.0, "nothing is in front of a fullscreen window: {covered:?}");
+    NeoDeskComp::new(&control).exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}
+
+/// The dock is always on the screen. Opened with a key, it got no keys: Esc and the arrows did nothing (#460).
+#[test]
+fn a_panel_on_the_screen_that_opens_gets_the_keyboard_until_it_closes_or_the_user_goes_on() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let runtime = tmp.path().join("run");
+    let name = "wayland-neodesk-dock-keys";
+    let (mut guard, control, _) = spawn_headless_with(
+        &runtime,
+        &tmp.path().join("config"),
+        &tmp.path().join("state"),
+        name,
+        "1",
+        &["--width", "1280", "--height", "800"],
+    )?;
+    let client = NeoDeskComp::new(&control);
+    let mut app = MenuApp::open(&runtime.join(name), "App", (1280, 700), [90, 90, 90, 255])?;
+    let keyboard = app.state.seat.as_ref().ok_or("no wl_seat")?.get_keyboard(&app.queue.handle(), ());
+    app.state.keyboard = Some(keyboard);
+    let (top, overlay) = (zwlr_layer_shell_v1::Layer::Top, zwlr_layer_shell_v1::Layer::Overlay);
+    let (on_demand, no_keys) =
+        (zwlr_layer_surface_v1::KeyboardInteractivity::OnDemand, zwlr_layer_surface_v1::KeyboardInteractivity::None);
+    let (surface, dock) =
+        app.panel((top, "dock"), zwlr_layer_surface_v1::Anchor::Bottom, ((200, 100), 0), [255, 255, 255, 255])?;
+    let (window, panel) = (Some(app.surface.id()), Some(surface.id()));
+    let ask = |app: &mut MenuApp, layer, keys| -> TestResult {
+        dock.set_layer(layer);
+        dock.set_keyboard_interactivity(keys);
+        surface.commit();
+        app.queue.roundtrip(&mut app.state)?;
+        app.queue.roundtrip(&mut app.state)?;
+        Ok(())
+    };
+    app.queue.roundtrip(&mut app.state)?;
+    assert_eq!(app.state.keyboard_focus, window, "at rest it leaves the keyboard to the window");
+    ask(&mut app, overlay, on_demand)?;
+    assert_eq!(app.state.keyboard_focus, panel, "the open dock has it");
+    ask(&mut app, top, no_keys)?;
+    assert_eq!(app.state.keyboard_focus, window, "and gives it back");
+    ask(&mut app, overlay, on_demand)?;
+    app.click((640, 300))?;
+    app.queue.roundtrip(&mut app.state)?;
+    assert_eq!(app.state.keyboard_focus, window, "the user goes on in the window");
+    ask(&mut app, overlay, on_demand)?;
+    assert_eq!(app.state.keyboard_focus, window, "a panel that stays open doesn't take it again with its next picture");
+    client.exit_session()?;
     assert!(guard.child.wait()?.success());
     Ok(())
 }
@@ -6243,11 +6550,11 @@ impl Dispatch<xdg_wm_base::XdgWmBase, ()> for SmoothScrollClient {
         wm: &xdg_wm_base::XdgWmBase,
         event: xdg_wm_base::Event,
         (): &(),
-        _: &Connection,
+        conn: &Connection,
         _: &QueueHandle<Self>,
     ) {
         if let xdg_wm_base::Event::Ping { serial } = event {
-            wm.pong(serial);
+            answer_ping(wm, serial, conn);
         }
     }
 }
@@ -6801,11 +7108,11 @@ impl Dispatch<xdg_wm_base::XdgWmBase, ()> for InjectKeyClient {
         wm: &xdg_wm_base::XdgWmBase,
         event: xdg_wm_base::Event,
         (): &(),
-        _: &Connection,
+        conn: &Connection,
         _: &QueueHandle<Self>,
     ) {
         if let xdg_wm_base::Event::Ping { serial } = event {
-            wm.pong(serial);
+            answer_ping(wm, serial, conn);
         }
     }
 }
@@ -7185,7 +7492,9 @@ fn an_app_that_hangs_is_reported_and_ended_only_by_the_user() -> TestResult {
         let _registry = conn.display().get_registry(&qh, ());
         queue.roundtrip(&mut app)?;
         queue.roundtrip(&mut app)?;
-        let _window = map_test_window(&mut app, &mut queue, &qh, "hangs")?;
+        let window = map_test_window(&mut app, &mut queue, &qh, "starts")?;
+        window.toplevel.set_title("hangs".to_owned()); // from here on it reads nothing
+        queue.flush()?;
         thread::sleep(Duration::from_secs(60));
         return Ok(());
     }
@@ -7227,7 +7536,15 @@ fn an_app_that_hangs_is_reported_and_ended_only_by_the_user() -> TestResult {
         .spawn()?;
     let report = events.find(|e| matches!(e, Ok(Event::WindowOpened { .. }) | Err(_)));
     assert!(matches!(report, Some(Ok(_))), "{report:?}");
-    let hangs = address_of("hangs")?;
+    // It answers until its window is complete. Asked before that, it would not count as hanging.
+    let started = Instant::now();
+    let hangs = loop {
+        match address_of("hangs") {
+            Ok(address) => break address,
+            Err(err) if started.elapsed() > Duration::from_secs(15) => return Err(err),
+            Err(_) => thread::sleep(Duration::from_millis(20)),
+        }
+    };
     for _ in 0..4 {
         rig.client.send(&Request::CloseWindow { address: hangs.clone() })?;
     }

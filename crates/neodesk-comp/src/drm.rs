@@ -610,10 +610,12 @@ fn push_window_popups<'a>(
 
 /// Build the strict front-to-back render list for one active DRM output:
 /// 1. Pointer cursor (topmost), then the picture of what is being dragged
-/// 2. `Layer::Overlay` & `Layer::Top` (bar, dock, launcher, OSD, popups)
+/// 2. `Layer::Overlay` & `Layer::Top` (launcher, OSD, popups; bar, dock)
 /// 3. The popups (menus, tooltips) of all app windows, then the windows (rounded content, border and glow) that
 ///    overlap this output
 /// 4. `Layer::Bottom` & `Layer::Background` (wallpaper)
+///
+/// A fullscreen window is in front of `Layer::Top` ([`crate::backend::layers_around_windows_on`]).
 ///
 /// Each `layer_map_for_output` guard is scoped tightly and dropped before any other call so it can
 /// never self-deadlock on the output's `Mutex<LayerMap>`.
@@ -649,15 +651,17 @@ fn build_output_elements<'a>(
         );
     }
 
-    // 2 & 3. Overlay and Top layers above normal windows (guard dropped immediately).
+    // 2. The layers above the windows (guard dropped immediately).
+    let (in_front, behind) = crate::backend::layers_around_windows_on(state, &render_output);
     let mut markers: Vec<BlurMarker> = Vec::new();
     {
         let layer_map = layer_map_for_output(&render_output);
-        push_layer_elements(&layer_map, Layer::Overlay, scale, renderer, &mut out_elements, &mut markers);
-        push_layer_elements(&layer_map, Layer::Top, scale, renderer, &mut out_elements, &mut markers);
+        for layer in in_front {
+            push_layer_elements(&layer_map, *layer, scale, renderer, &mut out_elements, &mut markers);
+        }
     }
 
-    // 4. Normal desktop windows, front-to-back, each drawn as under Hyprland (rounded, bordered, focus glow).
+    // 3. Normal desktop windows, front-to-back, each drawn as under Hyprland (rounded, bordered, focus glow).
     let focused_id = state
         .seat
         .get_keyboard()
@@ -712,11 +716,12 @@ fn build_output_elements<'a>(
         );
     }
 
-    // 5 & 6. Bottom and Background (wallpaper) layers beneath windows.
+    // 4. The layers beneath the windows (wallpaper).
     {
         let layer_map = layer_map_for_output(&render_output);
-        push_layer_elements(&layer_map, Layer::Bottom, scale, renderer, &mut out_elements, &mut markers);
-        push_layer_elements(&layer_map, Layer::Background, scale, renderer, &mut out_elements, &mut markers);
+        for layer in behind {
+            push_layer_elements(&layer_map, *layer, scale, renderer, &mut out_elements, &mut markers);
+        }
     }
     // Frosted glass: blurred backdrops under the panels that asked for them (never under app windows,
     // and bypassed while Game Mode is active so every GPU cycle goes to the game).
@@ -2926,6 +2931,7 @@ pub fn run_drm(config: &CompConfig) -> Result<(), String> {
             state.prune_closed_windows();
             state.flush_expired_pending_tile_locations();
         }
+        state.tell_covered_panels();
         let waiting_vblank = {
             let mut rt = runtime.borrow_mut();
             rt.apply_monitor_changes(&mut state);

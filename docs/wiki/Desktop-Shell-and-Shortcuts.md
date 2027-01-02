@@ -6,7 +6,7 @@ Every core desktop interaction in NeoDesk is hosted by the resident `neodesk-she
 
 ## Arc Burst Dock & All Applications
 
-Tap `Super` (or approach the bottom edge with the pointer) to wake the frosted-glass **Arc Burst Orb**, which expands into a smooth curved arc of pinned and running applications with macOS-style hover magnification, running badges, and instant focus/workspace switching.
+Tap `Super` (or approach the bottom edge with the pointer) to wake the frosted-glass **Arc Burst Orb**, which expands into a smooth curved arc of pinned and running applications with macOS-style hover magnification, running badges, and instant focus/workspace switching. With the keyboard, `Left` and `Right` choose an app, `Enter` opens it, and `Esc` closes the dock. A fullscreen window covers the resting orb and the Top Bar; `Super` opens the dock over it.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/dock-arc-burst.png" alt="NeoDesk Arc Burst Dock" width="90%">

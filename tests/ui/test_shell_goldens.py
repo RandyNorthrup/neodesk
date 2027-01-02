@@ -3,7 +3,8 @@
 
 """The native desktop process looks exactly as the reference did: every scene against its golden.
 
-The goldens are the Python warm host's pictures of the same scenes (tests/ui/shell_goldens.py). A pixel may differ by
+The goldens are the Python warm host's pictures of the same scenes (tests/ui/shell_goldens.py), but for dock-open: the
+dock's key opens it there, and the ring of the keyboard's focus is new (#460). A pixel may differ by
 TOLERANCE on a channel, and nothing more, except under All applications' scrim where it covers the resting orb: there
 the reference's compositor blended the scrim (a surface of its own) over the orb's surface, and natively GTK blends it
 within the dock's one surface (as agreed: All applications is part of the dock), in linear light rather than the

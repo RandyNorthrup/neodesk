@@ -712,6 +712,7 @@ def test_bars_follow_monitors_and_sources(implementation: str, tmp_path: Path) -
         say(results, "the app was told the menu is about to show", wait(lambda: "AboutToShow(0,)" in app.calls))
         items = drive.find("menu item")
         say(results, "its items are GTK 3's 26 px", {n["height"] for n in items} == {MENU_ITEM})
+        assert wait(lambda: drive.shot().lit_box(BAR_HEIGHT, HEIGHT) is not None), "the menu is never drawn"
         shot = drive.shot()
         below = shot.lit_box(BAR_HEIGHT, HEIGHT)  # the menu hangs from the pointer, over the bar: its part below
         assert below is not None

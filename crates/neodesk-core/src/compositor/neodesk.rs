@@ -91,6 +91,9 @@ pub struct WireMonitor {
     /// Whether display output power (`zwlr_output_power_v1`) is currently on.
     #[serde(default = "default_true")]
     pub power: bool,
+    /// Whether a fullscreen window covers the bar and the resting dock there.
+    #[serde(default)]
+    pub panels_covered: bool,
 }
 
 impl From<WireMonitor> for Monitor {
@@ -130,6 +133,7 @@ impl From<Monitor> for WireMonitor {
             mirror_of: m.mirror_of,
             primary: m.primary,
             power: true,
+            panels_covered: false,
         }
     }
 }
@@ -553,6 +557,21 @@ pub enum Event {
         width: i32,
         /// New logical tile height.
         height: i32,
+    },
+    /// A window went fullscreen, or is not anymore.
+    WindowFullscreenChanged {
+        /// Window handle (`WireWindow::address`).
+        address: String,
+        /// Whether it is fullscreen now.
+        fullscreen: bool,
+    },
+    /// A fullscreen window covers the bar and the resting dock of a monitor, or does not anymore
+    /// ([`WireMonitor::panels_covered`]). A window that opens fullscreen covers them from its first picture on.
+    PanelsCoveredChanged {
+        /// Connector name of the monitor.
+        monitor: String,
+        /// Whether they are covered now.
+        covered: bool,
     },
     /// Keyboard focus moved to another window (or none).
     ActiveWindowChanged {
@@ -1063,6 +1082,7 @@ mod tests {
             mirror_of: None,
             primary: true,
             power: true,
+            panels_covered: false,
         };
         let sample_wwin = WireWindow {
             address: "0x1".into(),

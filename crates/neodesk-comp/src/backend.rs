@@ -24,7 +24,6 @@ use smithay::backend::renderer::damage::OutputDamageTracker;
 use smithay::backend::renderer::element::surface::WaylandSurfaceRenderElement;
 use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::backend::winit::{self, WinitEvent};
-use smithay::desktop::space::render_output;
 use smithay::desktop::utils::under_from_surface_tree;
 use smithay::desktop::{PopupKind, PopupManager, WindowSurfaceType, layer_map_for_output};
 use smithay::input::pointer::{
@@ -381,6 +380,7 @@ pub fn run_headless(config: &CompConfig) -> Result<(), String> {
             state.prune_closed_windows();
             state.flush_expired_pending_tile_locations();
         }
+        state.tell_covered_panels();
         let mut frame_wait: Option<Duration> = None;
         if state.needs_redraw || state.has_active_window_transitions() {
             let elapsed = last_frame.elapsed();
@@ -515,7 +515,7 @@ pub fn run_nested(config: &CompConfig) -> Result<(), String> {
         config.refresh_mhz,
         config.scale,
     );
-    let mut damage_tracker = OutputDamageTracker::from_output(&output);
+    let blur_shaders = crate::blur::BlurShaders::compile(backend.renderer()).ok();
     if std::env::var("NEODESK_HEADLESS_XWAYLAND").is_ok_and(|v| v == "1") {
         let _ = crate::xwayland::start_xwayland(&mut state);
     }
@@ -538,6 +538,7 @@ pub fn run_nested(config: &CompConfig) -> Result<(), String> {
         state.space.refresh();
         state.popups.cleanup();
         state.prune_closed_windows();
+        state.tell_covered_panels();
 
         if state.needs_redraw
             || state.has_active_window_transitions()
@@ -547,7 +548,7 @@ pub fn run_nested(config: &CompConfig) -> Result<(), String> {
         {
             state.look_under_pointer();
             state.watch_unseen_windows();
-            render_nested_frame(&mut backend, &mut state, &output, &mut damage_tracker, &mut cursor_cache);
+            render_nested_frame(&mut backend, &mut state, &output, blur_shaders.as_ref(), &mut cursor_cache);
             state.needs_redraw = false;
         }
 
@@ -741,6 +742,26 @@ pub(crate) fn layer_parts_front_to_back(
         .collect()
 }
 
+/// The layers in front of the windows on `output` and those behind them, each from the front to the back. A fullscreen
+/// window covers the bar and the resting dock, which are on the top layer.
+///
+/// Drawing, clicks and the keyboard focus all follow this one order.
+pub(crate) fn layers_around_windows_on(state: &NeoDeskComp, output: &Output) -> (&'static [Layer], &'static [Layer]) {
+    if state.panels_are_covered(output) {
+        (&[Layer::Overlay], &[Layer::Top, Layer::Bottom, Layer::Background])
+    } else {
+        (&[Layer::Overlay, Layer::Top], &[Layer::Bottom, Layer::Background])
+    }
+}
+
+/// [`layers_around_windows_on`] the output at `pos`.
+pub(crate) fn layers_around_windows(
+    state: &NeoDeskComp,
+    pos: Point<f64, Logical>,
+) -> (&'static [Layer], &'static [Layer]) {
+    state.output_at(pos).map_or((&[], &[]), |output| layers_around_windows_on(state, &output))
+}
+
 /// Return the single highest-priority mapped (`has_buffer`) layer surface requesting exclusive
 /// keyboard focus across `Layer::Overlay` (with `neodesk-polkit` highest) and `Layer::Top`.
 pub(crate) fn topmost_exclusive_layer(state: &NeoDeskComp) -> Option<WlSurface> {
@@ -843,8 +864,9 @@ pub(crate) fn surface_under(state: &NeoDeskComp, pos: Point<f64, Logical>) -> Op
         let origin = state.space.output_geometry(&output)?.loc.to_f64();
         return state.lock_surfaces.get(&output.name()).map(|ls| (ls.wl_surface().clone(), origin));
     }
-    for layer in [Layer::Overlay, Layer::Top] {
-        if let Some(hit) = layer_surface_under(state, pos, layer) {
+    let (in_front, behind) = layers_around_windows(state, pos);
+    for layer in in_front {
+        if let Some(hit) = layer_surface_under(state, pos, *layer) {
             return Some(hit);
         }
     }
@@ -858,8 +880,8 @@ pub(crate) fn surface_under(state: &NeoDeskComp, pos: Point<f64, Logical>) -> Op
     {
         return Some((surf, (loc + surf_loc).to_f64()));
     }
-    for layer in [Layer::Bottom, Layer::Background] {
-        if let Some(hit) = layer_surface_under(state, pos, layer) {
+    for layer in behind {
+        if let Some(hit) = layer_surface_under(state, pos, *layer) {
             return Some(hit);
         }
     }
@@ -1433,31 +1455,13 @@ fn handle_tablet_button<B: InputBackend>(state: &mut NeoDeskComp, event: &B::Tab
     state.needs_redraw = true;
 }
 
-/// The picture of the drag under way, if it is on `output`.
-fn drag_picture_elements(
-    state: &NeoDeskComp,
-    output: &Output,
-    renderer: &mut GlesRenderer,
-) -> Vec<WaylandSurfaceRenderElement<GlesRenderer>> {
-    let scale = output.current_scale().fractional_scale();
-    let shown = state.space.output_geometry(output).and_then(|geo| state.drag_picture_on(geo));
-    shown.map_or_default(|(picture, place)| {
-        smithay::backend::renderer::element::surface::render_elements_from_surface_tree(
-            renderer,
-            picture,
-            place.to_physical(scale).to_i32_round(),
-            scale,
-            1.0,
-            smithay::backend::renderer::element::Kind::Unspecified,
-        )
-    })
-}
-
+/// Draw `output` into the nested desktop's own window: the same picture as a screenshot of it, without the pointer,
+/// which the host's desktop draws.
 fn render_nested_frame(
     backend: &mut winit::WinitGraphicsBackend<GlesRenderer>,
     state: &mut NeoDeskComp,
     output: &Output,
-    damage_tracker: &mut OutputDamageTracker,
+    blur_shaders: Option<&crate::blur::BlurShaders>,
     cursor_cache: &mut CursorThemeCache,
 ) {
     let size = backend.window_size();
@@ -1475,47 +1479,38 @@ fn render_nested_frame(
         crate::capture_render::fulfill_pending_file_captures(state, renderer);
     }
     if !state.protocols.pending_screencopies.is_empty() {
-        let blur_shaders = crate::blur::BlurShaders::compile(renderer).ok();
-        crate::capture_render::fulfill_pending_screencopies(state, renderer, blur_shaders.as_ref(), Some(cursor_cache));
+        crate::capture_render::fulfill_pending_screencopies(state, renderer, blur_shaders, Some(cursor_cache));
     }
+    // OpenGL counts a window's rows from the bottom. Only this drawing is turned over: the apps and the screenshots see
+    // an upright output.
+    let scale = output.current_scale().fractional_scale();
+    let mut tracker = OutputDamageTracker::new(size, scale, Transform::Flipped180);
     if state.is_locked() {
-        // Atomic lock screen guarantee: NEVER render normal desktop windows while locked.
-        let empty: [&smithay::desktop::Space<smithay::desktop::Window>; 0] = [];
+        // Atomic lock screen guarantee: nothing but the lock screen is drawn while locked, no window and no panel.
         let elements: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
             state.lock_surfaces.get(&output.name()).map_or_default(|ls| {
                 smithay::backend::renderer::element::surface::render_elements_from_surface_tree(
                     renderer,
                     ls.wl_surface(),
                     (0, 0),
-                    output.current_scale().fractional_scale(),
+                    scale,
                     1.0,
                     smithay::backend::renderer::element::Kind::Unspecified,
                 )
             });
-        let _ = render_output(
-            output,
-            renderer,
-            &mut framebuffer,
-            1.0,
-            0,
-            empty,
-            &elements,
-            damage_tracker,
-            Color32F::from(LOCKED_BLACK_RGBA),
-        );
+        let _ = tracker.render_output(renderer, &mut framebuffer, 0, &elements, Color32F::from(LOCKED_BLACK_RGBA));
     } else {
-        let custom = drag_picture_elements(state, output, renderer);
-        let _ = render_output(
+        let clear = Color32F::from(state.effects.backdrop_rgba);
+        let (elements, _) = crate::capture_render::build_capture_output_elements(
+            state,
             output,
             renderer,
-            &mut framebuffer,
-            1.0,
-            0,
-            [&state.space],
-            &custom,
-            damage_tracker,
-            Color32F::from(state.effects.backdrop_rgba),
+            blur_shaders,
+            clear,
+            false,
+            None,
         );
+        let _ = tracker.render_output(renderer, &mut framebuffer, 0, &elements, clear);
     }
     drop(framebuffer);
     let _ = backend.submit(Some(&[damage]));
