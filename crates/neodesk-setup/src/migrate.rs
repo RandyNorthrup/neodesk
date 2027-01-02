@@ -2152,7 +2152,7 @@ mod tests {
         fs::create_dir_all(u.join("Library/Safari")).expect("safari");
         fs::write(
             u.join("Library/Safari/Bookmarks.plist"),
-            "<plist><dict><key>URLString</key><string>https://neodesk.org</string></dict></plist>",
+            "<plist><dict><key>URLString</key><string>https://example.org</string></dict></plist>",
         )
         .expect("bm");
 
@@ -2175,7 +2175,7 @@ mod tests {
         assert_eq!(fs::read(dirs.home.join("Videos/clip.mp4")).expect("mp4"), b"video");
         let html = fs::read_to_string(dirs.home.join("Documents/Imported from Mac/Safari Bookmarks.html"))
             .expect("safari html");
-        assert!(html.contains("https://neodesk.org"));
+        assert!(html.contains("https://example.org"));
     }
 
     #[test]

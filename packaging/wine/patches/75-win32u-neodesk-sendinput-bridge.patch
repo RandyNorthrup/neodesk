@@ -1,4 +1,4 @@
-From: Randy Northrup <randy@neodesk.org>
+From: Randy Northrup <randy.northrup@gmail.com>
 Subject: [PATCH 75] win32u: bridge NtUserSendInput keyboard events to neodesk-comp on NeoDesk OS
 
 Under Wayland, Win32 SendInput() normally injects events only into the calling

@@ -1,4 +1,4 @@
-From: NeoDesk OS <dev@neodesk.local>
+From: Randy Northrup <randy.northrup@gmail.com>
 Subject: [PATCH] dxgi: enable composition swapchain bridge by default on NeoDesk OS
 
 NeoDesk OS ships Neutron's DirectComposition swapchain bridge in dcomp.dll

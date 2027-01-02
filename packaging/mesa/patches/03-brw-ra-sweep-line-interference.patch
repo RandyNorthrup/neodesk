@@ -17,7 +17,7 @@ Gen12, Mesa 26.3.2), reducing cold compilation across 118 Adobe Premiere Pro
 2027 OpenCL programs from 301 s to 27.5 s (all 309/309 programs in 88 s
 cold / 12 s warm).
 
-Signed-off-by: Randy Northrup <randy@neodesk.dev>
+Signed-off-by: Randy Northrup <randy.northrup@gmail.com>
 ---
 --- a/src/intel/compiler/brw/brw_reg_allocate.cpp	2026-12-16 14:03:59.572332594 -0800
 +++ b/src/intel/compiler/brw/brw_reg_allocate.cpp	2026-12-16 14:07:45.682685217 -0800

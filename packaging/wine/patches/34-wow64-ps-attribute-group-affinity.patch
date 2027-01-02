@@ -1,4 +1,4 @@
-From: NeoDesk OS <dev@neodesk.local>
+From: Randy Northrup <randy.northrup@gmail.com>
 Subject: [PATCH] wow64: Thunk PS_ATTRIBUTE_GROUP_AFFINITY in ps_attributes_32to64
 
 When a 32-bit WoW64 process calls CreateRemoteThreadEx with

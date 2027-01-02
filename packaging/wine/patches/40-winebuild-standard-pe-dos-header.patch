@@ -1,4 +1,4 @@
-From: NeoDesk OS <dev@neodesk.local>
+From: Randy Northrup <randy.northrup@gmail.com>
 Subject: [PATCH] winebuild: emit standard Windows PE DOS header (e_cblp=0x0090, e_cp=0x0003)
 
 MSVC `link.exe`, GNU `ld` (MinGW-GCC), and every Microsoft Windows system DLL

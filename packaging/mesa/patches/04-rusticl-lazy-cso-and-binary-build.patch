@@ -28,7 +28,7 @@ all 309 Adobe Premiere Pro 2027 OpenCL programs from a cold shader cache:
 - TurbulentDisplaceFrac1DKernel (2 kernels): 99.4s -> 0.3s (331x faster)
 - All 309/309 programs complete in 88s cold / 12s warm with live OpenCL playback.
 
-Signed-off-by: Randy Northrup <randy@neodesk.dev>
+Signed-off-by: Randy Northrup <randy.northrup@gmail.com>
 ---
 --- a/src/gallium/frontends/rusticl/core/kernel.rs	2026-11-18 07:56:09.000000000 -0800
 +++ b/src/gallium/frontends/rusticl/core/kernel.rs	2026-12-16 14:12:45.559748069 -0800
