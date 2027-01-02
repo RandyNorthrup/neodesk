@@ -4999,23 +4999,18 @@ DRILLS = [
         "msstore-get-updates-checks-real-updates",
         "Microsoft Store Get updates button checks for real Store updates instead of only reloading (#504)",
         "crates/neodesk-store/src/msstore_app.rs",
-        "const fn library_get_updates_action() -> LibraryGetUpdatesAction {\n"
-        "    LibraryGetUpdatesAction::CheckStoreUpdates\n"
-        "}",
-        "const fn library_get_updates_action() -> LibraryGetUpdatesAction {\n"
-        "    LibraryGetUpdatesAction::ReloadListOnly\n"
-        "}",
-        (
-            CARGO,
-            "test",
-            "-p",
-            "neodesk-store",
-            "--locked",
-            "--bin",
-            "neodesk-store",
-            "msstore_app::tests::library_get_updates_button_checks_real_updates_not_just_reload",
-        ),
-        r"library_get_updates_button_checks_real_updates_not_just_reload",
+        "        refresh_btn.connect_clicked(move |_| {\n"
+        "            if let Some(win) = weak_r.upgrade() {\n"
+        "                win.check_updates_async();\n"
+        "            }\n"
+        "        });",
+        "        refresh_btn.connect_clicked(move |_| {\n"
+        "            if let Some(win) = weak_r.upgrade() {\n"
+        "                win.refresh_async();\n"
+        "            }\n"
+        "        });",
+        _pytest("tests/ui/test_msstore_updates.py", "-k", "test_library_get_updates_invokes_compat"),
+        r"FAILED .*test_library_get_updates_invokes_compat",
     ),
     Drill(
         "winget-upgrade-covers-msstore-apps",

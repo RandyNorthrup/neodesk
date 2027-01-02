@@ -115,15 +115,42 @@ enum ImageSlot {
     Cover { picture: gtk::Picture },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum LibraryGetUpdatesAction {
-    CheckStoreUpdates,
-    #[allow(dead_code)]
-    ReloadListOnly,
+fn desktop_uses_24h() -> bool {
+    let Some(source) = gio::SettingsSchemaSource::default() else {
+        return false;
+    };
+    if source.lookup("org.gnome.desktop.interface", true).is_none() {
+        return false;
+    }
+    let settings = gio::Settings::new("org.gnome.desktop.interface");
+    settings.string("clock-format") == "24h"
 }
 
-const fn library_get_updates_action() -> LibraryGetUpdatesAction {
-    LibraryGetUpdatesAction::CheckStoreUpdates
+fn format_clock_time(dt: &glib::DateTime, use_24h: bool) -> String {
+    if use_24h {
+        format!("{:02}:{:02}", dt.hour(), dt.minute())
+    } else {
+        let hour = dt.hour();
+        let (h12, suffix) = match hour {
+            0 => (12, "AM"),
+            1..=11 => (hour, "AM"),
+            12 => (12, "PM"),
+            _ => (hour - 12, "PM"),
+        };
+        format!("{h12}:{:02} {suffix}", dt.minute())
+    }
+}
+
+fn format_check_datetime(checked: &glib::DateTime, now: &glib::DateTime, use_24h: bool) -> String {
+    let time_part = format_clock_time(checked, use_24h);
+    if checked.ymd() == now.ymd() {
+        format!("today at {time_part}")
+    } else if now.add_days(-1).is_ok_and(|y| y.ymd() == checked.ymd()) {
+        format!("yesterday at {time_part}")
+    } else {
+        let date_part = checked.format("%b %-d").map_or_else(|_| "earlier".to_owned(), |s| s.to_string());
+        format!("{date_part} at {time_part}")
+    }
 }
 
 fn format_library_update_summary(
@@ -148,11 +175,8 @@ fn format_library_update_summary(
     }
 }
 
-fn format_local_check_timestamp() -> String {
-    glib::DateTime::now_local()
-        .or_else(|_| glib::DateTime::now_utc())
-        .and_then(|dt| dt.format("today at %H:%M"))
-        .map_or_else(|_| "just now".to_owned(), |s| s.to_string())
+fn format_batch_update_failures(failures: &[String]) -> Option<String> {
+    if failures.is_empty() { None } else { Some(format!("Could not update: {}.", failures.join("; "))) }
 }
 
 enum MsWorkerEvent {
@@ -163,7 +187,7 @@ enum MsWorkerEvent {
     UpdatesChecked {
         installed: Vec<AppEntry>,
         account: Option<msstore::MsAccountInfo>,
-        checked_at: String,
+        checked_at: Option<glib::DateTime>,
         result: Result<msstore::StoreUpdateCheckReport, String>,
     },
     HomeLoaded(StoreHomeCharts),
@@ -800,9 +824,11 @@ pub struct MsStoreWindow {
     account: RefCell<Option<msstore::MsAccountInfo>>,
     checking_updates: Cell<bool>,
     available_updates: RefCell<HashMap<String, msstore::StoreAppUpdate>>,
-    last_update_check: RefCell<Option<String>>,
+    last_update_check: RefCell<Option<glib::DateTime>>,
     last_update_error: RefCell<Option<String>>,
     update_queue: RefCell<Vec<msstore::StoreAppUpdate>>,
+    update_batch_active: Cell<bool>,
+    update_batch_failures: RefCell<Vec<String>>,
     active_install: RefCell<Option<ActiveInstall>>,
     busy_uninstall_id: RefCell<Option<String>>,
     progress_bindings: RefCell<Vec<ProgressBinding>>,
@@ -900,6 +926,8 @@ impl MsStoreWindow {
             last_update_check: RefCell::new(None),
             last_update_error: RefCell::new(None),
             update_queue: RefCell::new(Vec::new()),
+            update_batch_active: Cell::new(false),
+            update_batch_failures: RefCell::new(Vec::new()),
             active_install: RefCell::new(None),
             busy_uninstall_id: RefCell::new(None),
             progress_bindings: RefCell::new(Vec::new()),
@@ -1279,7 +1307,7 @@ impl MsStoreWindow {
             let installed = msstore::list_installed_msstore();
             let account = msstore::linked_microsoft_account_info();
             let result = msstore::check_msstore_updates_cli();
-            let checked_at = format_local_check_timestamp();
+            let checked_at = glib::DateTime::now_local().or_else(|_| glib::DateTime::now_utc()).ok();
             let _ = tx.send(MsWorkerEvent::UpdatesChecked { installed, account, checked_at, result });
             wake_msstore_ui();
         });
@@ -1332,6 +1360,8 @@ impl MsStoreWindow {
         let Some(first) = updates.first().cloned() else {
             return;
         };
+        self.update_batch_active.set(true);
+        self.update_batch_failures.borrow_mut().clear();
         self.update_queue.replace(updates.into_iter().skip(1).collect());
         self.start_update_for(&first);
     }
@@ -1539,7 +1569,7 @@ impl MsStoreWindow {
                             map.insert(u.product_id.to_ascii_uppercase(), u);
                         }
                         self.available_updates.replace(map);
-                        self.last_update_check.replace(Some(checked_at));
+                        self.last_update_check.replace(checked_at);
                         if report.errors.is_empty() {
                             self.last_update_error.replace(None);
                             self.hide_notice();
@@ -1662,9 +1692,12 @@ impl MsStoreWindow {
                 } else {
                     self.busy_uninstall_id.replace(None);
                 }
+                let in_batch = installed && self.update_batch_active.get();
                 match result {
                     Ok(()) => {
-                        self.hide_notice();
+                        if !in_batch {
+                            self.hide_notice();
+                        }
                         self.available_updates.borrow_mut().remove(&product_id.to_ascii_uppercase());
                         if let Some(mut card) = self.active_detail_card.borrow().clone()
                             && card.product_id.eq_ignore_ascii_case(&product_id)
@@ -1679,23 +1712,34 @@ impl MsStoreWindow {
                             self.active_detail_full.replace(Some(det));
                         }
                         self.refresh_async();
-                        let next_queued = if installed {
-                            let mut q = self.update_queue.borrow_mut();
-                            if q.is_empty() { None } else { Some(q.remove(0)) }
-                        } else {
-                            None
-                        };
-                        if let Some(next_upd) = next_queued {
-                            self.start_update_for(&next_upd);
-                        } else {
-                            self.render_current_page();
-                        }
                     }
                     Err(err) => {
-                        self.update_queue.borrow_mut().clear();
-                        self.show_notice(&format!("Could not complete action for {title}: {err}"), true);
-                        self.render_current_page();
+                        if in_batch {
+                            self.update_batch_failures.borrow_mut().push(format!("{title} ({err})"));
+                        } else {
+                            self.show_notice(&format!("Could not complete action for {title}: {err}"), true);
+                        }
                     }
+                }
+                let next_queued = if in_batch {
+                    let mut q = self.update_queue.borrow_mut();
+                    if q.is_empty() { None } else { Some(q.remove(0)) }
+                } else {
+                    None
+                };
+                if let Some(next_upd) = next_queued {
+                    self.start_update_for(&next_upd);
+                } else {
+                    if in_batch {
+                        self.update_batch_active.set(false);
+                        let failures = std::mem::take(&mut *self.update_batch_failures.borrow_mut());
+                        if let Some(msg) = format_batch_update_failures(&failures) {
+                            self.show_notice(&msg, true);
+                        } else {
+                            self.hide_notice();
+                        }
+                    }
+                    self.render_current_page();
                 }
             }
             MsWorkerEvent::SignInFinished { ok, message } => {
@@ -2830,10 +2874,7 @@ impl MsStoreWindow {
         let weak_r = Rc::downgrade(self);
         refresh_btn.connect_clicked(move |_| {
             if let Some(win) = weak_r.upgrade() {
-                match library_get_updates_action() {
-                    LibraryGetUpdatesAction::CheckStoreUpdates => win.check_updates_async(),
-                    LibraryGetUpdatesAction::ReloadListOnly => win.refresh_async(),
-                }
+                win.check_updates_async();
             }
         });
         hdr.append(&h);
@@ -2841,10 +2882,14 @@ impl MsStoreWindow {
         self.content_box.append(&hdr);
 
         let updates_map = self.available_updates.borrow().clone();
+        let formatted_checked_at = self.last_update_check.borrow().as_ref().map(|dt| {
+            let now = glib::DateTime::now_local().or_else(|_| glib::DateTime::now_utc()).unwrap_or_else(|_| dt.clone());
+            format_check_datetime(dt, &now, desktop_uses_24h())
+        });
         let summary_text = format_library_update_summary(
             checking,
             updates_map.len(),
-            self.last_update_check.borrow().as_deref(),
+            formatted_checked_at.as_deref(),
             self.last_update_error.borrow().as_deref(),
         );
         if let Some(summary) = summary_text {
@@ -3440,6 +3485,7 @@ fn build_ms_rail() -> MsRailParts {
         }
         let btn = gtk::Button::new();
         btn.add_css_class("ms-rail-btn");
+        btn.update_property(&[gtk::accessible::Property::Label(nav.label())]);
         let inner =
             gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(3).halign(gtk::Align::Center).build();
         let ico = gtk::Image::from_icon_name(nav.icon());
@@ -3710,16 +3756,7 @@ mod tests {
     }
 
     #[test]
-    fn library_get_updates_button_checks_real_updates_not_just_reload() {
-        assert_eq!(
-            library_get_updates_action(),
-            LibraryGetUpdatesAction::CheckStoreUpdates,
-            "Get updates button must check real Store updates rather than only reloading the list"
-        );
-    }
-
-    #[test]
-    fn library_update_summary_reports_updates_up_to_date_timestamp_and_errors() {
+    fn library_update_summary_and_clock_formatting_cover_12h_24h_days_and_batch_failures() {
         assert_eq!(format_library_update_summary(false, 0, None, None), None);
         assert_eq!(format_library_update_summary(true, 0, None, None).as_deref(), Some("Checking for updates…"));
         assert_eq!(
@@ -3737,6 +3774,24 @@ mod tests {
         assert_eq!(
             format_library_update_summary(false, 0, Some("today at 11:35"), Some("network offline")).as_deref(),
             Some("Could not check for updates: network offline")
+        );
+
+        let tz = glib::TimeZone::utc();
+        let checked = glib::DateTime::new(&tz, 2027, 1, 2, 14, 5, 0.0).expect("checked dt");
+        let same_day = glib::DateTime::new(&tz, 2027, 1, 2, 18, 0, 0.0).expect("same day");
+        let next_day = glib::DateTime::new(&tz, 2027, 1, 3, 9, 0, 0.0).expect("next day");
+        let later_day = glib::DateTime::new(&tz, 2027, 1, 5, 9, 0, 0.0).expect("later day");
+        assert_eq!(format_check_datetime(&checked, &same_day, true), "today at 14:05");
+        assert_eq!(format_check_datetime(&checked, &same_day, false), "today at 2:05 PM");
+        assert_eq!(format_check_datetime(&checked, &next_day, true), "yesterday at 14:05");
+        assert_eq!(format_check_datetime(&checked, &next_day, false), "yesterday at 2:05 PM");
+        assert_eq!(format_check_datetime(&checked, &later_day, true), "Jan 2 at 14:05");
+        assert_eq!(format_check_datetime(&checked, &later_day, false), "Jan 2 at 2:05 PM");
+
+        assert_eq!(format_batch_update_failures(&[]), None);
+        assert_eq!(
+            format_batch_update_failures(&["VLC (Close VLC to update it)".to_owned()]).as_deref(),
+            Some("Could not update: VLC (Close VLC to update it).")
         );
     }
 }

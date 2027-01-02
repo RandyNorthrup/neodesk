@@ -14,12 +14,15 @@
 //! Every installed Store app automatically receives a native zero-branding `.desktop` launcher, extracted icon,
 //! and clean 1-click uninstall support.
 
+use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 
 use neodesk_compat_core::pkgmgr::{
     InstalledPackage, PackageLedger, PkgSource, ResolvedWingetInstaller, WingetInstallerType, WingetSwitches,
@@ -107,27 +110,64 @@ fn is_placeholder_version(raw: &str) -> bool {
         || t.eq_ignore_ascii_case("installed")
 }
 
-fn parse_numeric_version_segments(raw: &str) -> Vec<u64> {
-    let trimmed = raw.trim().trim_start_matches(['v', 'V']);
-    let main = trimmed.split(['-', '+', ' ']).next().unwrap_or("");
-    let mut parts = Vec::new();
-    for seg in main.split('.') {
-        let digits: String = seg.chars().take_while(char::is_ascii_digit).collect();
-        if let Ok(n) = digits.parse::<u64>() {
-            parts.push(n);
-        } else if !seg.is_empty() {
-            return Vec::new();
-        }
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct VersionPart {
+    number: u64,
+    other: String,
+}
+
+impl VersionPart {
+    fn parse(raw: &str) -> Self {
+        let digit_end = raw.bytes().take_while(u8::is_ascii_digit).count();
+        let number = if digit_end == 0 { 0 } else { raw[..digit_end].parse::<u64>().unwrap_or(u64::MAX) };
+        let other = raw[digit_end..].to_ascii_lowercase();
+        Self { number, other }
+    }
+
+    fn is_zero(&self) -> bool {
+        self.number == 0 && self.other.is_empty()
+    }
+}
+
+impl Ord for VersionPart {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.number
+            .cmp(&other.number)
+            // Winget `Version::Part`: a part with no trailing text (`1.2.3`) is newer than one with
+            // trailing text (`1.2.3-rc1`).
+            .then_with(|| self.other.is_empty().cmp(&other.other.is_empty()))
+            .then_with(|| self.other.cmp(&other.other))
+    }
+}
+
+impl PartialOrd for VersionPart {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+fn parse_winget_version_parts(raw: &str) -> Vec<VersionPart> {
+    let trimmed = raw.trim();
+    let stripped = match trimmed.as_bytes() {
+        [b'v' | b'V', next, ..] if next.is_ascii_digit() => &trimmed[1..],
+        _ => trimmed,
+    };
+    let mut parts: Vec<VersionPart> = stripped.split('.').map(VersionPart::parse).collect();
+    while parts.last().is_some_and(VersionPart::is_zero) {
+        parts.pop();
     }
     parts
 }
 
 /// Return `true` when `available` represents a newer release than `installed`.
 ///
-/// Compares dotted numeric segments (`u64`) with trailing-zero normalization (`3.0.21 == 3.0.21.0`,
-/// `1.10.0 > 1.9.5`, `2021.2607.0.0 > 2021.2400.0.0`). An empty or placeholder installed version
-/// (`"unknown"`, `"latest"`, `"installed"`) is treated as older than any concrete available version,
-/// while an empty or placeholder available version never advertises an update.
+/// Follows winget's `Versions.cpp` `Version::Part` rule: split on `.`, parse each part as a
+/// leading numeric value plus trailing text, compare numbers first, then treat an empty suffix
+/// (`1.2.3`) as newer than a non-empty suffix (`1.2.3-rc1`), then compare suffixes
+/// case-insensitively (`2024-11-05 < 2024-12-01`, `1.2.3-beta2 < 1.2.3-beta3`), ignoring trailing
+/// `.0` parts. An empty or placeholder installed version (`"unknown"`, `"latest"`, `"installed"`)
+/// is treated as older than any concrete available version, while an empty or placeholder available
+/// version never advertises an update.
 #[must_use]
 pub fn is_version_newer(installed: &str, available: &str) -> bool {
     if is_placeholder_version(available) {
@@ -136,20 +176,20 @@ pub fn is_version_newer(installed: &str, available: &str) -> bool {
     if is_placeholder_version(installed) {
         return true;
     }
-    let inst = parse_numeric_version_segments(installed);
-    let avail = parse_numeric_version_segments(available);
-    if !inst.is_empty() && !avail.is_empty() {
-        let len = inst.len().max(avail.len());
-        for idx in 0..len {
-            let a = inst.get(idx).copied().unwrap_or(0);
-            let b = avail.get(idx).copied().unwrap_or(0);
-            if b != a {
-                return b > a;
-            }
+    let inst = parse_winget_version_parts(installed);
+    let avail = parse_winget_version_parts(available);
+    let zero = VersionPart { number: 0, other: String::new() };
+    let len = inst.len().max(avail.len());
+    for idx in 0..len {
+        let a = inst.get(idx).unwrap_or(&zero);
+        let b = avail.get(idx).unwrap_or(&zero);
+        match b.cmp(a) {
+            Ordering::Greater => return true,
+            Ordering::Less => return false,
+            Ordering::Equal => {}
         }
-        return false;
     }
-    !installed.trim().eq_ignore_ascii_case(available.trim())
+    false
 }
 
 /// Latest release version reported by Microsoft Store for a single product (`#504`).
@@ -897,26 +937,50 @@ pub fn check_msstore_updates(dirs: &XdgDirs, filter: Option<&str>) -> Result<MsS
         })
         .collect();
 
-    let mut updates = Vec::new();
-    let mut errors = Vec::new();
-    for (pid, app_id, name, installed_version) in &installed {
-        match check_latest_msstore_version(pid, &work.0) {
-            Ok(latest) => {
-                if is_version_newer(installed_version, &latest.version) {
-                    let display_name = if name.trim().is_empty() { latest.name } else { name.clone() };
-                    updates.push(MsStoreAvailableUpdate {
-                        product_id: pid.clone(),
-                        app_id: app_id.clone(),
-                        name: display_name,
-                        installed_version: installed_version.clone(),
-                        available_version: latest.version,
-                        kind: latest.kind,
-                    });
+    // Pre-materialize the pinned CA bundle once before spawning parallel workers so threads never race writing it.
+    let _ = ensure_pinned_ms_ca_path(&work.0);
+    let updates = Mutex::new(Vec::new());
+    let errors = Mutex::new(Vec::new());
+    let next_idx = AtomicUsize::new(0);
+    let worker_count = installed.len().clamp(1, 4);
+    std::thread::scope(|scope| {
+        for _ in 0..worker_count {
+            scope.spawn(|| {
+                loop {
+                    let idx = next_idx.fetch_add(1, AtomicOrdering::Relaxed);
+                    let Some((pid, app_id, name, installed_version)) = installed.get(idx) else {
+                        break;
+                    };
+                    match check_latest_msstore_version(pid, &work.0) {
+                        Ok(latest) => {
+                            if is_version_newer(installed_version, &latest.version) {
+                                let display_name = if name.trim().is_empty() { latest.name } else { name.clone() };
+                                if let Ok(mut guard) = updates.lock() {
+                                    guard.push(MsStoreAvailableUpdate {
+                                        product_id: pid.clone(),
+                                        app_id: app_id.clone(),
+                                        name: display_name,
+                                        installed_version: installed_version.clone(),
+                                        available_version: latest.version,
+                                        kind: latest.kind,
+                                    });
+                                }
+                            }
+                        }
+                        Err(err) => {
+                            if let Ok(mut guard) = errors.lock() {
+                                guard.push(format!("{name} ({pid}): {err}"));
+                            }
+                        }
+                    }
                 }
-            }
-            Err(err) => errors.push(format!("{name} ({pid}): {err}")),
+            });
         }
-    }
+    });
+    let mut updates = updates.into_inner().unwrap_or_default();
+    updates.sort_by_key(|u| u.name.to_ascii_lowercase());
+    let mut errors = errors.into_inner().unwrap_or_default();
+    errors.sort();
 
     let checked_at_utc = glib::DateTime::now_utc()
         .and_then(|d| d.format("%Y-%m-%dT%H:%M:%SZ"))
@@ -936,7 +1000,12 @@ pub fn install_msstore_product(dirs: &XdgDirs, product_id: &str) -> Result<Insta
         return Err(format!("invalid Microsoft Store Product ID '{pid}'"));
     }
     let app_id = msstore_app_id(pid);
-    let existed_before = prefix_dir(dirs, &app_id).join("manifest.toml").is_file();
+    let existing_pfx = prefix_dir(dirs, &app_id);
+    let existing_manifest = load_manifest(&existing_pfx).ok();
+    let existed_before = existing_manifest.is_some();
+    if let Some(ref manifest) = existing_manifest {
+        crate::pkgmgr::ensure_prefix_not_running(&existing_pfx, &manifest.name)?;
+    }
     let work = TempWorkDir(pkgmgr_temp_dir(dirs, &app_id)?);
     emit_gui_progress(0, "", "", "Starting download");
 
@@ -1147,12 +1216,18 @@ mod tests {
         assert_eq!(extract_msstore_product_id("Microsoft.PowerToys"), None);
         assert_eq!(extract_msstore_product_id("msstore-../bad"), None);
 
-        // Win32 PackageVersion comparisons.
+        // Win32 PackageVersion & winget Version::Part comparisons (hyphenated dates & prereleases).
         assert!(is_version_newer("3.0.20", "3.0.21"));
         assert!(is_version_newer("1.9.5", "1.10.0"));
         assert!(!is_version_newer("3.0.21", "3.0.21"));
         assert!(!is_version_newer("3.0.21", "3.0.21.0"));
         assert!(!is_version_newer("3.0.22", "3.0.21"));
+        assert!(is_version_newer("2024-11-05", "2024-12-01"));
+        assert!(!is_version_newer("2024-12-01", "2024-11-05"));
+        assert!(is_version_newer("1.2.3-beta2", "1.2.3-beta3"));
+        assert!(!is_version_newer("1.2.3-beta3", "1.2.3-beta2"));
+        assert!(is_version_newer("1.2.3-rc1", "1.2.3"));
+        assert!(!is_version_newer("1.2.3", "1.2.3-rc1"));
 
         // MSIX PackageMoniker 4-part tuple comparisons.
         assert!(is_version_newer("2021.2400.0.0", "2021.2607.0.0"));

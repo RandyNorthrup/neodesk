@@ -1651,13 +1651,25 @@ fn parse_appx_manifest_display_name(extract_dir: &Path) -> Option<String> {
     if raw.is_empty() || raw.starts_with("ms-resource:") { None } else { Some(raw.to_owned()) }
 }
 
-/// Extract a local `.msix` / `.appx` / `.msixbundle` / `.appxbundle` package cleanly into
+/// Refuse updating an app whose Wine prefix currently has live processes so files are never
+/// swapped out from underneath a running program (`#504`).
+pub(crate) fn ensure_prefix_not_running(pfx: &Path, display_name: &str) -> Result<(), String> {
+    let wine_pfx = pfx.join("pfx");
+    if crate::any_wine_process_in_prefix(&wine_pfx) {
+        let label = display_name.trim();
+        let who = if label.is_empty() { "the app" } else { label };
+        return Err(format!("Close {who} to update it"));
+    }
+    Ok(())
+}
+
 /// Atomically unpack an MSIX/APPX (or `.msixbundle`/`.appxbundle`) into
-/// `pfx/drive_c/Program Files/<app_id>` and return its primary `(display_name, executable)`
-/// resolved from `AppxManifest.xml` (or the program that fits the app best, if the package names none).
+/// `pfx/drive_c/Program Files/<app_id>` and return its primary `(display_name, executable)`.
 ///
-/// Unpacks and validates in a sibling staging directory first so failed or corrupt updates never
-/// clobber an existing working installation, while user settings in `pfx/drive_c/users/` and
+/// Resolves the primary executable from `AppxManifest.xml` (or the best candidate if the package
+/// names none). Unpacks and validates into a sibling staging directory first, checks that no Wine
+/// process is running in the prefix, and atomically swaps via `renameat2(RENAME_EXCHANGE)` so
+/// there is no gap between old and new versions while user settings in `pfx/drive_c/users/` and
 /// registry hives stay untouched.
 pub(crate) fn install_local_msix_into_prefix(
     source_path: &Path,
@@ -1670,7 +1682,11 @@ pub(crate) fn install_local_msix_into_prefix(
     let safe_id = sanitize_app_id(app_id);
     let target_dir = prog_files.join(&safe_id);
     let staging_dir = prog_files.join(format!(".{safe_id}.neodesk-staging"));
-    let backup_dir = prog_files.join(format!(".{safe_id}.neodesk-backup"));
+    let legacy_backup_dir = prog_files.join(format!(".{safe_id}.neodesk-backup"));
+    let _ = paths::remove_tree(&legacy_backup_dir);
+    if target_dir.exists() {
+        ensure_prefix_not_running(pfx, fallback_name)?;
+    }
     let _ = paths::remove_tree(&staging_dir);
     fs::create_dir_all(&staging_dir).map_err(|err| format!("create package staging dir: {err}"))?;
 
@@ -1718,21 +1734,27 @@ pub(crate) fn install_local_msix_into_prefix(
         }
     };
 
-    let _ = paths::remove_tree(&backup_dir);
-    let had_existing = target_dir.exists();
-    if had_existing && let Err(err) = fs::rename(&target_dir, &backup_dir) {
-        let _ = paths::remove_tree(&staging_dir);
-        return Err(format!("backup existing package dir: {err}"));
-    }
-    if let Err(err) = fs::rename(&staging_dir, &target_dir) {
-        if had_existing {
-            let _ = fs::rename(&backup_dir, &target_dir);
+    if target_dir.exists() {
+        if let Err(err) = ensure_prefix_not_running(pfx, &name) {
+            let _ = paths::remove_tree(&staging_dir);
+            return Err(err);
+        }
+        // Zero-gap atomic directory exchange: `target_dir` receives the new version and
+        // `staging_dir` receives the old version in a single kernel operation.
+        if let Err(err) = rustix::fs::renameat_with(
+            rustix::fs::CWD,
+            &staging_dir,
+            rustix::fs::CWD,
+            &target_dir,
+            rustix::fs::RenameFlags::EXCHANGE,
+        ) {
+            let _ = paths::remove_tree(&staging_dir);
+            return Err(format!("swap updated package dir: {err}"));
         }
         let _ = paths::remove_tree(&staging_dir);
-        return Err(format!("activate updated package dir: {err}"));
-    }
-    if had_existing {
-        let _ = paths::remove_tree(&backup_dir);
+    } else if let Err(err) = fs::rename(&staging_dir, &target_dir) {
+        let _ = paths::remove_tree(&staging_dir);
+        return Err(format!("activate package dir: {err}"));
     }
 
     let executable = target_dir.join(rel_exe);
@@ -1777,6 +1799,11 @@ pub fn install_winget_package(
         locale.package_name.clone().or_else(|| manifest_yaml.package_name.clone()).unwrap_or_else(|| hit.name.clone());
 
     let app_id = package_app_id(PkgSource::Winget, &hit.id);
+    let existing_pfx = prefix_dir(dirs, &app_id);
+    let existed_before = existing_pfx.join("manifest.toml").is_file();
+    if existed_before {
+        ensure_prefix_not_running(&existing_pfx, &display_name)?;
+    }
     let work = TempWorkDir(pkgmgr_temp_dir(dirs, &app_id)?);
 
     let default_fname = match resolved.installer_type {
@@ -1818,7 +1845,7 @@ pub fn install_winget_package(
         override_args,
         checksum_verified,
     );
-    if install_res.is_err() {
+    if install_res.is_err() && !existed_before {
         let _ = uninstall_installed_app(dirs, &app_id);
     }
     install_res
@@ -1839,6 +1866,7 @@ pub(crate) fn install_winget_payload(
     override_args: Option<&str>,
     checksum_verified: bool,
 ) -> Result<InstalledPackage, String> {
+    ensure_prefix_not_running(pfx, display_name)?;
     let before = BeforeInstall::look(pfx);
     let mut named_by_package: Option<PrimaryLaunch> = None;
     let mut explicit_candidates: Vec<DiscoveredCandidate> = Vec::new();
@@ -3038,6 +3066,31 @@ fn collect_winget_upgrade_candidates(
     installed
 }
 
+fn print_winget_upgrade_list(
+    pending: &[(InstalledPackage, String, WingetUpgradeSource)],
+    had_lookup_err: bool,
+) -> ExitCode {
+    if pending.is_empty() {
+        if had_lookup_err {
+            err_line("Could not check all installed packages for upgrades.");
+        } else {
+            out_line("No installed winget or Microsoft Store packages have available upgrades.");
+        }
+    } else {
+        out_line(&format!("{:<30} {:<34} {:<14} Available", "Name", "Id", "Version"));
+        out_line(&"-".repeat(92));
+        for (pkg, avail, _) in pending {
+            out_line(&format!(
+                "{:<30} {:<34} {:<14} {avail}",
+                truncate_col(&pkg.name, 29),
+                truncate_col(&pkg.id, 33),
+                truncate_col(&pkg.version, 13),
+            ));
+        }
+    }
+    if had_lookup_err { ExitCode::FAILURE } else { ExitCode::SUCCESS }
+}
+
 fn run_winget_upgrade(dirs: &XdgDirs, args: &[String]) -> ExitCode {
     let upgrade_all = args.iter().any(|a| a == "--all" || a == "-r");
     let target = args.iter().find(|a| !a.starts_with('-')).map(String::as_str);
@@ -3080,14 +3133,22 @@ fn run_winget_upgrade(dirs: &XdgDirs, args: &[String]) -> ExitCode {
     };
 
     let mut pending: Vec<(InstalledPackage, String, WingetUpgradeSource)> = Vec::new();
+    let mut had_lookup_err = false;
     for pkg in &installed {
         match classify_winget_upgrade_source(&pkg.id) {
             WingetUpgradeSource::WingetCatalog => {
-                if let Some(ref db) = db_path
-                    && let Ok(hit) = resolve_winget_hit(db, &pkg.id, true)
-                    && crate::msstore::is_version_newer(&pkg.version, &hit.version)
-                {
-                    pending.push((pkg.clone(), hit.version, WingetUpgradeSource::WingetCatalog));
+                if let Some(ref db) = db_path {
+                    match resolve_winget_hit(db, &pkg.id, true) {
+                        Ok(hit) => {
+                            if crate::msstore::is_version_newer(&pkg.version, &hit.version) {
+                                pending.push((pkg.clone(), hit.version, WingetUpgradeSource::WingetCatalog));
+                            }
+                        }
+                        Err(err) => {
+                            err_line(&format!("winget upgrade: could not check {} ({}): {err}", pkg.name, pkg.id));
+                            had_lookup_err = true;
+                        }
+                    }
                 }
             }
             WingetUpgradeSource::MicrosoftStore(pid) => {
@@ -3098,7 +3159,10 @@ fn run_winget_upgrade(dirs: &XdgDirs, args: &[String]) -> ExitCode {
                                 pending.push((pkg.clone(), latest.version, WingetUpgradeSource::MicrosoftStore(pid)));
                             }
                         }
-                        Err(err) => err_line(&format!("winget upgrade: could not check {} ({pid}): {err}", pkg.name)),
+                        Err(err) => {
+                            err_line(&format!("winget upgrade: could not check {} ({pid}): {err}", pkg.name));
+                            had_lookup_err = true;
+                        }
                     }
                 }
             }
@@ -3106,24 +3170,10 @@ fn run_winget_upgrade(dirs: &XdgDirs, args: &[String]) -> ExitCode {
     }
 
     if !upgrade_all && target.is_none() {
-        if pending.is_empty() {
-            out_line("No installed winget or Microsoft Store packages have available upgrades.");
-        } else {
-            out_line(&format!("{:<30} {:<34} {:<14} Available", "Name", "Id", "Version"));
-            out_line(&"-".repeat(92));
-            for (pkg, avail, _) in pending {
-                out_line(&format!(
-                    "{:<30} {:<34} {:<14} {avail}",
-                    truncate_col(&pkg.name, 29),
-                    truncate_col(&pkg.id, 33),
-                    truncate_col(&pkg.version, 13),
-                ));
-            }
-        }
-        return ExitCode::SUCCESS;
+        return print_winget_upgrade_list(&pending, had_lookup_err);
     }
 
-    let mut had_err = false;
+    let mut had_err = had_lookup_err;
     for (pkg, avail, src) in pending {
         out_line(&format!("Upgrading {} ({} -> {avail})...", pkg.id, pkg.version));
         let res = match src {
@@ -4290,9 +4340,24 @@ mod primary_launcher_selection_tests {
         assert!(fs::read(&s1.executable).expect("v1 still intact").ends_with(b"VER_1"));
         assert_eq!(fs::read_to_string(&settings_file).expect("settings intact"), "theme=dark\n");
 
-        // Valid v2 update atomically swaps the binary AND keeps user settings intact.
+        // Valid v2 update atomically swaps the binary via RENAME_EXCHANGE AND keeps user settings intact.
         let v2_msix = td.path().join("app-v2.msix");
         make_msix(&v2_msix, b"VER_2");
+
+        // While a process is running in the prefix (`WINEPREFIX=<pfx>/pfx`), updating MUST be refused
+        // with a plain message without touching or moving any installed file.
+        let mut live_proc = Command::new("/usr/bin/sleep")
+            .arg("30")
+            .env("WINEPREFIX", pfx.join("pfx"))
+            .spawn()
+            .expect("spawn dummy prefix process");
+        let running_err = install_local_msix_into_prefix(&v2_msix, &pfx, "msstore-9testapp00001", "TestApp")
+            .expect_err("running app must refuse update");
+        let _ = live_proc.kill();
+        let _ = live_proc.wait();
+        assert_eq!(running_err, "Close TestApp to update it");
+        assert!(fs::read(&s1.executable).expect("v1 untouched while running").ends_with(b"VER_1"));
+
         let s2 = install_local_msix_into_prefix(&v2_msix, &pfx, "msstore-9testapp00001", "TestApp").expect("v2 update");
         assert_eq!(s2.executable, s1.executable);
         assert!(fs::read(&s2.executable).expect("read v2").ends_with(b"VER_2"));
