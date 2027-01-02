@@ -6,6 +6,7 @@
 import functools
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -23,6 +24,7 @@ SYSTEMD_RUN = '#!/bin/sh\nwhile [ "$1" != "--" ]; do shift; done; shift\nexec "$
 
 BUILD_ENV = dict(os.environ)  # read at import, before tests point HOME at a temporary folder (rustup reads it)
 BUILD_TIMEOUT_S = 1800
+LOG_TIMEOUT_S = 20.0
 PROGRAMS = ("neodesk", "neodesk-comp", "neodesk-shell", "neodesk-bar", "neodesk-indexer")
 
 
@@ -197,6 +199,19 @@ class HeadlessSession:
         """What the program started with ``tag`` has said so far."""
         p = self._log_path(tag)
         return p.read_text(encoding="utf-8", errors="replace").strip() if p.is_file() else ""
+
+    def wait_for_log(self, tag: str, what: re.Pattern[str], times: int, otherwise: str) -> None:
+        """Wait until the log of ``tag`` has told of ``what`` that many times (``WAYLAND_DEBUG`` tells a lot)."""
+        deadline = time.monotonic() + LOG_TIMEOUT_S
+        while (came := len(what.findall(self.read_log(tag)))) < times:
+            assert time.monotonic() < deadline, f"{otherwise} ({came} of {times} times)"
+            time.sleep(0.05)
+
+    def press(self, *keycodes: int) -> None:
+        """Press the keys one after the other, and let them go in the opposite order."""
+        for keycode, pressed in [*((k, True) for k in keycodes), *((k, False) for k in reversed(keycodes))]:
+            reply = comp_ipc(self.comp_sock, {"cmd": "inject_key", "keycode": keycode, "pressed": pressed})
+            assert reply["status"] == "ok", reply
 
     def spawn(self, args: list[str], tag: str | None = None) -> subprocess.Popen[bytes]:
         """Start a program in the session (with ``tag``, what it says is kept for ``read_log``)."""
