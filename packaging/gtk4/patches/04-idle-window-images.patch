@@ -1,0 +1,202 @@
+gdkvulkancontext: Give the images of an idle window back
+
+A window drawn with Vulkan has a swapchain of 4 images of its size. While it
+draws it needs them. Afterwards one of them is on the screen and the other
+three wait, and when the window is hidden all four do. At 1920x1080 an image is
+8 MB, at 3840x2160 it is 32 MB, for every window that is open and for every
+window that a program keeps to show it again.
+
+Now a window that has drawn nothing for 30 seconds gives its swapchain back.
+What it shows stays on the screen: the compositor keeps the image that it has,
+which the Wayland protocol allows as long as nobody writes to it any more. The
+next frame makes a new swapchain and draws the whole window.
+
+A window that draws all the time wakes up once in 30 seconds for this, an idle
+one once and then never again.
+
+--- a/gdk/gdkvulkancontext.c
++++ b/gdk/gdkvulkancontext.c
+@@ -33,6 +33,7 @@
+ #include "gdkdmabuffourccprivate.h"
+ #include "gdkdmabuftextureprivate.h"
+ #include "gdkdisplayprivate.h"
++#include "gdkprivate.h"
+ #include "gdkprofilerprivate.h"
+ #include "gdkmemorytexture.h"
+ 
+@@ -62,6 +63,9 @@
+ /* arbitrarily chosen to be 2 * GSK_GPU_MAX_FRAMES */
+ #define MAX_PRESENTS 8
+ 
++/* So many seconds after the last frame, the swapchain gives its images back */
++#define SWAPCHAIN_IDLE_SECONDS 30
++
+ typedef struct _GdkVulkanPresent GdkVulkanPresent;
+ struct _GdkVulkanPresent
+ {
+@@ -107,6 +111,9 @@
+ 
+   GdkVulkanPresent presents[MAX_PRESENTS];
+   gsize latest_present;
++
++  gint64 last_frame_time;
++  guint idle_id;
+ #endif
+ 
+   guint vulkan_ref: 1;
+@@ -762,6 +769,9 @@
+             }
+         }
+ 
++      if (n_fences == 0)
++        return;
++
+       GDK_VK_CHECK (vkWaitForFences, gdk_vulkan_context_get_device (self),
+                                      n_fences,
+                                      fences,
+@@ -818,6 +828,68 @@
+ }
+ 
+ static void
++gdk_vulkan_context_drop_swapchain (GdkVulkanContext *self)
++{
++  GdkVulkanContextPrivate *priv = gdk_vulkan_context_get_instance_private (self);
++  guint i;
++
++  for (i = 0; i < priv->n_images; i++)
++    {
++      cairo_region_destroy (priv->regions[i]);
++    }
++  g_clear_pointer (&priv->regions, g_free);
++  g_clear_pointer (&priv->images, g_free);
++  priv->n_images = 0;
++
++  if (priv->swapchain != VK_NULL_HANDLE)
++    {
++      gdk_vulkan_context_unref_swapchain (self, priv->swapchain);
++      priv->swapchain = VK_NULL_HANDLE;
++    }
++}
++
++/* A swapchain has 4 images of the window's size, and only one of them is on
++ * the screen while nothing is drawn. None is when the window is hidden. So
++ * an idle window gives them all back: the compositor keeps the one it shows,
++ * and the next frame makes a new swapchain.
++ */
++static gboolean
++gdk_vulkan_context_idle_cb (gpointer data)
++{
++  GdkVulkanContext *self = data;
++  GdkVulkanContextPrivate *priv = gdk_vulkan_context_get_instance_private (self);
++  gint64 idle_seconds;
++  gsize i;
++
++  idle_seconds = (g_get_monotonic_time () - priv->last_frame_time) / G_USEC_PER_SEC;
++  if (idle_seconds < SWAPCHAIN_IDLE_SECONDS)
++    {
++      priv->idle_id = g_timeout_add_seconds (SWAPCHAIN_IDLE_SECONDS - idle_seconds,
++                                             gdk_vulkan_context_idle_cb,
++                                             self);
++      gdk_source_set_static_name_by_id (priv->idle_id, "[gtk] gdk_vulkan_context_idle_cb");
++      return G_SOURCE_REMOVE;
++    }
++
++  if (!gdk_vulkan_context_has_feature (self, GDK_VULKAN_FEATURE_SWAPCHAIN_MAINTENANCE))
++    gdk_vulkan_context_wait_present (self, TRUE);
++
++  for (i = 0; i < G_N_ELEMENTS (priv->presents); i++)
++    {
++      if (gdk_vulkan_present_is_busy (self, &priv->presents[i]))
++        return G_SOURCE_CONTINUE;
++    }
++
++  GDK_DEBUG (VULKAN, "Dropping the swapchain of an idle surface");
++
++  priv->idle_id = 0;
++  gdk_vulkan_context_drop_swapchain (self);
++  g_signal_emit (self, signals[IMAGES_UPDATED], 0);
++
++  return G_SOURCE_REMOVE;
++}
++
++static void
+ gdk_vulkan_context_begin_frame (GdkDrawContext  *draw_context,
+                                 gpointer         context_data,
+                                 cairo_region_t  *region,
+@@ -865,6 +937,16 @@
+             }
+         }
+     }
++  if (priv->swapchain == VK_NULL_HANDLE)
++    {
++      GError *error = NULL;
++
++      if (!gdk_vulkan_context_check_swapchain (context, &error))
++        {
++          g_warning ("%s", error->message);
++          g_error_free (error);
++        }
++    }
+   for (i = 0; i < priv->n_images; i++)
+     {
+       cairo_region_union (priv->regions[i], region);
+@@ -1010,6 +1092,15 @@
+ 
+   cairo_region_destroy (priv->regions[present->image_index]);
+   priv->regions[present->image_index] = cairo_region_create ();
++
++  priv->last_frame_time = g_get_monotonic_time ();
++  if (priv->idle_id == 0)
++    {
++      priv->idle_id = g_timeout_add_seconds (SWAPCHAIN_IDLE_SECONDS,
++                                             gdk_vulkan_context_idle_cb,
++                                             context);
++      gdk_source_set_static_name_by_id (priv->idle_id, "[gtk] gdk_vulkan_context_idle_cb");
++    }
+ }
+ 
+ static gboolean
+@@ -1188,6 +1279,8 @@
+ 
+   vk_device = gdk_vulkan_context_get_device (self);
+ 
++  g_clear_handle_id (&priv->idle_id, g_source_remove);
++
+   gdk_vulkan_context_wait_present (self, TRUE);
+ 
+   for (i = 0; i < G_N_ELEMENTS (priv->presents); i++)
+@@ -1211,19 +1304,7 @@
+         }
+     }
+ 
+-  for (i = 0; i < priv->n_images; i++)
+-    {
+-      cairo_region_destroy (priv->regions[i]);
+-    }
+-  g_clear_pointer (&priv->regions, g_free);
+-  g_clear_pointer (&priv->images, g_free);
+-  priv->n_images = 0;
+-
+-  if (priv->swapchain != VK_NULL_HANDLE)
+-    {
+-      gdk_vulkan_context_unref_swapchain (self, priv->swapchain);
+-      priv->swapchain = VK_NULL_HANDLE;
+-    }
++  gdk_vulkan_context_drop_swapchain (self);
+ 
+   if (priv->surface != VK_NULL_HANDLE)
+     {
+@@ -1238,8 +1319,13 @@
+ gdk_vulkan_context_surface_resized (GdkDrawContext *draw_context)
+ {
+   GdkVulkanContext *context = GDK_VULKAN_CONTEXT (draw_context);
++  GdkVulkanContextPrivate *priv = gdk_vulkan_context_get_instance_private (context);
+   GError *error = NULL;
+ 
++  /* The next frame makes one of the new size */
++  if (priv->swapchain == VK_NULL_HANDLE)
++    return;
++
+   if (!gdk_vulkan_context_check_swapchain (context, &error))
+     {
+       g_warning ("%s", error->message);
