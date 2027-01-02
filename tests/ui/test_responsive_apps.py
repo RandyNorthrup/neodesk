@@ -445,6 +445,8 @@ def test_apps_live_through_every_window_size(tmp_path: Path, program: str, words
         wait=False,
         sway_config="output HEADLESS-1 resolution 950x500 scale 1\ndefault_border none\n",
         extra_env={"XDG_DATA_DIRS": "/usr/share"},
+        # The installer's window gets Wine ready for its app, which takes longer than this test and outlives it.
+        programs={"wine": "#!/bin/sh\nexit 1\n", "wineboot": "#!/bin/sh\nexit 1\n"},
     ) as shell:
         assert _has_size(shell, (950, 500)), f"never opened: {shell.output()[-1500:]}"
         for size in WINDOW_SIZES:
