@@ -720,6 +720,9 @@ const KEYBOARD_LAYER_NAMESPACE: &str = "neodesk-osk";
 
 /// Return all mapped layer surfaces on `target` ordered strictly front-to-back (topmost first).
 ///
+/// The panel that was opened last is in front, not the one that was created last: the dock exists from the start of
+/// the session (`#471`).
+///
 /// On `Layer::Overlay`, `neodesk-polkit` always precedes every other overlay so an authentication
 /// modal opened from Settings (which is itself a full-screen `Layer::Overlay`) is guaranteed to
 /// render on top, receive clicks, and keep exclusive keyboard focus even while Settings repaints.
@@ -729,8 +732,13 @@ pub(crate) fn ordered_layers_front_to_back(
     target: Layer,
 ) -> Vec<&smithay::desktop::LayerSurface> {
     let mut ordered: Vec<&smithay::desktop::LayerSurface> = map.layers_on(target).rev().collect();
-    ordered.sort_by_key(|layer| layer_rank(target, layer));
+    ordered.sort_by_cached_key(|layer| layer_order(target, layer));
     ordered
+}
+
+/// Where `layer` is among the surfaces on `target`; the lowest is in front.
+fn layer_order(target: Layer, layer: &smithay::desktop::LayerSurface) -> (u8, std::cmp::Reverse<u64>) {
+    (layer_rank(target, layer), std::cmp::Reverse(crate::handlers::panel_opened_at(layer)))
 }
 
 /// The rank of `layer` among the surfaces on `target`; the lowest is in front.
@@ -791,24 +799,40 @@ pub(crate) fn layers_around_windows(
 /// Return the single highest-priority mapped (`has_buffer`) layer surface requesting exclusive
 /// keyboard focus across `Layer::Overlay` (with `neodesk-polkit` highest) and `Layer::Top`.
 pub(crate) fn topmost_exclusive_layer(state: &NeoDeskComp) -> Option<WlSurface> {
-    for target in [Layer::Overlay, Layer::Top] {
-        for output in &state.outputs {
+    front_panel(state, |_, wants| wants == KeyboardInteractivity::Exclusive)
+}
+
+/// The part of the desktop that gets the keyboard: the one in front of all that have it to themselves, `opened`, which
+/// the user opened just now, or the one that has it already, like the open dock.
+pub(crate) fn panel_for_the_keyboard(state: &NeoDeskComp, opened: Option<&WlSurface>) -> Option<WlSurface> {
+    let focus = state.seat.get_keyboard().and_then(|keyboard| keyboard.current_focus());
+    let focused = focus.as_ref().and_then(WaylandFocus::wl_surface);
+    let chosen = opened.or(focused.as_deref());
+    front_panel(state, |panel, wants| match wants {
+        KeyboardInteractivity::Exclusive => true,
+        KeyboardInteractivity::OnDemand => chosen == Some(panel),
+        KeyboardInteractivity::None => false,
+    })
+}
+
+/// The panel in front of all others on every screen that are shown and that `is_meant` is true for.
+fn front_panel(state: &NeoDeskComp, is_meant: impl Fn(&WlSurface, KeyboardInteractivity) -> bool) -> Option<WlSurface> {
+    let is_shown = |surface: &WlSurface| {
+        smithay::backend::renderer::utils::with_renderer_surface_state(surface, |s| s.buffer().is_some())
+            .unwrap_or(false)
+    };
+    [Layer::Overlay, Layer::Top].into_iter().find_map(|target| {
+        let front_of_each_output = state.outputs.iter().filter_map(|output| {
             let map = layer_map_for_output(output);
-            for layer in ordered_layers_front_to_back(&map, target) {
-                if layer.cached_state().keyboard_interactivity != KeyboardInteractivity::Exclusive {
-                    continue;
-                }
-                let surface = layer.wl_surface();
-                let has_buffer =
-                    smithay::backend::renderer::utils::with_renderer_surface_state(surface, |s| s.buffer().is_some())
-                        .unwrap_or(false);
-                if has_buffer {
-                    return Some(surface.clone());
-                }
-            }
-        }
-    }
-    None
+            let layers = ordered_layers_front_to_back(&map, target);
+            let panel = layers.into_iter().find(|layer| {
+                is_meant(layer.wl_surface(), layer.cached_state().keyboard_interactivity)
+                    && is_shown(layer.wl_surface())
+            })?;
+            Some((layer_order(target, panel), panel.wl_surface().clone()))
+        });
+        front_of_each_output.min_by_key(|(order, _)| *order).map(|(_, surface)| surface)
+    })
 }
 
 /// The surface of this part of `layer` under `pos`, and its global origin.
