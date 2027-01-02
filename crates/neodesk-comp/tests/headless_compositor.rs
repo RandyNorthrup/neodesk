@@ -7181,7 +7181,9 @@ fn an_app_that_hangs_is_reported_and_ended_only_by_the_user() -> TestResult {
         let _registry = conn.display().get_registry(&qh, ());
         queue.roundtrip(&mut app)?;
         queue.roundtrip(&mut app)?;
-        let _window = map_test_window(&mut app, &mut queue, &qh, "hangs")?;
+        let window = map_test_window(&mut app, &mut queue, &qh, "starts")?;
+        window.toplevel.set_title("hangs".to_owned()); // from here on it reads nothing
+        queue.flush()?;
         thread::sleep(Duration::from_secs(60));
         return Ok(());
     }
@@ -7223,7 +7225,15 @@ fn an_app_that_hangs_is_reported_and_ended_only_by_the_user() -> TestResult {
         .spawn()?;
     let report = events.find(|e| matches!(e, Ok(Event::WindowOpened { .. }) | Err(_)));
     assert!(matches!(report, Some(Ok(_))), "{report:?}");
-    let hangs = address_of("hangs")?;
+    // It answers until its window is complete. Asked before that, it would not count as hanging.
+    let started = Instant::now();
+    let hangs = loop {
+        match address_of("hangs") {
+            Ok(address) => break address,
+            Err(err) if started.elapsed() > Duration::from_secs(15) => return Err(err),
+            Err(_) => thread::sleep(Duration::from_millis(20)),
+        }
+    };
     for _ in 0..4 {
         rig.client.send(&Request::CloseWindow { address: hangs.clone() })?;
     }
