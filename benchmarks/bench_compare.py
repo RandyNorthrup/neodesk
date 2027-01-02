@@ -1,50 +1,144 @@
+#!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Randy Northrup
 
-"""NeoDesk OS head-to-head comparator benchmark suite (`TASK-PERF-COMPARE` / D3).
+"""Compare NeoDesk with the other Linux compositors and desktops, on this PC's own screen.
 
-Measures real, reproducible, provenance-stamped performance of NeoDesk against installed Wayland
-compositors (Sway, Labwc, Weston) on the exact same machine and kernel:
+    sudo python benchmarks/bench_compare.py --user NAME [--runs 3] [--only KEY,KEY] [--desktops]
 
-1. Isolated compositor cold-start (ms), idle PSS/RSS (MiB), idle CPU (%), context-switch wakeups/s,
-   real `libwayland-client` `wl_display_roundtrip` latency (us), and native IPC round-trip (us).
-2. Real hardware GPU 3D workloads on the host GPU (Vulkan `vkmark` + OpenGL `glmark2-wayland` +
-   MangoHud per-frame CSV: Avg FPS, 1% Low FPS, 0.1% Low FPS, p50/p95/p99 frametime ms) across
-   NeoDesk, Sway, Labwc, Weston, and live dual-monitor DRM NeoDesk Game Mode.
-3. Full running live dual-monitor NeoDesk desktop footprint and `systemd-analyze` boot breakdown.
+Compositors, one after the other, NeoDesk last, each with its default look and without Xwayland:
 
-Writes JSON results to `reports/benchmarks-compare.json` and prints an apples-to-apples scoreboard.
+1. Start: from starting the program until the first picture of a small window was on the screen. Five starts.
+2. Memory of everything the compositor started, and the graphics memory it holds, while the window is open.
+3. Processor use and wakeups while nobody does anything.
+4. How long a program waits for an answer over Wayland.
+5. vkmark and glmark2 in full screen, as a game runs, and the frame times with and without waiting for the screen.
+
+With --desktops, whole desktops as they start from a login screen: NeoDesk, KDE Plasma, GNOME and COSMIC. Each is
+started twice and the second start counts, because the first one sets up the account. Use an account made for this.
+
+Every compositor draws on the real screen through its usual renderer. The report holds the graphics time that each one
+used, and a compositor that used none makes the run fail. So does a screen mode that differs from the others, or a
+scale other than 1, because then the programs would not draw the same number of pixels.
+
+Each measurement is made in every run. The report holds all runs, and the middle, smallest and largest value of each.
+What didn't work with one of them, such as a program that froze, is in the report too, and the exit code is 1.
 """
 
 from __future__ import annotations
 
 import argparse
 import csv
-import ctypes
 import json
 import os
 import platform
+import pwd
 import re
 import shutil
-import socket
+import signal
 import statistics
-import struct
-import subprocess
+import sys
 import tempfile
 import time
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from benchmarks.screen_session import ScreenSession, SessionError, Shown, build_first_window, middle  # noqa: E402
+from benchmarks.screen_session import run as _run_cmd  # noqa: E402
+
 REPORT_PATH = ROOT / "reports" / "benchmarks-compare.json"
-KIB_PER_MIB = 1024.0
-CLK_TCK = os.sysconf(os.sysconf_names["SC_CLK_TCK"])
-IPC_WARMUP = 15
-WL_WARMUP = 100
-SWAY_IPC_HDR_LEN = 14
-STAT_UTIME_IDX = 11
-STAT_STIME_IDX = 12
+STARTS = 5
+SETTLE_S = 10.0
+IDLE_S = 10.0
+DESKTOP_SETTLE_S = 60.0
+DESKTOP_IDLE_S = 30.0
+ROUNDTRIPS = 1000
+# Draws as fast as it can, and every compositor has it. "immediate" exists only where tearing is allowed: not in GNOME.
+UNLIMITED = "mailbox"
+COOL_C = 62.0
+COOL_WAIT_S = 60.0
+# A 3D program that isn't done by then has frozen.
+PROGRAM_LIMIT_S = 60
+KILLED = 137
+
+
+@dataclass(frozen=True)
+class Compositor:
+    """A compositor, and how it starts on its own on a screen."""
+
+    key: str
+    title: str
+    package: str
+    argv: tuple[str, ...]
+    config: str = ""
+    env: dict[str, str] = field(default_factory=dict)
+
+
+# Tiling compositors would change the size of the small window, so they let it float, as the others do.
+COMPOSITORS = (
+    Compositor("kwin", "KWin (KDE Plasma)", "kwin", ("kwin_wayland", "--drm", "--no-lockscreen")),
+    Compositor("mutter", "Mutter (GNOME)", "mutter", ("mutter", "--wayland", "--display-server", "--no-x11")),
+    Compositor("cosmic", "COSMIC", "cosmic-comp", ("cosmic-comp", "--no-xwayland")),
+    Compositor(
+        "hyprland",
+        "Hyprland",
+        "hyprland",
+        ("Hyprland", "--config", "{config}"),
+        'hl.monitor({ output = "", mode = "preferred", position = "auto", scale = 1 })\n'
+        "hl.config({ xwayland = { enabled = false } })\n"
+        'hl.window_rule({ name = "float", match = { class = ".*" }, float = true })\n',
+    ),
+    Compositor(
+        "niri",
+        "Niri",
+        "niri",
+        ("niri", "--config", "{config}"),
+        "hotkey-overlay {\n    skip-at-startup\n}\nwindow-rule {\n    open-floating true\n}\n",
+    ),
+    Compositor("river", "River", "river-classic", ("river", "-no-xwayland", "-c", "true")),
+    Compositor(
+        "wayfire",
+        "Wayfire",
+        "wayfire",
+        ("wayfire", "-c", "{config}"),
+        "[core]\nplugins = animate command decoration grid move place resize vswitch wm-actions xdg-activation\n"
+        "xwayland = false\n",
+    ),
+    Compositor(
+        "sway",
+        "Sway",
+        "sway",
+        ("sway", "-c", "{config}"),
+        'xwayland disable\nfor_window [app_id=".*"] floating enable\n',
+    ),
+    # Its settings are in its source. Build it with the rule `{ NULL, NULL, 0, 1, -1 }` in config.h: windows float.
+    Compositor("dwl", "dwl", "dwl", ("dwl",)),
+    Compositor("labwc", "Labwc", "labwc", ("labwc",)),
+    Compositor("gamescope", "Gamescope", "gamescope", ("gamescope", "--backend", "drm", "--expose-wayland")),
+    Compositor("weston", "Weston", "weston", ("weston", "--backend=drm", "--renderer=gl", "--idle-time=0")),
+    Compositor("neodesk", "NeoDesk", "neodesk", ("neodesk-comp", "--drm", "--quiet")),
+)
+DESKTOPS = (
+    ("plasma", "KDE Plasma", "plasma-workspace"),
+    ("gnome", "GNOME", "gnome-shell"),
+    ("cosmic", "COSMIC", "cosmic-session"),
+    ("neodesk", "NeoDesk", "neodesk"),
+)
+
+# Two of them open an assistant at every sign-in until somebody has gone through it once.
+ASSISTANT_DONE = {
+    "cosmic": ".config/cosmic-initial-setup-done",
+    "neodesk": ".local/state/neodesk/setup-complete",
+}
 
 
 def _percentile(samples: list[float], pct: float) -> float:
@@ -53,19 +147,6 @@ def _percentile(samples: list[float], pct: float) -> float:
     ordered = sorted(samples)
     idx = min(len(ordered) - 1, max(0, round((pct / 100.0) * (len(ordered) - 1))))
     return ordered[idx]
-
-
-def _run_cmd(
-    argv: list[str], *, env: dict[str, str] | None = None, timeout: float = 30.0
-) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(  # noqa: S603 - fixed local benchmark binaries
-        argv,
-        env=env,
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-    )
 
 
 def _git(*args: str) -> str:
@@ -83,339 +164,35 @@ def _cpu_model() -> str:
     return platform.processor() or "unknown"
 
 
-def _gpu_info() -> str:
+def _gpu_and_mesa() -> tuple[str, str]:
     vkinfo = shutil.which("vulkaninfo")
-    if not vkinfo:
-        return "unknown"
-    res = _run_cmd([vkinfo, "--summary"], timeout=10.0)
     dev, drv = "", ""
-    for line in res.stdout.splitlines():
-        if "deviceName" in line and not dev:
-            dev = line.split("=", 1)[1].strip()
-        elif "driverInfo" in line and not drv:
-            drv = line.split("=", 1)[1].strip()
-    return f"{dev} ({drv})" if dev else "unknown"
+    if vkinfo:
+        res = _run_cmd([vkinfo, "--summary"], timeout=10.0)
+        for line in res.stdout.splitlines():
+            if "deviceName" in line and not dev:
+                dev = line.split("=", 1)[1].strip()
+            elif "driverInfo" in line and not drv:
+                drv = line.split("=", 1)[1].strip()
+    mesa = drv
+    if not mesa and shutil.which("pacman"):
+        res = _run_cmd(["/usr/bin/pacman", "-Q", "mesa"], timeout=5.0)
+        if res.returncode == 0:
+            mesa = res.stdout.strip()
+    return (f"{dev} ({drv})" if dev and drv else (dev or "unknown")), (mesa or "unknown")
 
 
-def _proc_mem_mib(pid: int) -> dict[str, float]:
-    rss_kib = 0.0
-    pss_kib = 0.0
-    try:
-        for line in Path(f"/proc/{pid}/smaps_rollup").read_text(encoding="utf-8").splitlines():
-            if line.startswith("Rss:"):
-                rss_kib = float(line.split()[1])
-            elif line.startswith("Pss:"):
-                pss_kib = float(line.split()[1])
-    except OSError:
-        try:
-            for line in Path(f"/proc/{pid}/status").read_text(encoding="utf-8").splitlines():
-                if line.startswith("VmRSS:"):
-                    rss_kib = float(line.split()[1])
-                    pss_kib = rss_kib
-        except OSError:
-            pass
-    return {"pss_mib": round(pss_kib / KIB_PER_MIB, 2), "rss_mib": round(rss_kib / KIB_PER_MIB, 2)}
-
-
-def _proc_cpu_ticks(pid: int) -> int:
-    try:
-        raw = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
-        rest = raw.rsplit(")", 1)[1].split()
-        return int(rest[STAT_UTIME_IDX]) + int(rest[STAT_STIME_IDX])
-    except OSError, IndexError, ValueError:
-        return 0
-
-
-def _proc_ctxt_switches(pid: int) -> int:
-    total = 0
-    try:
-        for line in Path(f"/proc/{pid}/status").read_text(encoding="utf-8").splitlines():
-            if line.startswith(("voluntary_ctxt_switches:", "nonvoluntary_ctxt_switches:")):
-                total += int(line.split()[1])
-    except OSError, ValueError:
-        pass
-    return total
-
-
-def _measure_idle(pids: list[int], duration_s: float = 2.0) -> dict[str, float]:
-    t0 = time.monotonic()
-    cpu0 = sum(_proc_cpu_ticks(p) for p in pids)
-    sw0 = sum(_proc_ctxt_switches(p) for p in pids)
-    time.sleep(duration_s)
-    dt = max(time.monotonic() - t0, 0.001)
-    cpu1 = sum(_proc_cpu_ticks(p) for p in pids)
-    sw1 = sum(_proc_ctxt_switches(p) for p in pids)
-    mem_pss = sum(_proc_mem_mib(p)["pss_mib"] for p in pids)
-    mem_rss = sum(_proc_mem_mib(p)["rss_mib"] for p in pids)
-    cpu_pct = ((cpu1 - cpu0) / CLK_TCK) / dt * 100.0
-    wakeups_s = max(0, sw1 - sw0) / dt
-    return {
-        "pss_mib": round(mem_pss, 2),
-        "rss_mib": round(mem_rss, 2),
-        "idle_cpu_pct": round(cpu_pct, 3),
-        "wakeups_per_s": round(wakeups_s, 1),
-    }
-
-
-def _wayland_roundtrip_us(runtime_dir: str, wayland_display: str, runs: int = 200) -> dict[str, float] | None:
-    try:
-        wl = ctypes.CDLL("libwayland-client.so.0")
-        wl.wl_display_connect.restype = ctypes.c_void_p
-        wl.wl_display_connect.argtypes = [ctypes.c_char_p]
-        wl.wl_display_roundtrip.restype = ctypes.c_int
-        wl.wl_display_roundtrip.argtypes = [ctypes.c_void_p]
-        wl.wl_display_disconnect.argtypes = [ctypes.c_void_p]
-    except OSError:
+def _ac_online() -> bool | None:
+    supply = Path("/sys/class/power_supply")
+    if not supply.is_dir():
         return None
-    old_rt = os.environ.get("XDG_RUNTIME_DIR")
-    os.environ["XDG_RUNTIME_DIR"] = runtime_dir
-    try:
-        disp = wl.wl_display_connect(wayland_display.encode("utf-8"))
-        if not disp:
-            return None
+    for entry in sorted(supply.iterdir()):
         try:
-            for _ in range(WL_WARMUP):
-                wl.wl_display_roundtrip(disp)
-            samples = []
-            for _ in range(runs):
-                t0 = time.perf_counter_ns()
-                rc = wl.wl_display_roundtrip(disp)
-                t1 = time.perf_counter_ns()
-                if rc < 0:
-                    return None
-                samples.append((t1 - t0) / 1000.0)
-            return {
-                "p50_us": round(statistics.median(samples), 1),
-                "p95_us": round(_percentile(samples, 95.0), 1),
-                "p99_us": round(_percentile(samples, 99.0), 1),
-            }
-        finally:
-            wl.wl_display_disconnect(disp)
-    finally:
-        if old_rt is None:
-            os.environ.pop("XDG_RUNTIME_DIR", None)
-        else:
-            os.environ["XDG_RUNTIME_DIR"] = old_rt
-
-
-def _neodesk_ipc_ping_us(sock_path: str, runs: int = 200) -> dict[str, float]:
-    samples = []
-    for i in range(runs + IPC_WARMUP):
-        t0 = time.perf_counter_ns()
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
-            sock.connect(sock_path)
-            sock.sendall(b'{"cmd":"ping"}\n')
-            sock.shutdown(socket.SHUT_WR)
-            _ = sock.recv(4096)
-        t1 = time.perf_counter_ns()
-        if i >= IPC_WARMUP:
-            samples.append((t1 - t0) / 1000.0)
-    return {
-        "p50_us": round(statistics.median(samples), 1),
-        "p95_us": round(_percentile(samples, 95.0), 1),
-        "p99_us": round(_percentile(samples, 99.0), 1),
-    }
-
-
-def _sway_ipc_ping_us(sock_path: str, runs: int = 200) -> dict[str, float]:
-    msg = b"i3-ipc" + struct.pack("<II", 0, 7)
-    samples = []
-    for i in range(runs + IPC_WARMUP):
-        t0 = time.perf_counter_ns()
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
-            sock.connect(sock_path)
-            sock.sendall(msg)
-            hdr = sock.recv(SWAY_IPC_HDR_LEN)
-            if len(hdr) == SWAY_IPC_HDR_LEN:
-                rem = struct.unpack("<I", hdr[6:10])[0]
-                while rem > 0:
-                    chunk = sock.recv(min(rem, 4096))
-                    if not chunk:
-                        break
-                    rem -= len(chunk)
-        t1 = time.perf_counter_ns()
-        if i >= IPC_WARMUP:
-            samples.append((t1 - t0) / 1000.0)
-    return {
-        "p50_us": round(statistics.median(samples), 1),
-        "p95_us": round(_percentile(samples, 95.0), 1),
-        "p99_us": round(_percentile(samples, 99.0), 1),
-    }
-
-
-def _compositor_command(
-    name: str,
-    work: Path,
-    renderer: str,
-    env: dict[str, str],
-    meta: dict[str, str],
-) -> list[str]:
-    run_dir = Path(meta["runtime_dir"])
-    if name == "neodesk":
-        ipc_sock = str(run_dir / "neodesk-comp.sock")
-        ev_sock = str(run_dir / "neodesk-comp-events.sock")
-        meta["ipc_sock"] = ipc_sock
-        if renderer == "gpu":
-            env["NEODESK_HEADLESS_GPU"] = "1"
-        return [
-            "/usr/bin/neodesk-comp",
-            "--headless",
-            "--width",
-            "1280",
-            "--height",
-            "720",
-            "--scale",
-            "1",
-            "--socket",
-            "wayland-1",
-            "--ipc-socket",
-            ipc_sock,
-            "--events-socket",
-            ev_sock,
-        ]
-    if name == "sway":
-        cfg = work / "sway.cfg"
-        cfg.write_text("output HEADLESS-1 resolution 1280x720\n", encoding="utf-8")
-        env["WLR_BACKENDS"] = "headless"
-        env["WLR_RENDERER"] = "gles2" if renderer == "gpu" else "pixman"
-        env["WLR_LIBINPUT_NO_DEVICES"] = "1"
-        return ["/usr/bin/sway", "-c", str(cfg)]
-    if name == "labwc":
-        env["WLR_BACKENDS"] = "headless"
-        env["WLR_RENDERER"] = "gles2" if renderer == "gpu" else "pixman"
-        env["WLR_LIBINPUT_NO_DEVICES"] = "1"
-        return ["/usr/bin/labwc"]
-    if name == "weston":
-        cfg = work / "weston.ini"
-        cfg.write_text("[core]\nidle-time=0\n", encoding="utf-8")
-        argv = [
-            "/usr/bin/weston",
-            "--backend=headless-backend.so",
-            f"--config={cfg}",
-            "--width=1280",
-            "--height=720",
-            "--socket=wayland-1",
-        ]
-        if renderer == "gpu":
-            argv.append("--use-gl")
-        return argv
-    msg = f"unknown compositor {name}"
-    raise ValueError(msg)
-
-
-def _wait_for_socket(
-    name: str,
-    proc: subprocess.Popen[bytes],
-    run_dir: Path,
-    meta: dict[str, str],
-) -> str:
-    deadline = time.monotonic() + 8.0
-    while time.monotonic() < deadline:
-        if proc.poll() is not None:
-            msg = f"{name} exited early ({proc.returncode})"
-            raise RuntimeError(msg)
-        cands = [p.name for p in run_dir.glob("wayland-*") if not p.name.endswith(".lock")]
-        if cands:
-            wl_sock = min(cands)
-            if name == "sway":
-                sways = list(run_dir.glob("sway-ipc.*.sock"))
-                if not sways:
-                    time.sleep(0.005)
-                    continue
-                meta["sway_sock"] = str(sways[0])
-            elif name == "neodesk" and not Path(meta["ipc_sock"]).exists():
-                time.sleep(0.005)
-                continue
-            return wl_sock
-        time.sleep(0.005)
-    proc.terminate()
-    msg = f"{name} timed out waiting for Wayland socket"
-    raise RuntimeError(msg)
-
-
-def _spawn_compositor(
-    name: str,
-    work: Path,
-    renderer: str = "default",
-) -> tuple[subprocess.Popen[bytes], str, dict[str, str], float]:
-    run_dir = work / f"run-{name}"
-    if run_dir.exists():
-        shutil.rmtree(run_dir)
-    run_dir.mkdir(parents=True)
-    run_dir.chmod(0o700)
-
-    env = {
-        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-        "HOME": str(work),
-        "USER": os.environ.get("USER", "randy"),
-        "XDG_RUNTIME_DIR": str(run_dir),
-        "XDG_CONFIG_HOME": str(work / "cfg"),
-        "XDG_DATA_HOME": str(work / "data"),
-        "XDG_STATE_HOME": str(work / "state"),
-        "XDG_CACHE_HOME": str(work / "cache"),
-    }
-    for d in ("cfg", "data", "state", "cache"):
-        (work / d).mkdir(exist_ok=True)
-
-    meta: dict[str, str] = {"runtime_dir": str(run_dir)}
-    argv = _compositor_command(name, work, renderer, env, meta)
-    t0 = time.perf_counter()
-    proc = subprocess.Popen(  # noqa: S603 - validated local compositor argv
-        argv,
-        env=env,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    wl_sock = _wait_for_socket(name, proc, run_dir, meta)
-    startup_ms = (time.perf_counter() - t0) * 1000.0
-    meta["wayland_display"] = wl_sock
-    return proc, wl_sock, meta, startup_ms
-
-
-def _stop_proc(proc: subprocess.Popen[bytes]) -> None:
-    if proc.poll() is None:
-        proc.terminate()
-        try:
-            proc.wait(timeout=3.0)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.wait(timeout=2.0)
-
-
-def bench_isolated_compositors(work: Path) -> dict[str, Any]:
-    """Measure cold-start, idle memory/CPU/wakeups, and Wayland/IPC latency across compositors."""
-    results: dict[str, Any] = {}
-    for name in ("neodesk", "sway", "labwc", "weston"):
-        if name != "neodesk" and not shutil.which(name):
+            if (entry / "type").read_text(encoding="utf-8").strip() == "Mains":
+                return (entry / "online").read_text(encoding="utf-8").strip() == "1"
+        except OSError:
             continue
-        startups = []
-        for _ in range(5):
-            proc, _, _, ms = _spawn_compositor(name, work, renderer="default")
-            startups.append(ms)
-            _stop_proc(proc)
-            time.sleep(0.05)
-
-        proc, wl_disp, meta, _ = _spawn_compositor(name, work, renderer="default")
-        try:
-            time.sleep(1.5)
-            idle = _measure_idle([proc.pid], duration_s=2.0)
-            wl_rt = _wayland_roundtrip_us(meta["runtime_dir"], wl_disp, runs=200)
-            ipc_rt = None
-            if name == "neodesk":
-                ipc_rt = _neodesk_ipc_ping_us(meta["ipc_sock"], runs=200)
-            elif name == "sway" and "sway_sock" in meta:
-                ipc_rt = _sway_ipc_ping_us(meta["sway_sock"], runs=200)
-            results[name] = {
-                "cold_start_p50_ms": round(statistics.median(startups), 2),
-                "cold_start_min_ms": round(min(startups), 2),
-                **idle,
-                "wayland_roundtrip": wl_rt,
-                "ipc_roundtrip": ipc_rt,
-            }
-        finally:
-            _stop_proc(proc)
-    return results
+    return None
 
 
 def _parse_scores(output: str, score_label: str) -> dict[str, float]:
@@ -486,307 +263,308 @@ def _parse_mangohud_csv(mh_dir: Path) -> dict[str, float]:
     return out
 
 
-def _run_mangohud_frametimes(
-    runtime_dir: str,
-    wayland_display: str,
-    work: Path,
-    tag: str,
-    *,
-    use_gamemoderun: bool = False,
-) -> dict[str, float]:
-    mh_dir = work / f"mh-{tag}"
-    if mh_dir.exists():
-        shutil.rmtree(mh_dir)
-    mh_dir.mkdir(parents=True)
-    mh_cfg = work / f"mh-{tag}.conf"
-    mh_cfg.write_text(
-        f"fps_only\noutput_folder={mh_dir}\nautostart_log=1\nlog_duration=4\nlog_interval=0\nfps_limit=0\n",
+def _version(package: str) -> str:
+    said = _run_cmd(["/usr/bin/pacman", "-Q", package], timeout=10.0)
+    return said.stdout.split()[1] if said.returncode == 0 else ""
+
+
+def _version_of(compositor: Compositor, program: str, args: argparse.Namespace) -> str:
+    """Version of a compositor: of the package, or what a build of one's own says about itself."""
+    if compositor.key == "neodesk" and args.release_dir:
+        return f"build {args.git_commit[:8]}"
+    packaged = _version(compositor.package)
+    if packaged:
+        return packaged
+    said = _run_cmd([program, "-v"], timeout=10.0)
+    return ((said.stdout + said.stderr).split() or ["own build"])[-1]
+
+
+def _program(compositor: Compositor, release_dir: Path | None) -> str | None:
+    if compositor.key == "neodesk" and release_dir is not None:
+        return str(release_dir / compositor.argv[0])
+    return shutil.which(compositor.argv[0])
+
+
+def _session(compositor: Compositor, program: str, user: str, probe: Path) -> ScreenSession:
+    return ScreenSession(
+        compositor.key, [program, *compositor.argv[1:]], user, probe, config=compositor.config, env=compositor.env
+    )
+
+
+def _run_inside(
+    session: ScreenSession, shown: Shown, argv: list[str], extra: dict[str, str] | None = None
+) -> subprocess.CompletedProcess[str]:
+    """Run a 3D program in the session, and end it if it freezes."""
+    limited = ["/usr/bin/timeout", "--signal=KILL", str(PROGRAM_LIMIT_S), *argv]
+    said = _run_cmd(session.as_user(limited, shown.display, extra), timeout=PROGRAM_LIMIT_S + 10.0)
+    if said.returncode in {KILLED, -signal.SIGKILL}:
+        msg = f"{session.name}: froze: {' '.join(argv)}"
+        raise SessionError(msg)
+    return said
+
+
+def _scores(session: ScreenSession, shown: Shown, argv: list[str], label: str) -> dict[str, float]:
+    said = _run_inside(session, shown, argv)
+    found = _parse_scores(said.stdout + "\n" + said.stderr, f"{label} Score")
+    if not found["score"]:
+        msg = f"{session.name}: {label} gave no score\n{said.stdout[-600:]}{said.stderr[-600:]}"
+        raise SessionError(msg)
+    return found
+
+
+def _frame_times(session: ScreenSession, shown: Shown, present: str) -> dict[str, float]:
+    """Frame times of vkmark's desktop scene in full screen, as MangoHud records them in games."""
+    folder = session.runtime / f"frames-{present}"
+    folder.mkdir()
+    folder.chmod(0o777)
+    config = session.runtime / f"frames-{present}.conf"
+    config.write_text(
+        f"fps_only\noutput_folder={folder}\nautostart_log=1\nlog_duration=6\nlog_interval=0\nfps_limit=0\n",
         encoding="utf-8",
     )
-    env = os.environ.copy()
-    env["XDG_RUNTIME_DIR"] = runtime_dir
-    env["WAYLAND_DISPLAY"] = wayland_display
-    env["MANGOHUD_CONFIGFILE"] = str(mh_cfg)
-    env.pop("DISPLAY", None)
-    mh_bin = shutil.which("mangohud") or "/usr/bin/mangohud"
-    vk_bin = shutil.which("vkmark") or "/usr/bin/vkmark"
-    cmd = [mh_bin, vk_bin, "--winsys", "wayland", "-s", "1280x720", "-p", "immediate", "-b", "desktop:duration=6.5"]
-    gm_bin = shutil.which("gamemoderun")
-    if use_gamemoderun and gm_bin:
-        cmd = [gm_bin, *cmd]
-    _run_cmd(cmd, env=env, timeout=45.0)
-    return _parse_mangohud_csv(mh_dir)
+    config.chmod(0o644)
+    argv = ["/usr/bin/mangohud", "/usr/bin/vkmark", "--winsys", "wayland", "--fullscreen", "-p", present]
+    _run_inside(session, shown, [*argv, "-b", "desktop:duration=8.5"], {"MANGOHUD_CONFIGFILE": str(config)})
+    found = _parse_mangohud_csv(folder)
+    if not found.get("frame_count"):
+        msg = f"{session.name}: MangoHud recorded no frames"
+        raise SessionError(msg)
+    return found
 
 
-def _run_gpu_suite(
-    runtime_dir: str,
-    wayland_display: str,
-    work: Path,
-    tag: str,
-    *,
-    use_gamemoderun: bool = False,
-) -> dict[str, Any]:
-    start_temp = _thermal_cooldown(target_c=62.0, max_wait_s=45.0)
-    env = os.environ.copy()
-    env["XDG_RUNTIME_DIR"] = runtime_dir
-    env["WAYLAND_DISPLAY"] = wayland_display
-    env.pop("DISPLAY", None)
-
-    gm_bin = shutil.which("gamemoderun")
-    prefix = [gm_bin] if (use_gamemoderun and gm_bin) else []
-    vk_bin = shutil.which("vkmark") or "/usr/bin/vkmark"
-    gl_bin = shutil.which("glmark2-wayland") or "/usr/bin/glmark2-wayland"
-
-    vk_cmd = [
-        *prefix,
-        vk_bin,
-        "--winsys",
-        "wayland",
-        "-s",
-        "1280x720",
-        "-p",
-        "immediate",
-        "-b",
-        "vertex:duration=2.5",
-        "-b",
-        "texture:duration=2.5",
-        "-b",
-        "shading:duration=2.5",
-        "-b",
-        "desktop:duration=2.5",
-    ]
-    vk_res = _run_cmd(vk_cmd, env=env, timeout=60.0)
-    vk_scores = _parse_scores(vk_res.stdout + "\n" + vk_res.stderr, "vkmark Score")
-
-    gl_cmd = [
-        *prefix,
-        gl_bin,
-        "-s",
-        "1280x720",
-        "-b",
-        "build:duration=2.5",
-        "-b",
-        "texture:duration=2.5",
-        "-b",
-        "shading:duration=2.5",
-    ]
-    gl_res = _run_cmd(gl_cmd, env=env, timeout=60.0)
-    gl_scores = _parse_scores(gl_res.stdout + "\n" + gl_res.stderr, "glmark2 Score")
-
-    pacing = _run_mangohud_frametimes(runtime_dir, wayland_display, work, tag, use_gamemoderun=use_gamemoderun)
+def _graphics(session: ScreenSession, shown: Shown) -> dict[str, Any]:
+    """Run the 3D programs in full screen, the way a game runs."""
+    full = ["--fullscreen"]
+    vulkan = ["/usr/bin/vkmark", "--winsys", "wayland", *full, "-p", UNLIMITED]
+    scenes = [x for name in ("vertex", "texture", "shading", "desktop") for x in ("-b", f"{name}:duration=3")]
+    opengl = ["/usr/bin/glmark2-wayland", *full]
+    gl_scenes = [x for name in ("build", "texture", "shading") for x in ("-b", f"{name}:duration=3")]
     return {
-        "start_cpu_temp_c": start_temp,
-        "end_cpu_temp_c": _cpu_temp_c(),
-        "gamemoderun": use_gamemoderun,
-        "vkmark": vk_scores,
-        "glmark2": gl_scores,
-        "vulkan_desktop_pacing": pacing,
+        "start_temp_c": _thermal_cooldown(COOL_C, COOL_WAIT_S),
+        "vkmark": _scores(session, shown, [*vulkan, *scenes], "vkmark"),
+        "glmark2": _scores(session, shown, [*opengl, *gl_scenes], "glmark2"),
+        "frames_unlimited": _frame_times(session, shown, UNLIMITED),
+        "frames_with_screen": _frame_times(session, shown, "fifo"),
+        "end_temp_c": _cpu_temp_c(),
     }
 
 
-def _set_live_gamemode(sock_path: str, *, enabled: bool) -> None:
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
-        sock.connect(sock_path)
-        sock.sendall((json.dumps({"cmd": "set_game_mode", "enabled": enabled}) + "\n").encode())
-        sock.shutdown(socket.SHUT_WR)
-        _ = sock.recv(4096)
+def measure_compositor(compositor: Compositor, program: str, user: str, probe: Path) -> dict[str, Any]:
+    """Measure one compositor once."""
+    starts, shown = [], None
+    for _ in range(STARTS):
+        with _session(compositor, program, user, probe) as session:
+            shown = session.show_window()
+            starts.append(session.start_ms(shown))
+    with _session(compositor, program, user, probe) as session:
+        shown = session.show_window(ROUNDTRIPS)
+        gpu_ns = session.usage().gpu_ns
+        time.sleep(SETTLE_S)
+        memory = session.memory()
+        idle = session.idle(IDLE_S)
+        graphics = _graphics(session, shown)
+    if gpu_ns == 0:
+        msg = f"{compositor.key} drew nothing with the graphics processor, so it can't be compared"
+        raise SessionError(msg)
+    if shown.scale != 1.0:
+        msg = f"{compositor.key} used scale {shown.scale}, so programs draw other sizes than in the rest"
+        raise SessionError(msg)
+    return {
+        "start_ms": middle(starts),
+        "shown_by": shown.source,
+        "screen": shown.mode,
+        "drawing_gpu_ms": None if gpu_ns is None else round(gpu_ns / 1e6, 2),
+        "memory": memory,
+        "idle": idle,
+        "roundtrip": shown.roundtrip_us,
+        "graphics": graphics,
+    }
 
 
-def _set_scx_lavd(*, enabled: bool) -> bool:
-    mode = "lavd" if enabled else "default"
-    sudo_bin = shutil.which("sudo") or "/usr/bin/sudo"
-    res = _run_cmd([sudo_bin, "-n", "/usr/lib/neodesk/neodesk-helper", "sched-mode", mode], timeout=15.0)
-    if res.returncode != 0:
-        return False
-    target = "enabled" if enabled else "disabled"
-    for _ in range(30):
-        try:
-            if Path("/sys/kernel/sched_ext/state").read_text(encoding="utf-8").strip() == target:
-                return True
-        except OSError:
-            return False
-        time.sleep(0.25)
-    return False
+def _available_mib() -> float:
+    found = re.search(r"^MemAvailable:\s+(\d+)", Path("/proc/meminfo").read_text(encoding="utf-8"), re.MULTILINE)
+    return int(found[1]) / 1024 if found else 0.0
 
 
-def _resolve_live_session() -> tuple[str, str, str]:
-    uid_rt = f"/run/user/{os.getuid()}"
-    live_rt = os.environ.get("XDG_RUNTIME_DIR", uid_rt)
-    if not (Path(live_rt) / "neodesk-comp.sock").exists() and (Path(uid_rt) / "neodesk-comp.sock").exists():
-        live_rt = uid_rt
-    live_wl = os.environ.get("WAYLAND_DISPLAY", "wayland-1")
-    if not (Path(live_rt) / live_wl).exists() and (Path(live_rt) / "wayland-1").exists():
-        live_wl = "wayland-1"
-    live_sock = os.environ.get("NEODESK_COMP_SOCKET", f"{live_rt}/neodesk-comp.sock")
-    if not Path(live_sock).exists() and (Path(live_rt) / "neodesk-comp.sock").exists():
-        live_sock = f"{live_rt}/neodesk-comp.sock"
-    return live_rt, live_wl, live_sock
+def _finish_assistant(key: str, user: str) -> None:
+    """Note that the assistant for new accounts was completed, as it is on a PC in daily use."""
+    if key in ASSISTANT_DONE:
+        marker = Path(pwd.getpwnam(user).pw_dir) / ASSISTANT_DONE[key]
+        as_user = ["/usr/bin/runuser", "-u", user, "--"]
+        _run_cmd([*as_user, "/usr/bin/mkdir", "-p", str(marker.parent)])
+        _run_cmd([*as_user, "/usr/bin/touch", str(marker)])
 
 
-def _bench_headless_gpu_session(
-    name: str,
-    work: Path,
-    tag: str,
-    *,
-    use_gamemoderun: bool,
-    enable_lavd: bool = False,
-) -> dict[str, Any]:
-    lavd_active = _set_scx_lavd(enabled=True) if enable_lavd else False
-    try:
-        proc, wl_disp, meta, _ = _spawn_compositor(name, work, renderer="gpu")
-        try:
-            time.sleep(0.6)
-            res = _run_gpu_suite(meta["runtime_dir"], wl_disp, work, tag, use_gamemoderun=use_gamemoderun)
-            if enable_lavd:
-                res["scx_lavd_active"] = lavd_active
-            return res
-        finally:
-            _stop_proc(proc)
-    except (OSError, RuntimeError, ValueError) as err:
-        return {"error": str(err)}
-    finally:
-        if lavd_active:
-            _set_scx_lavd(enabled=False)
+def measure_desktop(key: str, user: str, probe: Path) -> dict[str, Any] | None:
+    """Sign in to a whole desktop, as the login screen does, and measure the session."""
+    entry = Path(f"/usr/share/wayland-sessions/{key}.desktop")
+    if not entry.exists():
+        return None
+    line = re.search(r"^Exec=(.+)$", entry.read_text(encoding="utf-8"), re.MULTILINE)
+    if line is None:
+        return None
+    result: dict[str, Any] = {}
+    names = re.search(r"^DesktopNames=(.+)$", entry.read_text(encoding="utf-8"), re.MULTILINE)
+    env = {"XDG_CURRENT_DESKTOP": names[1].strip(";").replace(";", ":"), "DESKTOP_SESSION": key} if names else {}
+    for count in (1, 2):
+        _thermal_cooldown(COOL_C, COOL_WAIT_S)
+        free = _available_mib()
+        with ScreenSession(f"desktop-{key}", line[1].split(), user, probe, env=env, private_home=False) as session:
+            shown = session.show_window()
+            if count == 1:
+                time.sleep(SETTLE_S)
+                _finish_assistant(key, user)
+                continue
+            time.sleep(DESKTOP_SETTLE_S)
+            result = {
+                "ready_ms": session.start_ms(shown),
+                "screen": shown.mode,
+                "scale": shown.scale,
+                "memory": session.memory(),
+                "less_free_memory_mib": round(free - _available_mib(), 1),
+                "idle": session.idle(DESKTOP_IDLE_S),
+            }
+    return result
 
 
-def bench_gpu_comparators(work: Path) -> dict[str, Any]:
-    """Run identical 1280x720 Vulkan + OpenGL + MangoHud frametime benchmarks across sessions."""
-    results: dict[str, Any] = {}
-    live_rt, live_wl, live_sock = _resolve_live_session()
+def _leaves(value: object, path: tuple[str, ...] = ()) -> dict[tuple[str, ...], float]:
+    if isinstance(value, dict):
+        return {k: v for name, part in value.items() for k, v in _leaves(part, (*path, name)).items()}
+    return {path: float(value)} if isinstance(value, int | float) and not isinstance(value, bool) else {}
 
-    # Strictly fair order: run competitors BEFORE NeoDesk at equalized starting temperature with
-    # IDENTICAL flags (use_gamemoderun=False) so NeoDesk never receives any thermal or flag advantage.
-    for name in ("sway", "labwc", "weston", "neodesk"):
-        if name != "neodesk" and not shutil.which(name):
-            continue
-        print(f"  -> Running strict apples-to-apples GPU suite on {name} (headless GPU 1280x720)...", flush=True)
-        results[f"{name}_headless_gpu"] = _bench_headless_gpu_session(
-            name,
-            work,
-            f"{name}-gpu",
-            use_gamemoderun=False,
-        )
 
-    # Separately benchmark NeoDesk's full Gaming Stack (gamemoderun + scx_lavd BPF scheduler) vs stock.
-    print("  -> Running NeoDesk Gaming Stack (headless GPU + gamemoderun + scx_lavd)...", flush=True)
-    results["neodesk_gamestack_gpu"] = _bench_headless_gpu_session(
-        "neodesk",
-        work,
-        "neodesk-gamestack",
-        use_gamemoderun=True,
-        enable_lavd=True,
-    )
+def summary(runs: list[dict[str, Any]]) -> dict[str, dict[str, float]]:
+    """Return the middle, smallest and largest value of every number that all runs have."""
+    every = [_leaves(r) for r in runs]
+    shared = [k for k in every[0] if all(k in e for e in every) and k[-1] not in ("min", "max")]
+    return {".".join(k).removesuffix(".median"): middle([e[k] for e in every]) for k in shared}
 
-    if (Path(live_rt) / live_wl).exists() and Path(live_sock).exists():
-        print(
-            "  -> Running GPU suite on LIVE Dual-Monitor DRM NeoDesk (Game Mode + scx_lavd + gamemoderun)...",
-            flush=True,
-        )
-        lavd_on = _set_scx_lavd(enabled=True)
-        _set_live_gamemode(live_sock, enabled=True)
-        time.sleep(0.5)
-        try:
-            gm_lavd = _run_gpu_suite(live_rt, live_wl, work, "nd-live-gm", use_gamemoderun=True)
-            gm_lavd["scx_lavd_active"] = lavd_on
-            results["neodesk_live_drm_gamemode"] = gm_lavd
-        finally:
-            _set_live_gamemode(live_sock, enabled=False)
-            if lavd_on:
-                _set_scx_lavd(enabled=False)
+
+def _same_screen(results: dict[str, dict[str, Any]]) -> None:
+    modes = {key: r["runs"][0]["screen"].partition("@")[0] for key, r in results.items() if r["runs"]}
+    if len(set(modes.values())) > 1:
+        msg = f"they used different screen modes, so they can't be compared: {modes}"
+        raise SessionError(msg)
+
+
+def _summarize(results: dict[str, dict[str, Any]]) -> None:
+    for result in results.values():
+        if result["runs"]:
+            result["summary"] = summary(result["runs"])
+
+
+def _scoreboard(results: dict[str, dict[str, Any]]) -> None:
+    columns = (
+        ("start ms", "start_ms"), ("MiB", "memory.total_mib"), ("gfx MiB", "memory.graphics_mib"),
+        ("idle %", "idle.cpu_pct"), ("trip us", "roundtrip.p50_us"), ("vkmark", "graphics.vkmark.score"),
+        ("glmark2", "graphics.glmark2.score"), ("fps", "graphics.frames_unlimited.avg_fps"),
+        ("1% low", "graphics.frames_unlimited.fps_1pct_low"), ("p99 ms", "graphics.frames_unlimited.frametime_p99_ms"),
+        ("p99 sync", "graphics.frames_with_screen.frametime_p99_ms"), ("ready ms", "ready_ms"),
+    )  # fmt: skip
+    print(f"{'':<20}" + "".join(f"{title:>10}" for title, _ in columns))
+    for result in results.values():
+        found = result.get("summary", {})
+        cells = (f"{found[key]['median']:>10.1f}" if key in found else f"{'-':>10}" for _, key in columns)
+        print(f"{result['title']:<20}" + "".join(cells))
+
+
+def _compositors(args: argparse.Namespace, probe: Path) -> dict[str, dict[str, Any]]:
+    wanted = [c for c in COMPOSITORS if not args.only or c.key in args.only]
+    programs = {c.key: _program(c, args.release_dir) for c in wanted}
+    missing = [c.title for c in wanted if programs[c.key] is None]
+    if missing:
+        print("not installed, so not compared:", ", ".join(missing), flush=True)
+    results: dict[str, dict[str, Any]] = {
+        c.key: {"title": c.title, "version": _version_of(c, program, args), "runs": [], "failures": []}
+        for c in wanted
+        if (program := programs[c.key])
+    }
+    for count in range(1, args.runs + 1):
+        for compositor in wanted:
+            program = programs[compositor.key]
+            if program is None:
+                continue
+            print(f"run {count} of {args.runs}: {compositor.title}", flush=True)
+            try:
+                results[compositor.key]["runs"].append(measure_compositor(compositor, program, args.user, probe))
+            except SessionError as error:
+                print(error, file=sys.stderr, flush=True)
+                results[compositor.key]["failures"].append(str(error).splitlines()[0])
+            _same_screen(results)
+    _summarize(results)
     return results
 
 
-def measure_live_desktop_footprint() -> dict[str, Any]:
-    """Measure combined PSS, RSS, idle CPU %, and wakeups/s of the running NeoDesk desktop."""
-    procs: dict[str, Any] = {}
-    pids: list[int] = []
-    pgrep = shutil.which("pgrep") or "/usr/bin/pgrep"
-    for name in ("neodesk-comp", "neodesk-bar", "neodesk-shell"):
-        res = _run_cmd([pgrep, "-x", name], timeout=5.0)
-        found = [int(x) for x in res.stdout.split() if x.isdigit()]
-        if found:
-            pid = found[0]
-            pids.append(pid)
-            procs[name] = {"pid": pid, **_proc_mem_mib(pid)}
-    combined = _measure_idle(pids, duration_s=2.5) if pids else {}
-    return {"processes": procs, "combined": combined}
-
-
-def measure_boot_timings() -> dict[str, Any]:
-    """Record host kernel, initrd, and userspace boot phase timings from systemd-analyze."""
-    sa = shutil.which("systemd-analyze") or "/usr/bin/systemd-analyze"
-    res = _run_cmd([sa, "time"], timeout=10.0)
-    cc = _run_cmd([sa, "critical-chain", "basic.target"], timeout=10.0)
-    return {
-        "systemd_analyze_time": res.stdout.strip(),
-        "basic_target_chain": cc.stdout.strip().splitlines()[:6],
-    }
-
-
-def _print_scoreboard(isolated: dict[str, Any], gpu: dict[str, Any], live_session: dict[str, Any]) -> None:
-    print("\n================ COMPOSITOR HEAD-TO-HEAD ================")
-    hdr = f"{'Compositor':<12} {'Start(ms)':>10} {'PSS(MiB)':>9} {'RSS(MiB)':>9} {'IdleCPU%':>9}"
-    print(f"{hdr} {'Wake/s':>8} {'WL_RT p50':>10} {'IPC p50':>9}")
-    for name, data in isolated.items():
-        wl = (data.get("wayland_roundtrip") or {}).get("p50_us", "-")
-        ipc = (data.get("ipc_roundtrip") or {}).get("p50_us", "-")
-        left = f"{name:<12} {data['cold_start_p50_ms']:>10.2f} {data['pss_mib']:>9.2f} {data['rss_mib']:>9.2f}"
-        print(f"{left} {data['idle_cpu_pct']:>9.3f} {data['wakeups_per_s']:>8.1f} {wl!s:>10} {ipc!s:>9}")
-
-    print("\n================ GPU 3D GAMING HEAD-TO-HEAD ================")
-    print(f"{'Session':<24} {'vkmark':>8} {'glmark2':>8} {'AvgFPS':>8} {'1%Low':>8} {'0.1%Low':>8} {'p99(ms)':>8}")
-    for name, data in gpu.items():
-        if "error" in data:
-            print(f"{name:<24} ERROR: {data['error']}")
-            continue
-        vk = data.get("vkmark", {}).get("score", 0.0)
-        gl = data.get("glmark2", {}).get("score", 0.0)
-        pc = data.get("vulkan_desktop_pacing", {})
-        avg = pc.get("avg_fps", 0.0)
-        low1 = pc.get("fps_1pct_low", 0.0)
-        low01 = pc.get("fps_0_1pct_low", 0.0)
-        p99 = pc.get("frametime_p99_ms", 0.0)
-        print(f"{name:<24} {vk:>8.0f} {gl:>8.0f} {avg:>8.1f} {low1:>8.1f} {low01:>8.1f} {p99:>8.3f}")
-
-    print(f"\nLive Dual-Monitor NeoDesk Full Session: {live_session['combined']}")
+def _desktops(args: argparse.Namespace, probe: Path) -> dict[str, dict[str, Any]]:
+    results: dict[str, dict[str, Any]] = {}
+    for count in range(1, args.runs + 1):
+        for key, title, package in DESKTOPS:
+            if args.only and key not in args.only:
+                continue
+            print(f"run {count} of {args.runs}: the whole {title} desktop", flush=True)
+            result = {"title": title, "version": _version(package), "runs": [], "failures": []}
+            try:
+                measured = measure_desktop(key, args.user, probe)
+            except SessionError as error:
+                print(error, file=sys.stderr, flush=True)
+                results.setdefault(key, result)["failures"].append(str(error).splitlines()[0])
+                continue
+            if measured is None:
+                print(f"{title} is not installed, so not compared", flush=True)
+                continue
+            results.setdefault(key, result)["runs"].append(measured)
+            _same_screen(results)
+    _summarize(results)
+    return results
 
 
 def main() -> int:
-    """Run all comparator benchmarks and write the provenance-stamped JSON report."""
-    parser = argparse.ArgumentParser(description="NeoDesk head-to-head comparator benchmark suite")
+    """Measure, print the table, and write the report."""
+    parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
+    parser.add_argument("--user", default=os.environ.get("SUDO_USER"), help="account that the sessions run as")
+    parser.add_argument("--runs", type=int, default=3)
+    parser.add_argument("--only", type=lambda s: s.split(","), default=None, help="keys of the ones to measure")
+    parser.add_argument("--desktops", action="store_true", help="measure whole desktops, not compositors")
+    parser.add_argument("--release-dir", type=Path, default=None, help="folder with the release build of neodesk-comp")
+    parser.add_argument("--git-commit", default=None, help="commit of that build, if this is not its Git folder")
     parser.add_argument("--output", type=Path, default=REPORT_PATH)
     args = parser.parse_args()
-
-    with tempfile.TemporaryDirectory(prefix="neodesk-cmp-") as tmp:
-        work = Path(tmp)
-        print("==> [1/4] Benchmarking isolated compositors (NeoDesk vs Sway vs Labwc vs Weston)...", flush=True)
-        isolated = bench_isolated_compositors(work)
-        print("==> [2/4] Benchmarking real GPU Vulkan + OpenGL + MangoHud frametimes...", flush=True)
-        gpu = bench_gpu_comparators(work)
-        print("==> [3/4] Measuring full live dual-monitor NeoDesk session footprint...", flush=True)
-        live_session = measure_live_desktop_footprint()
-        print("==> [4/4] Recording systemd-analyze boot phase timings...", flush=True)
-        boot = measure_boot_timings()
-
-    report = {
-        "provenance": {
-            "measured_at_utc": datetime.now(UTC).isoformat(timespec="seconds"),
-            "git_commit": _git("rev-parse", "HEAD"),
-            "kernel": platform.uname().release,
-            "cpu": _cpu_model(),
-            "cores": os.cpu_count(),
-            "gpu": _gpu_info(),
-        },
-        "isolated_compositors": isolated,
-        "gpu_workloads": gpu,
-        "live_neodesk_session": live_session,
-        "boot_timings": boot,
+    if os.geteuid() != 0 or not args.user or args.user == "root":
+        parser.error("run this with sudo, and name an account that is not root with --user")
+    args.git_commit = args.git_commit or _git("rev-parse", "HEAD")
+    gpu, mesa = _gpu_and_mesa()
+    with tempfile.TemporaryDirectory(prefix="nd-bench-", dir="/var/tmp") as made:
+        folder = Path(made)
+        folder.chmod(0o755)
+        try:
+            probe = build_first_window(folder)
+            results = _desktops(args, probe) if args.desktops else _compositors(args, probe)
+        except SessionError as error:
+            print(error, file=sys.stderr)
+            return 1
+    report = json.loads(args.output.read_text(encoding="utf-8")) if args.output.exists() else {}
+    part = "desktops" if args.desktops else "compositors"
+    report = {k: v for k, v in report.items() if k in ("compositors", "desktops")} | {
+        part: {
+            "provenance": {
+                "measured_at_utc": datetime.now(UTC).isoformat(timespec="seconds"),
+                "git_commit": args.git_commit,
+                "kernel": platform.uname().release,
+                "cpu": _cpu_model(),
+                "cores": os.cpu_count(),
+                "gpu": gpu,
+                "mesa": mesa,
+                "ac_power": _ac_online(),
+                "runs": args.runs,
+            },
+            "results": results,
+        }
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    _print_scoreboard(isolated, gpu, live_session)
+    _scoreboard(results)
     print(f"Report written to {args.output}")
-    return 0
+    return int(any(result.get("failures") for result in results.values()))
 
 
 if __name__ == "__main__":

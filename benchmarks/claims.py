@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +25,8 @@ CATALOG = ROOT / "docs" / "compat-index" / "fleet-catalog.json"
 MANAGERS = ROOT / "reports" / "certified-500-apps.json"
 INDEX_PAGE = ROOT / "docs" / "wiki" / "Compatibility-Index.md"
 MANAGERS_PAGE = ROOT / "docs" / "wiki" / "Certified-500-Apps.md"
+COMPARISON = ROOT / "reports" / "benchmarks-compare.json"
+PERFORMANCE_PAGE = ROOT / "docs" / "wiki" / "Performance-and-Benchmarks.md"
 DEVICES = {
     "uhd617": "Intel UHD 617",
     "irisxe": "Intel Iris Xe",
@@ -195,6 +198,78 @@ def managers_tables(ledger: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
+@dataclass(frozen=True)
+class Column:
+    """A column of a comparison: its heading, its value in the report, and how to read it."""
+
+    title: str
+    key: str
+    digits: int = 0
+    less_is_better: bool = True
+    share: float = 1.0
+
+
+_COMPARED = {
+    "compositors": (
+        "Compositor",
+        (
+            Column("First window after the start, ms", "start_ms"),
+            Column("Memory, MiB", "memory.total_mib"),
+            Column("Graphics memory, MiB", "memory.graphics_mib"),
+            Column("Answer to a program, µs", "roundtrip.p50_us"),
+            Column("`vkmark`", "graphics.vkmark.score", less_is_better=False),
+            Column("`glmark2`", "graphics.glmark2.score", less_is_better=False),
+            Column("Frames per second", "graphics.frames_unlimited.avg_fps", less_is_better=False),
+            Column("Slowest 1 %, FPS", "graphics.frames_unlimited.fps_1pct_low", less_is_better=False),
+            Column("VSync: slowest 1 %, ms", "graphics.frames_with_screen.frametime_p99_ms", 1),
+        ),
+    ),
+    "desktops": (
+        "Desktop",
+        (
+            Column("First window after the sign-in, s", "ready_ms", 1, share=0.001),
+            Column("Memory, MiB", "memory.total_mib"),
+            Column("Graphics memory, MiB", "memory.graphics_mib"),
+            Column("Processor when idle, %", "idle.cpu_pct", 1),
+        ),
+    ),
+}
+
+
+def comparison_tables(report: dict[str, Any]) -> str:
+    """Return the Markdown tables that compare NeoDesk with the other compositors and desktops, NeoDesk first."""
+    lines: list[str] = []
+    for part, (heading, columns) in _COMPARED.items():
+        if part not in report:
+            continue
+        about = report[part]["provenance"]
+        measured = {key: r for key, r in report[part]["results"].items() if "summary" in r}
+        best = {
+            c.key: (min if c.less_is_better else max)(r["summary"][c.key]["median"] for r in measured.values())
+            for c in columns
+        }
+        lines += [f"| {heading} | {' | '.join(c.title for c in columns)} |", "|---" + "|---:" * len(columns) + "|"]
+        for key in sorted(measured, key=lambda name: (name != "neodesk", measured[name]["title"].lower())):
+            result = measured[key]
+            cells = []
+            for column in columns:
+                value = result["summary"][column.key]["median"]
+                text = f"{value * column.share:,.{column.digits}f}"
+                cells.append(f"**{text}**" if value == best[column.key] else text)
+            lines.append(f"| {result['title']} {result['version']} | {' | '.join(cells)} |")
+        broken = [
+            f"{r['title']} ({'; '.join(r['failures'])})" for r in report[part]["results"].values() if r.get("failures")
+        ]
+        lines += [
+            "",
+            f"{about['measured_at_utc'][:10]}, NeoDesk `{about['git_commit'][:8]}`, {about['cpu']}, {about['gpu']}, "
+            f"Linux {about['kernel']}. The middle of {about['runs']} runs; bold is the best of each column."
+            + (f" Not measured: {', '.join(broken)}." if broken else ""),
+            "",
+        ]
+    return "\n".join(lines)
+
+
 def with_tables(page: str, tables: str) -> str:
     """Return a wiki page with its generated part replaced."""
     if _GENERATED.search(page) is None:
@@ -204,13 +279,15 @@ def with_tables(page: str, tables: str) -> str:
 
 
 def generated_pages() -> dict[Path, str]:
-    """Return both wiki pages as they have to look with the records of today."""
+    """Return the wiki pages as they have to look with the records of today."""
     catalog = json.loads(CATALOG.read_text(encoding="utf-8"))["entries"]
     flagship = json.loads(FLAGSHIP.read_text(encoding="utf-8"))["entries"]
     ledger = json.loads(MANAGERS.read_text(encoding="utf-8"))
+    comparison = json.loads(COMPARISON.read_text(encoding="utf-8"))
     return {
         INDEX_PAGE: with_tables(INDEX_PAGE.read_text(encoding="utf-8"), index_table(catalog, flagship)),
         MANAGERS_PAGE: with_tables(MANAGERS_PAGE.read_text(encoding="utf-8"), managers_tables(ledger)),
+        PERFORMANCE_PAGE: with_tables(PERFORMANCE_PAGE.read_text(encoding="utf-8"), comparison_tables(comparison)),
     }
 
 
@@ -242,7 +319,7 @@ def wrong_claims(text: str, recorded: dict[str, set[int]]) -> list[str]:
 
 
 def main() -> None:
-    """Write the generated part of both wiki pages."""
+    """Write the generated part of the wiki pages."""
     for path, text in generated_pages().items():
         path.write_text(text, encoding="utf-8", newline="\n")
 

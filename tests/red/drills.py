@@ -4386,6 +4386,15 @@ DRILLS = [
         r"FAILED .*test_os_benchmark_budgets_pass_within_limits_and_flag_regressions",
     ),
     Drill(
+        "bench-compare-needs-the-same-screen",
+        "Compositors that drew different numbers of pixels are not compared with each other",
+        "benchmarks/bench_compare.py",
+        "    if len(set(modes.values())) > 1:",
+        "    if False and len(set(modes.values())) > 1:",
+        _pytest("tests/unit/test_bench_compare.py"),
+        r"FAILED .*test_different_screen_modes_are_not_compared",
+    ),
+    Drill(
         "compat-recipe-auto-detects-ableton-proaudio",
         "neodesk-compat automatically matches Ableton Live, DaVinci Resolve, QuickBooks, Office, and Photoshop recipes",
         "crates/neodesk-compat-core/src/recipes.rs",
