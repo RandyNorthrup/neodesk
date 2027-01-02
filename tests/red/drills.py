@@ -4457,6 +4457,48 @@ DRILLS = [
         (CARGO, "test", "-p", "neodesk-core", "--locked", "--lib", "theme::render::neodesk_css::tests"),
         r"tooltips_use_top_level_theme_rules_and_meet_aa_contrast_in_every_theme",
     ),
+    Drill(
+        "compat-choco-gui-shortcut-beats-cli-command",
+        "a GUI Start Menu shortcut (7zFM, Git GUI, Python IDLE) beats a CLI command binary for the launcher (#515)",
+        "crates/neodesk-compat/src/pkgmgr.rs",
+        "    let active_pool: Vec<(&DiscoveredCandidate, Option<&pe::PeInfo>)> = if gui_shortcuts.is_empty() {\n"
+        "        inspected.iter().map(|(c, i)| (*c, i.as_ref())).collect()\n"
+        "    } else {\n"
+        "        gui_shortcuts\n"
+        "    };",
+        "    let _ = &gui_shortcuts;\n"
+        "    let active_pool: Vec<(&DiscoveredCandidate, Option<&pe::PeInfo>)> =\n"
+        "        inspected.iter().map(|(c, i)| (*c, i.as_ref())).collect();",
+        (
+            CARGO,
+            "test",
+            "-p",
+            "neodesk-compat",
+            "--locked",
+            "--lib",
+            "pkgmgr::primary_launcher_selection_tests",
+        ),
+        r"git_selects_gui_shortcut_and_keeps_git_cli_shim",
+    ),
+    Drill(
+        "compat-shortcut-prefers-plain-entry-and-keeps-args",
+        "Start Menu shortcut discovery prefers the plain shortcut (VLC) and keeps quoted args (Python IDLE) (#515)",
+        "crates/neodesk-compat-core/src/prefix.rs",
+        "                if key < occupied.get().0 {\n"
+        "                    occupied.insert((key, candidate));\n"
+        "                }",
+        "                let _ = (&key, candidate);",
+        (
+            CARGO,
+            "test",
+            "-p",
+            "neodesk-compat-core",
+            "--locked",
+            "--lib",
+            "prefix::tests::shortcut_discovery_prefers_plain_shortcut_and_preserves_quoted_args",
+        ),
+        r"shortcut_discovery_prefers_plain_shortcut_and_preserves_quoted_args",
+    ),
 ]
 
 
