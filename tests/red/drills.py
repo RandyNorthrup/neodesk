@@ -2764,6 +2764,15 @@ DRILLS = [
         r"a_press_lights_the_screens_and_no_app_gets_it",
     ),
     Drill(
+        "comp-a-screen-in-use-is-never-switched-off",
+        "a screen that is on and that NeoDesk uses stays on while NeoDesk takes it over",
+        "crates/neodesk-comp/src/takeover.rs",
+        "if self.crtcs.contains(&(crtc, true)) && wanted(screen, crtc) {",
+        "if self.crtcs.contains(&(crtc, false)) && wanted(screen, crtc) {",
+        (CARGO, "test", "-p", "neodesk-comp", "--locked", "--lib", "takeover"),
+        r"screens_that_neodesk_uses_are_never_switched_off",
+    ),
+    Drill(
         "comp-a-still-pointer-is-looked-after",
         "an app hears that its window opened under a pointer that lies still",
         "crates/neodesk-comp/src/hover.rs",

@@ -32,6 +32,7 @@ pub mod smooth_scroll;
 pub mod state;
 pub mod stop_signals;
 pub mod switching;
+mod takeover;
 pub mod touch;
 pub mod virtual_keyboard;
 pub mod x11_active;
