@@ -19,11 +19,12 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use neodesk_core::compositor::monitors::{EdidInfo, MonitorStore, parse_edid};
 use neodesk_core::compositor::neodesk::WireMode;
 use neodesk_core::shortcuts::Modifiers;
+use smithay::backend::allocator::format::FormatSet;
 use smithay::backend::allocator::gbm::{GbmAllocator, GbmBufferFlags, GbmDevice};
 use smithay::backend::allocator::{Format, Fourcc, Modifier};
 use smithay::backend::drm::compositor::{DrmCompositor, FrameFlags, PrimaryPlaneElement};
@@ -35,33 +36,35 @@ use smithay::backend::input::InputEvent;
 use smithay::backend::libinput::{LibinputInputBackend, LibinputSessionInterface};
 use smithay::backend::renderer::Bind;
 use smithay::backend::renderer::damage::OutputDamageTracker;
-use smithay::backend::renderer::element::Kind;
 use smithay::backend::renderer::element::memory::MemoryRenderBufferRenderElement;
 use smithay::backend::renderer::element::solid::{SolidColorBuffer, SolidColorRenderElement};
 use smithay::backend::renderer::element::surface::{WaylandSurfaceRenderElement, render_elements_from_surface_tree};
+use smithay::backend::renderer::element::{Kind, RenderElementStates, default_primary_scanout_output_compare};
 use smithay::backend::renderer::multigpu::GpuManager;
 use smithay::backend::renderer::{Color32F, ImportDma, Offscreen};
 use smithay::backend::session::libseat::LibSeatSession;
 use smithay::backend::session::{Event as SessionEvent, Session};
 use smithay::backend::udev::{self, UdevBackend, UdevEvent};
 use smithay::desktop::utils::{
-    OutputPresentationFeedback, surface_presentation_feedback_flags_from_states,
-    take_presentation_feedback_surface_tree,
+    OutputPresentationFeedback, surface_presentation_feedback_flags_from_states, surface_primary_scanout_output,
+    take_presentation_feedback_surface_tree, update_surface_primary_scanout_output,
 };
 use smithay::desktop::{Window, layer_map_for_output};
 use smithay::input::pointer::CursorImageStatus;
 use smithay::input::tablet::{TabletDescriptor, TabletSeatTrait};
 use smithay::output::Output;
 use smithay::reexports::calloop::generic::Generic;
-use smithay::reexports::calloop::{EventLoop, Interest, Mode, PostAction};
+use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
+use smithay::reexports::calloop::{EventLoop, Interest, LoopHandle, Mode, PostAction};
 use smithay::reexports::drm::control::connector::{self, Interface, State as ConnectorState};
 use smithay::reexports::drm::control::{Device as ControlDevice, Mode as DrmMode, ModeTypeFlags, crtc};
 use smithay::reexports::input::{AccelProfile, ClickMethod, Device as InputDevice, DeviceCapability, Led, Libinput};
 use smithay::reexports::rustix::fs::OFlags;
+use smithay::reexports::wayland_protocols::wp::linux_dmabuf::zv1::server::zwp_linux_dmabuf_feedback_v1::TrancheFlags;
 use smithay::reexports::wayland_protocols::wp::presentation_time::server::wp_presentation_feedback;
 use smithay::reexports::wayland_server::{Display, Resource};
 use smithay::utils::{Clock, DeviceFd, Monotonic, Physical, Rectangle, Scale, Size, Transform};
-use smithay::wayland::dmabuf::DmabufFeedbackBuilder;
+use smithay::wayland::dmabuf::{DmabufFeedback, DmabufFeedbackBuilder};
 use smithay::wayland::drm_lease::{DrmLeaseBuilder, DrmLeaseRequest, DrmLeaseState, LeaseRejected};
 use smithay::wayland::presentation::Refresh;
 use smithay::wayland::seat::WaylandFocus;
@@ -80,7 +83,7 @@ use crate::decor::{
 use crate::ipc;
 use crate::state::{DrmMonitorChange, NeoDeskComp, OutputMeta};
 use crate::takeover::{keep_screens_on, property_of};
-use smithay::backend::renderer::element::utils::{Relocate, RelocateRenderElement};
+use smithay::backend::renderer::element::utils::{Relocate, RelocateRenderElement, select_dmabuf_feedback};
 use smithay::backend::renderer::element::{Element, Id};
 use smithay::backend::renderer::utils::CommitCounter;
 use smithay::reexports::wayland_server::backend::ObjectId;
@@ -381,6 +384,95 @@ const fn should_draw_window_decorations(fullscreen: bool, undecorated_popup: boo
     !fullscreen && !undecorated_popup && has_address
 }
 
+/// True when a fullscreen window sits unobstructed at native output scale covering the entire
+/// output, making it eligible for zero-copy primary-plane direct scanout (#521).
+fn is_direct_scanout_candidate(
+    fullscreen: bool,
+    unobstructed_native: bool,
+    win_rect: Rectangle<i32, smithay::utils::Logical>,
+    out_geo: Rectangle<i32, smithay::utils::Logical>,
+) -> bool {
+    fullscreen && unobstructed_native && win_rect == out_geo
+}
+
+/// Select Smithay `FrameFlags` for a DRM output frame (#521).
+///
+/// Fullscreen windows on real GPUs opt into `ALLOW_PRIMARY_PLANE_SCANOUT_ANY` so client `XR24`
+/// buffers can scan out directly even when the compositor swapchain uses `AR24`. Display-only
+/// drivers (`DisplayLink` `evdi`, USB `udl`, software fallback) and software-gamma overlays always
+/// stay composited.
+const fn drm_frame_flags(display_only: bool, sw_gamma_overlay: bool, allow_any_scanout: bool) -> FrameFlags {
+    if display_only {
+        FrameFlags::empty()
+    } else if !sw_gamma_overlay && allow_any_scanout {
+        FrameFlags::DEFAULT.union(FrameFlags::ALLOW_PRIMARY_PLANE_SCANOUT_ANY)
+    } else {
+        FrameFlags::DEFAULT
+    }
+}
+
+/// Per-output `zwp_linux_dmabuf_feedback_v1` pair: default sampling feedback for composited
+/// surfaces and a primary-plane scanout-tranche feedback for unobstructed fullscreen windows.
+struct SurfaceDmabufFeedback {
+    render_feedback: DmabufFeedback,
+    scanout_feedback: DmabufFeedback,
+}
+
+fn build_output_dmabuf_feedback(gpu: &GpuDevice, drm_output: &ManagedDrmOutput) -> Option<SurfaceDmabufFeedback> {
+    if gpu.display_only || gpu.render_formats.is_empty() {
+        return None;
+    }
+    let render_set: FormatSet = gpu.render_formats.iter().copied().collect();
+    let scanout_formats: FormatSet = drm_output.with_compositor(|c| {
+        c.surface()
+            .plane_info()
+            .formats
+            .iter()
+            .copied()
+            .collect::<FormatSet>()
+            .intersection(&render_set)
+            .copied()
+            .collect()
+    });
+    scanout_formats.iter().next()?;
+    let builder = DmabufFeedbackBuilder::new(gpu.render_node.dev_id(), gpu.render_formats.clone());
+    let render_feedback = builder.clone().build().ok()?;
+    let scanout_feedback = builder
+        .add_preference_tranche(gpu.primary_node.dev_id(), TrancheFlags::Scanout, scanout_formats, 4u32..=6)
+        .build()
+        .ok()?;
+    Some(SurfaceDmabufFeedback { render_feedback, scanout_feedback })
+}
+
+fn update_output_dmabuf_feedback(
+    state: &NeoDeskComp,
+    output: &Output,
+    states: &RenderElementStates,
+    feedback: Option<&SurfaceDmabufFeedback>,
+) {
+    let (render_output, _, _) = state.render_target_for_output(output);
+    for window in state.space.elements() {
+        if !state.window_belongs_to_output(window, &render_output) {
+            continue;
+        }
+        window.with_surfaces(|surface, surface_states| {
+            update_surface_primary_scanout_output(
+                surface,
+                output,
+                surface_states,
+                None,
+                states,
+                default_primary_scanout_output_compare,
+            );
+        });
+        if let Some(fb) = feedback {
+            window.send_dmabuf_feedback(output, surface_primary_scanout_output, |surface, _| {
+                select_dmabuf_feedback(surface, states, &fb.render_feedback, &fb.scanout_feedback)
+            });
+        }
+    }
+}
+
 /// Everything needed to draw one window as it looked under Hyprland: rounded content, border, glow.
 struct WindowLook<'s> {
     shaders: &'s Shaders,
@@ -401,6 +493,7 @@ fn push_window_elements<'a>(
     now: std::time::Instant,
     out_geo: Rectangle<i32, smithay::utils::Logical>,
     scale: f64,
+    surface_kind: Kind,
     look: Option<&WindowLook<'_>>,
     decor_cache: &mut HashMap<String, DecorCacheEntry>,
     resize_snapshots: &mut HashMap<String, ResizeSnapshotEntry>,
@@ -415,7 +508,7 @@ fn push_window_elements<'a>(
     }
     let render_loc: smithay::utils::Point<i32, Physical> =
         (win_loc - geo.loc - out_geo.loc).to_physical_precise_round(scale);
-    let surfaces = render_elements_from_surface_tree(renderer, &surface, render_loc, scale, 1.0, Kind::Unspecified);
+    let surfaces = render_elements_from_surface_tree(renderer, &surface, render_loc, scale, 1.0, surface_kind);
     let Some(look) = look else {
         out.extend(surfaces.into_iter().map(DrmElement::Surface));
         return;
@@ -620,23 +713,28 @@ fn push_window_popups<'a>(
 ///
 /// Each `layer_map_for_output` guard is scoped tightly and dropped before any other call so it can
 /// never self-deadlock on the output's `Mutex<LayerMap>`.
-/// Returns `(elements, cursor_count)` where the first `cursor_count` entries are cursor elements.
+/// Returns `(elements, cursor_count, direct_scanout_window)` where the first `cursor_count` entries
+/// are cursor elements and `direct_scanout_window` is true when an unobstructed fullscreen window
+/// fills the output at native scale.
 fn build_output_elements<'a>(
     state: &NeoDeskComp,
     output: &Output,
     shaders: Option<&Shaders>,
     caches: &mut RenderCaches,
     renderer: &mut DrmRenderer<'a>,
-) -> (Vec<RelocateRenderElement<DrmElement<'a>>>, usize) {
+) -> (Vec<RelocateRenderElement<DrmElement<'a>>>, usize, bool) {
     if caches.cursor_generation != state.cursor_generation {
         caches.cursor = CursorThemeCache::with_preferences(&state.cursor_theme, state.cursor_size);
         caches.cursor_generation = state.cursor_generation;
     }
     let (render_output, out_geo, base_scale) = state.render_target_for_output(output);
     if state.is_locked() {
-        return build_locked_elements(state, &render_output, out_geo, base_scale, &mut caches.cursor, renderer);
+        let (elems, cur) =
+            build_locked_elements(state, &render_output, out_geo, base_scale, &mut caches.cursor, renderer);
+        return (elems, cur, false);
     }
     let (scale, mag_offset) = state.magnifier_transform(out_geo, base_scale);
+    let magnifier_active = (scale - base_scale).abs() > f64::EPSILON || mag_offset != (0, 0).into();
 
     let mut out_elements: Vec<DrmElement<'a>> = Vec::new();
 
@@ -663,14 +761,66 @@ fn build_output_elements<'a>(
     }
 
     // 3. Normal desktop windows, front-to-back, each drawn as under Hyprland (rounded, bordered, focus glow).
+    let direct_scanout_window = push_output_windows(
+        state,
+        &render_output,
+        out_geo,
+        scale,
+        magnifier_active,
+        cursor_count,
+        shaders,
+        caches,
+        renderer,
+        &mut out_elements,
+    );
+
+    // 4. The layers beneath the windows (wallpaper).
+    {
+        let layer_map = layer_map_for_output(&render_output);
+        for layer in behind {
+            push_layer_elements(&layer_map, *layer, scale, renderer, &mut out_elements, &mut markers);
+        }
+    }
+    // Frosted glass: blurred backdrops under the panels that asked for them (never under app windows,
+    // and bypassed while Game Mode is active so every GPU cycle goes to the game).
+    if let Some(shaders) = shaders
+        && !state.game_mode.enabled
+        && !direct_scanout_window
+        && !markers.is_empty()
+        && let Some(size) = crate::state::upright_output_size(output)
+    {
+        let clear = Color32F::from(state.effects.backdrop_rgba);
+        apply_blur(&mut out_elements, markers, size, scale, clear, shaders, &mut caches.blur, renderer);
+    }
+    let relocated = out_elements
+        .into_iter()
+        .map(|e| RelocateRenderElement::from_element(e, mag_offset, Relocate::Relative))
+        .collect();
+    (relocated, cursor_count, direct_scanout_window)
+}
+
+#[allow(clippy::too_many_arguments)] // grouped per-output frame-builder context
+fn push_output_windows<'a>(
+    state: &NeoDeskComp,
+    render_output: &Output,
+    out_geo: Rectangle<i32, smithay::utils::Logical>,
+    scale: f64,
+    magnifier_active: bool,
+    cursor_count: usize,
+    shaders: Option<&Shaders>,
+    caches: &mut RenderCaches,
+    renderer: &mut DrmRenderer<'a>,
+    out_elements: &mut Vec<DrmElement<'a>>,
+) -> bool {
     let focused_id = state
         .seat
         .get_keyboard()
         .and_then(|keyboard| keyboard.current_focus())
         .and_then(|target| WaylandFocus::wl_surface(&target).map(|s| s.id()));
-    push_window_popups(state, &render_output, out_geo, scale, renderer, &mut out_elements);
+    push_window_popups(state, render_output, out_geo, scale, renderer, out_elements);
+    let mut direct_scanout_window = false;
     for window in state.space.elements().rev() {
-        if !state.window_belongs_to_output(window, &render_output) {
+        if !state.window_belongs_to_output(window, render_output) {
             continue;
         }
         let Some(win_loc) = state.space.element_location(window) else {
@@ -689,9 +839,16 @@ fn build_output_elements<'a>(
         let transition = managed.filter(|m| !m.fullscreen).and_then(|m| m.transition);
         let address = managed.map_or_else(String::new, |m| m.address.clone());
         let focused = focused_id.as_ref().zip(window.wl_surface()).is_some_and(|(id, top)| top.id() == *id);
+        let unobstructed_native = out_elements.len() == cursor_count && transition.is_none() && !magnifier_active;
+        let win_rect = Rectangle::new(win_loc, window.geometry().size);
+        let scanout_candidate = is_direct_scanout_candidate(fullscreen, unobstructed_native, win_rect, out_geo);
+        if scanout_candidate {
+            direct_scanout_window = true;
+        }
+        let surface_kind = if scanout_candidate { Kind::ScanoutCandidate } else { Kind::Unspecified };
         // Always draw rounded corners and the crisp theme border ring on non-fullscreen tiled windows
-        // even when Game Mode is active (`H299`); fullscreen games already bypass decorations via
-        // `!fullscreen` and take direct primary-plane scanout with VRR.
+        // even when Game Mode is active (`H299`); fullscreen windows already bypass decorations via
+        // `!fullscreen` and take direct primary-plane scanout.
         let look = shaders
             .filter(|_| should_draw_window_decorations(fullscreen, undecorated_popup, !address.is_empty()))
             .map(|shaders| WindowLook {
@@ -709,36 +866,15 @@ fn build_output_elements<'a>(
             std::time::Instant::now(),
             out_geo,
             scale,
+            surface_kind,
             look.as_ref(),
             &mut caches.decor,
             &mut caches.resize_snapshots,
             renderer,
-            &mut out_elements,
+            out_elements,
         );
     }
-
-    // 4. The layers beneath the windows (wallpaper).
-    {
-        let layer_map = layer_map_for_output(&render_output);
-        for layer in behind {
-            push_layer_elements(&layer_map, *layer, scale, renderer, &mut out_elements, &mut markers);
-        }
-    }
-    // Frosted glass: blurred backdrops under the panels that asked for them (never under app windows,
-    // and bypassed while Game Mode is active so every GPU cycle goes to the game).
-    if let Some(shaders) = shaders
-        && !state.game_mode.enabled
-        && !markers.is_empty()
-        && let Some(size) = crate::state::upright_output_size(output)
-    {
-        let clear = Color32F::from(state.effects.backdrop_rgba);
-        apply_blur(&mut out_elements, markers, size, scale, clear, shaders, &mut caches.blur, renderer);
-    }
-    let relocated = out_elements
-        .into_iter()
-        .map(|e| RelocateRenderElement::from_element(e, mag_offset, Relocate::Relative))
-        .collect();
-    (relocated, cursor_count)
+    direct_scanout_window
 }
 
 /// Per-runtime render caches kept across frames.
@@ -968,7 +1104,7 @@ fn light_connector(
         let refresh_mhz = i32::try_from(drm_mode.vrefresh().saturating_mul(1000)).unwrap_or(60_000);
         let scale = choose_output_scale(width, height, info.size());
         let output = NeoDeskComp::new_output_object(name, &description, width, height, refresh_mhz, scale, phys_mm);
-        match gpu.output_manager.lock().initialize_output(
+        let init_res = gpu.output_manager.lock().initialize_output(
             crtc_handle,
             drm_mode,
             &[conn_handle],
@@ -976,7 +1112,8 @@ fn light_connector(
             None,
             renderer,
             &empty_elements,
-        ) {
+        );
+        match init_res {
             Ok(drm_output) => {
                 log_drm(&format!("enabled {name} at {width}x{height}@{}Hz (scale {scale})", drm_mode.vrefresh()));
                 let meta = OutputMeta {
@@ -989,6 +1126,7 @@ fn light_connector(
                     independent_scale: None,
                     preferred_primary: false,
                 };
+                let dmabuf_feedback = build_output_dmabuf_feedback(gpu, &drm_output);
                 state.register_output_with_meta(&output, meta);
                 gpu.crtcs.insert(
                     crtc_handle,
@@ -997,6 +1135,7 @@ fn light_connector(
                         connector_name: name.to_owned(),
                         output,
                         drm_output,
+                        dmabuf_feedback,
                         waiting_vblank: false,
                         vblank_submitted_at: None,
                         vblank_timeouts: 0,
@@ -1263,7 +1402,7 @@ fn collect_output_buffers(state: &NeoDeskComp, output: &Output) -> Vec<smithay::
 fn collect_output_presentation_feedback(
     state: &NeoDeskComp,
     output: &Output,
-    render_states: &smithay::backend::renderer::element::RenderElementStates,
+    render_states: &RenderElementStates,
 ) -> OutputPresentationFeedback {
     let mut feedback = OutputPresentationFeedback::new(output);
     let (render_output, _, _) = state.render_target_for_output(output);
@@ -1341,6 +1480,8 @@ struct ActiveCrtc {
     connector_name: String,
     output: Output,
     drm_output: ManagedDrmOutput,
+    /// Per-output `zwp_linux_dmabuf_feedback_v1` default/scanout pair (`None` on display-only nodes).
+    dmabuf_feedback: Option<SurfaceDmabufFeedback>,
     waiting_vblank: bool,
     /// Monotonic instant when the in-flight page flip was queued (watchdog for USB/DisplayLink/DP-MST stalls).
     vblank_submitted_at: Option<std::time::Instant>,
@@ -1376,6 +1517,17 @@ enum Signal {
 }
 
 impl ActiveCrtc {
+    /// The screen was given a frame (`true`), or nothing is on its way there anymore.
+    fn set_waiting_vblank(&mut self, waiting: bool) {
+        self.waiting_vblank = waiting;
+        crate::held_pictures::frame_under_way(&self.output, waiting);
+    }
+
+    /// Whether the next frame can't be drawn yet: the last one isn't on the screen, or a picture for it isn't finished.
+    fn has_to_wait(&self, state: &NeoDeskComp) -> bool {
+        self.waiting_vblank || state.waits_for_a_picture(&self.output)
+    }
+
     /// Stop the signal to the monitor. The last frame must have arrived (`waiting_vblank`).
     fn turn_off(&mut self) {
         self.pending_redraw = false;
@@ -1429,6 +1581,49 @@ const VBLANK_WATCHDOG: std::time::Duration = std::time::Duration::from_millis(25
 const VBLANK_TIMEOUTS_BEFORE_RESET: u32 = 6;
 /// Consecutive refused frames after which an output is torn down and lit again from scratch.
 const FAILED_FRAMES_BEFORE_RESET: u32 = 30;
+
+/// What the persistent page-flip watchdog timer does when it expires.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WatchdogAction {
+    /// No output is waiting for a page flip; drop the timer so idle stays at 0 Hz.
+    Disarm,
+    /// At least one in-flight flip is still within `limit`; wake again when it would expire.
+    Wait(std::time::Duration),
+    /// At least one in-flight flip exceeded `limit`; recover stalled outputs now.
+    Recover,
+}
+
+fn vblank_watchdog_decision(
+    earliest_submitted: Option<std::time::Instant>,
+    now: std::time::Instant,
+    limit: std::time::Duration,
+) -> WatchdogAction {
+    let Some(submitted) = earliest_submitted else {
+        return WatchdogAction::Disarm;
+    };
+    let elapsed = now.saturating_duration_since(submitted);
+    if elapsed >= limit {
+        WatchdogAction::Recover
+    } else {
+        WatchdogAction::Wait(limit.saturating_sub(elapsed).max(std::time::Duration::from_millis(1)))
+    }
+}
+
+/// Event-loop poll timeout for the bare-metal DRM loop.
+///
+/// Waiting on a healthy kernel page flip intentionally returns `None`: stalled flips are watched by
+/// a single persistent `calloop::timer::Timer`, so steady-state rendering sleeps in
+/// `event_loop.dispatch(None, ...)` without re-arming a kernel `timerfd` on every commit (#520).
+fn drm_dispatch_timeout(has_greeter: bool, state: &mut NeoDeskComp) -> Option<std::time::Duration> {
+    let needs_frame_tick = has_greeter
+        || state.needs_redraw
+        || state.has_pending_tile_locations()
+        || state.has_active_window_transitions()
+        || !state.protocols.pending_captures.is_empty()
+        || !state.pending_file_captures.is_empty()
+        || !state.protocols.pending_screencopies.is_empty();
+    needs_frame_tick.then_some(crate::FRAME_INTERVAL)
+}
 
 /// Return `true` when the kernel DRM connector has the `"non-desktop"` property set to non-zero
 /// (characteristic of direct-mode VR headsets such as Valve Index, HTC Vive, Bigscreen Beyond, and PSVR2).
@@ -1493,6 +1688,8 @@ struct GpuDevice {
     /// scanout framebuffers linearly on the CPU over cross-GPU PRIME: forces linear-only formats,
     /// software-composited cursor (`FrameFlags::empty()`), and explicit GPU fence sync before flip.
     display_only: bool,
+    /// Renderer-importable `(fourcc, modifier)` pairs used to intersect primary-plane scanout tranches.
+    render_formats: Vec<Format>,
     output_manager: DrmOutMgr,
     crtcs: HashMap<crtc::Handle, ActiveCrtc>,
     /// Connected `non-desktop` VR HMD connectors advertised on `wp_drm_lease_device_v1`.
@@ -1520,6 +1717,8 @@ struct DrmRuntime {
     input_generation: u64,
     last_leds: Option<Led>,
     active: bool,
+    /// Whether the single persistent page-flip watchdog `calloop::timer::Timer` is currently armed.
+    vblank_watchdog_armed: bool,
 }
 
 impl DrmRuntime {
@@ -1702,14 +1901,21 @@ impl DrmRuntime {
         };
 
         let cursor_gbm = if display_only { None } else { Some(gbm) };
-        let output_manager =
-            DrmOutputManager::new(drm_device, allocator, exporter, cursor_gbm, SUPPORTED_FORMATS, render_formats);
+        let output_manager = DrmOutputManager::new(
+            drm_device,
+            allocator,
+            exporter,
+            cursor_gbm,
+            SUPPORTED_FORMATS,
+            render_formats.clone(),
+        );
 
         let gpu = GpuDevice {
             primary_node: node,
             render_node,
             target_node,
             display_only,
+            render_formats,
             output_manager,
             crtcs: HashMap::new(),
             leasable_connectors: HashSet::new(),
@@ -1792,7 +1998,7 @@ impl DrmRuntime {
                         {
                             let _ = active.drm_output.frame_submitted();
                             active.pending_buffers.clear();
-                            active.waiting_vblank = false;
+                            active.set_waiting_vblank(false);
                             active.vblank_submitted_at = None;
                             active.vblank_timeouts = 0;
                             let vrr = active.vrr_desired.unwrap_or(false);
@@ -1820,7 +2026,7 @@ impl DrmRuntime {
                             for active in gpu.crtcs.values_mut() {
                                 let _ = active.drm_output.frame_submitted();
                                 active.pending_buffers.clear();
-                                active.waiting_vblank = false;
+                                active.set_waiting_vblank(false);
                                 active.vblank_submitted_at = None;
                                 if let Some(mut fb) = active.pending_presentation.take() {
                                     fb.discarded();
@@ -2007,7 +2213,7 @@ impl DrmRuntime {
             let mut render_elements: DrmOutputRenderElements<DrmRenderer<'_>, RelocateRenderElement<DrmElement<'_>>> =
                 DrmOutputRenderElements::with_capacity(gpu.crtcs.len());
             for (&h, other) in &gpu.crtcs {
-                let (elems, _cursor_count) =
+                let (elems, _cursor_count, _scanout) =
                     build_output_elements(state, &other.output, gpu.shaders.as_ref(), &mut self.caches, &mut renderer);
                 render_elements.add_output(&h, clear, elems);
             }
@@ -2019,7 +2225,7 @@ impl DrmRuntime {
                 Some(Ok(())) => {
                     if let Some(active) = gpu.crtcs.get_mut(&crtc_handle) {
                         active.pending_buffers.clear();
-                        active.waiting_vblank = false;
+                        active.set_waiting_vblank(false);
                         active.vblank_submitted_at = None;
                         active.vblank_timeouts = 0;
                         if let Some(mut fb) = active.pending_presentation.take() {
@@ -2081,39 +2287,9 @@ impl DrmRuntime {
         }
         // Recover any CRTC whose kernel VBlank stalled (e.g. USB DisplayLink hiccup or DP-MST link reset)
         // so an output can never freeze permanently.
-        let now = std::time::Instant::now();
-        let mut watchdog_resets: Vec<(u64, crtc::Handle)> = Vec::new();
-        for (&dev_id, gpu) in &mut self.devices {
-            for (&crtc_handle, active) in &mut gpu.crtcs {
-                if active.waiting_vblank
-                    && active.vblank_submitted_at.is_some_and(|t| now.saturating_duration_since(t) >= VBLANK_WATCHDOG)
-                {
-                    active.vblank_timeouts = active.vblank_timeouts.saturating_add(1);
-                    if active.vblank_timeouts == 1 || active.vblank_timeouts == VBLANK_TIMEOUTS_BEFORE_RESET {
-                        log_drm(&format!(
-                            "vblank watchdog recovered {} ({} consecutive timeout(s))",
-                            active.connector_name, active.vblank_timeouts
-                        ));
-                    }
-                    let _ = active.drm_output.frame_submitted();
-                    active.pending_buffers.clear();
-                    active.waiting_vblank = false;
-                    active.vblank_submitted_at = None;
-                    if let Some(mut fb) = active.pending_presentation.take() {
-                        fb.discarded();
-                    }
-                    active.pending_redraw = true;
-                    if active.vblank_timeouts >= VBLANK_TIMEOUTS_BEFORE_RESET {
-                        watchdog_resets.push((dev_id, crtc_handle));
-                    }
-                }
-            }
-        }
-        if !watchdog_resets.is_empty() {
-            self.reset_failed_outputs(&watchdog_resets, state);
-        }
+        self.recover_stalled_vblanks(std::time::Instant::now(), state);
         let any_crtc_dirty =
-            self.devices.values().any(|g| g.crtcs.values().any(|a| !a.waiting_vblank && a.pending_redraw));
+            self.devices.values().flat_map(|g| g.crtcs.values()).any(|a| a.pending_redraw && !a.has_to_wait(state));
         if !any_crtc_dirty
             && state.protocols.pending_captures.is_empty()
             && state.pending_file_captures.is_empty()
@@ -2160,7 +2336,7 @@ impl DrmRuntime {
             }
             let mut gpu_resets: Vec<crtc::Handle> = Vec::new();
             for (crtc_handle, active) in &mut gpu.crtcs {
-                if active.waiting_vblank {
+                if active.has_to_wait(state) {
                     continue;
                 }
                 if state.protocols.is_output_powered_off(&active.output.name()) {
@@ -2182,8 +2358,9 @@ impl DrmRuntime {
                     continue;
                 }
                 active.pending_redraw = false;
-                let (mut elements, mut cursor_count) =
+                let (mut elements, mut cursor_count, direct_scanout_window) =
                     build_output_elements(state, &active.output, gpu.shaders.as_ref(), &mut self.caches, &mut renderer);
+                let mut sw_gamma_overlay = false;
                 // DisplayLink / virtual CRTCs without hardware gamma LUTs receive a warm software tint overlay.
                 if !active.hw_gamma_supported
                     && !state.is_locked()
@@ -2207,6 +2384,7 @@ impl DrmRuntime {
                         RelocateRenderElement::from_element(DrmElement::Solid(tint), (0, 0), Relocate::Relative),
                     );
                     cursor_count += 1;
+                    sw_gamma_overlay = true;
                 }
 
                 let clear =
@@ -2229,17 +2407,9 @@ impl DrmRuntime {
                 if vrr_ok {
                     state.game_mode.vrr_active = true;
                 }
-                let frame_flags = if gpu.display_only {
-                    // DisplayLink `evdi` / USB `udl`: composite everything (including the cursor and tiled
-                    // client DMA-BUFs) cleanly in GLES into the linear primary framebuffer so `evdi`'s
-                    // cursor plane (`stride = 4 * width`) and direct tiled scanout can never cause
-                    // artifacts, ghosting, or digital noise.
-                    FrameFlags::empty()
-                } else if state.game_mode.enabled || state.protocols.any_tearing_hint() {
-                    FrameFlags::DEFAULT | FrameFlags::ALLOW_PRIMARY_PLANE_SCANOUT_ANY
-                } else {
-                    FrameFlags::DEFAULT
-                };
+                let allow_any_scanout =
+                    direct_scanout_window || state.game_mode.enabled || state.protocols.any_tearing_hint();
+                let frame_flags = drm_frame_flags(gpu.display_only, sw_gamma_overlay, allow_any_scanout);
                 match active.drm_output.render_frame(&mut renderer, &elements, clear, frame_flags) {
                     Ok(res) if !res.is_empty => {
                         if (gpu.display_only || res.needs_sync())
@@ -2247,6 +2417,12 @@ impl DrmRuntime {
                         {
                             let _ = element.sync.wait();
                         }
+                        update_output_dmabuf_feedback(
+                            state,
+                            &active.output,
+                            &res.states,
+                            active.dmabuf_feedback.as_ref(),
+                        );
                         let feedback = collect_output_presentation_feedback(state, &active.output, &res.states);
                         let frame_buffers = collect_output_buffers(state, &active.output);
                         match active.drm_output.queue_frame(()) {
@@ -2255,7 +2431,7 @@ impl DrmRuntime {
                                 if let Some(mut old_fb) = active.pending_presentation.replace(feedback) {
                                     old_fb.discarded();
                                 }
-                                active.waiting_vblank = true;
+                                active.set_waiting_vblank(true);
                                 active.vblank_submitted_at = Some(std::time::Instant::now());
                                 active.failed_frames = 0;
                             }
@@ -2305,8 +2481,97 @@ impl DrmRuntime {
         self.reset_failed_outputs(&resets, state);
     }
 
+    /// After everything was drawn: no screen has a frame on its way but those that wait for one.
+    fn forget_undrawn_frames(&self, state: &NeoDeskComp) {
+        for active in self.devices.values().flat_map(|gpu| gpu.crtcs.values()) {
+            if !active.has_to_wait(state) {
+                state.forget_undrawn_frame(&active.output);
+            }
+        }
+    }
+
     fn any_waiting_vblank(&self) -> bool {
         self.devices.values().any(|g| g.crtcs.values().any(|a| a.waiting_vblank))
+    }
+
+    fn earliest_vblank_submitted(&self) -> Option<std::time::Instant> {
+        self.devices
+            .values()
+            .flat_map(|g| g.crtcs.values())
+            .filter(|a| a.waiting_vblank)
+            .filter_map(|a| a.vblank_submitted_at)
+            .min()
+    }
+
+    fn recover_stalled_vblanks(&mut self, now: std::time::Instant, state: &mut NeoDeskComp) {
+        let mut watchdog_resets: Vec<(u64, crtc::Handle)> = Vec::new();
+        for (&dev_id, gpu) in &mut self.devices {
+            for (&crtc_handle, active) in &mut gpu.crtcs {
+                if active.waiting_vblank
+                    && active.vblank_submitted_at.is_some_and(|t| now.saturating_duration_since(t) >= VBLANK_WATCHDOG)
+                {
+                    active.vblank_timeouts = active.vblank_timeouts.saturating_add(1);
+                    if active.vblank_timeouts == 1 || active.vblank_timeouts == VBLANK_TIMEOUTS_BEFORE_RESET {
+                        log_drm(&format!(
+                            "vblank watchdog recovered {} ({} consecutive timeout(s))",
+                            active.connector_name, active.vblank_timeouts
+                        ));
+                    }
+                    let _ = active.drm_output.frame_submitted();
+                    active.pending_buffers.clear();
+                    active.set_waiting_vblank(false);
+                    active.vblank_submitted_at = None;
+                    if let Some(mut fb) = active.pending_presentation.take() {
+                        fb.discarded();
+                    }
+                    active.pending_redraw = true;
+                    if active.vblank_timeouts >= VBLANK_TIMEOUTS_BEFORE_RESET {
+                        watchdog_resets.push((dev_id, crtc_handle));
+                    }
+                }
+            }
+        }
+        if !watchdog_resets.is_empty() {
+            self.reset_failed_outputs(&watchdog_resets, state);
+        }
+    }
+
+    /// Arm the single persistent page-flip watchdog timer once while any output is waiting for a
+    /// kernel `VBlank`, leaving it untouched across healthy flips so commits incur zero `timerfd` churn.
+    fn arm_vblank_watchdog(runtime: &Rc<RefCell<Self>>, loop_handle: &LoopHandle<'static, NeoDeskComp>) {
+        if runtime.borrow().vblank_watchdog_armed {
+            return;
+        }
+        let weak: Weak<RefCell<Self>> = Rc::downgrade(runtime);
+        if loop_handle
+            .insert_source(Timer::from_duration(VBLANK_WATCHDOG), move |_, (), state| {
+                let Some(rt_rc) = weak.upgrade() else {
+                    return TimeoutAction::Drop;
+                };
+                let mut rt = rt_rc.borrow_mut();
+                let now = std::time::Instant::now();
+                match vblank_watchdog_decision(rt.earliest_vblank_submitted(), now, VBLANK_WATCHDOG) {
+                    WatchdogAction::Disarm => {
+                        rt.vblank_watchdog_armed = false;
+                        TimeoutAction::Drop
+                    }
+                    WatchdogAction::Wait(remaining) => TimeoutAction::ToDuration(remaining),
+                    WatchdogAction::Recover => {
+                        rt.recover_stalled_vblanks(now, state);
+                        match vblank_watchdog_decision(rt.earliest_vblank_submitted(), now, VBLANK_WATCHDOG) {
+                            WatchdogAction::Wait(remaining) => TimeoutAction::ToDuration(remaining),
+                            WatchdogAction::Disarm | WatchdogAction::Recover => {
+                                rt.vblank_watchdog_armed = false;
+                                TimeoutAction::Drop
+                            }
+                        }
+                    }
+                }
+            })
+            .is_ok()
+        {
+            runtime.borrow_mut().vblank_watchdog_armed = true;
+        }
     }
 
     /// Tear down outputs the kernel kept refusing frames for and light their connectors again from scratch.
@@ -2364,7 +2629,7 @@ impl DrmRuntime {
             // A connector plugged in while paused was never lit: give it a fresh chance now.
             gpu.failed_connectors.clear();
             for active in gpu.crtcs.values_mut() {
-                active.waiting_vblank = false;
+                active.set_waiting_vblank(false);
                 active.signal = Signal::On;
                 active.gamma_generation = u64::MAX;
                 active.vblank_submitted_at = None;
@@ -2647,6 +2912,9 @@ pub fn session_env_pairs(
         ("XDG_CURRENT_DESKTOP", "neodesk:GNOME".to_owned()),
         ("XDG_SESSION_TYPE", "wayland".to_owned()),
         ("XDG_SESSION_DESKTOP", "neodesk".to_owned()),
+        // xdg-open, xdg-mime, and their like look for GNOME at the start of XDG_CURRENT_DESKTOP only, and then ask the
+        // X server for Xfce, which would start it each time. Before that they look at this one, and go GIO's way.
+        ("GNOME_DESKTOP_SESSION_ID", "this-is-deprecated".to_owned()),
         ("NEODESK_COMP_SOCKET", control_socket.to_string_lossy().into_owned()),
         ("NEODESK_COMP_EVENTS_SOCKET", events_socket.to_string_lossy().into_owned()),
     ];
@@ -2756,8 +3024,13 @@ fn should_enable_nvidia_vaapi(drm_root: &Path) -> bool {
     has_nvidia && !has_other_hw_gpu
 }
 
-fn start_bare_metal_session_services(wayland_display: &str, control_socket: &Path, events_socket: &Path) {
-    let mut pairs = session_env_pairs(wayland_display, None, control_socket, events_socket);
+fn start_bare_metal_session_services(
+    wayland_display: &str,
+    x11_display: Option<&str>,
+    control_socket: &Path,
+    events_socket: &Path,
+) {
+    let mut pairs = session_env_pairs(wayland_display, x11_display, control_socket, events_socket);
     if should_enable_nvidia_vaapi(Path::new("/sys/class/drm")) {
         for (key, val) in [("LIBVA_DRIVER_NAME", "nvidia"), ("NVD_BACKEND", "direct")] {
             if std::env::var(key).ok().is_none_or(|v| v.is_empty()) {
@@ -2831,10 +3104,10 @@ fn start_drm_session_clients(
         }
         return child;
     }
-    // Start XWayland first so its DISPLAY=:0 socket initializes concurrently while resident desktop
-    // services boot (and `export_env_pairs` publishes DISPLAY as soon as XWayland signals Ready).
-    let _ = crate::xwayland::start_xwayland(state);
-    start_bare_metal_session_services(&state.wayland_socket_name, control_path, events_path);
+    // First, so that every service starts with the right DISPLAY.
+    crate::x11_server::offer(state);
+    let x11_display = state.xwayland_display.as_deref();
+    start_bare_metal_session_services(&state.wayland_socket_name, x11_display, control_path, events_path);
     if !config.startup_command.is_empty() {
         state.spawn_client(&config.startup_command);
     } else if Path::new("/usr/bin/neodesk-setup").is_file() {
@@ -2905,6 +3178,7 @@ pub fn run_drm(config: &CompConfig) -> Result<(), String> {
         input_generation: state.input_generation,
         last_leds: None,
         active: session.is_active(),
+        vblank_watchdog_armed: false,
     }));
 
     // Open a render-capable primary boot GPU first (then any remaining render-capable hardware GPUs, then
@@ -2950,19 +3224,13 @@ pub fn run_drm(config: &CompConfig) -> Result<(), String> {
 
     let mut greeter_child = start_drm_session_clients(config, &mut state, &control_path, &events_path);
 
-    let mut exported_x11_display: Option<String> = None;
     let _ = display.borrow_mut().flush_clients();
     while !state.should_quit {
         if greeter_child_exited(&mut greeter_child) {
             state.should_quit = true;
             break;
         }
-        if !config.greeter && state.xwayland_display != exported_x11_display {
-            exported_x11_display.clone_from(&state.xwayland_display);
-            if let Some(disp) = &exported_x11_display {
-                export_env_pairs(&[("DISPLAY", disp.clone())]);
-            }
-        }
+        state.take_held_pictures();
         if !state.windows.is_empty() || !state.lock_surfaces.is_empty() {
             state.space.refresh();
             state.popups.cleanup();
@@ -2978,26 +3246,17 @@ pub fn run_drm(config: &CompConfig) -> Result<(), String> {
                 state.watch_unseen_windows();
             }
             rt.render_all(&mut state);
+            rt.forget_undrawn_frames(&state);
             rt.any_waiting_vblank()
         };
+        if waiting_vblank {
+            DrmRuntime::arm_vblank_watchdog(&runtime, &state.loop_handle);
+        }
         // Flush frame callbacks and surface events emitted during render_all before sleeping in epoll.
         let _ = display.borrow_mut().flush_clients();
-        // True event-driven epoll sleep when idle (0 unnecessary 60 Hz wakeups); poll only while a
-        // frame, synchronized resize deadline, capture, screencopy, or greeter child needs timely ticks.
-        let idle_timeout = if greeter_child.is_some()
-            || state.needs_redraw
-            || state.has_pending_tile_locations()
-            || state.has_active_window_transitions()
-            || !state.protocols.pending_captures.is_empty()
-            || !state.pending_file_captures.is_empty()
-            || !state.protocols.pending_screencopies.is_empty()
-        {
-            Some(crate::FRAME_INTERVAL)
-        } else if waiting_vblank {
-            Some(std::time::Duration::from_millis(50))
-        } else {
-            None
-        };
+        // True event-driven epoll sleep when idle or waiting on a healthy page flip (0 per-commit
+        // timerfd re-arms); poll only while a short-lived animation, resize, capture, or greeter runs.
+        let idle_timeout = drm_dispatch_timeout(greeter_child.is_some(), &mut state);
         let _ = event_loop.dispatch(idle_timeout, &mut state);
     }
 
@@ -3147,6 +3406,7 @@ mod tests {
         assert!(base.contains(&("WAYLAND_DISPLAY", "wayland-1".to_owned())));
         assert!(base.contains(&("XDG_CURRENT_DESKTOP", "neodesk:GNOME".to_owned())));
         assert!(base.contains(&("XDG_SESSION_TYPE", "wayland".to_owned())));
+        assert!(base.iter().any(|(k, v)| *k == "GNOME_DESKTOP_SESSION_ID" && !v.is_empty()), "or xdg-open asks X11");
         assert!(base.contains(&("NEODESK_COMP_SOCKET", ctrl.display().to_string())));
         assert!(base.contains(&("NEODESK_COMP_EVENTS_SOCKET", ev.display().to_string())));
         assert!(base.iter().any(|(k, v)| *k == "QT_QPA_PLATFORM" && !v.is_empty()));
@@ -3188,5 +3448,99 @@ mod tests {
         assert!(!should_draw_window_decorations(true, false, true));
         assert!(!should_draw_window_decorations(false, true, true));
         assert!(!should_draw_window_decorations(false, false, false));
+    }
+
+    #[test]
+    fn drm_dispatch_timeout_stays_none_during_steady_vblank_rendering() {
+        let loop_inst: EventLoop<'static, NeoDeskComp> = EventLoop::try_new().expect("event loop");
+        let display: Display<NeoDeskComp> = Display::new().expect("display");
+        let mut state = NeoDeskComp::new(
+            display.handle(),
+            loop_inst.handle(),
+            loop_inst.get_signal(),
+            "wayland-test".to_owned(),
+            Path::new("/tmp/test-ctrl.sock").to_path_buf(),
+            Path::new("/tmp/test-ev.sock").to_path_buf(),
+        );
+        state.needs_redraw = false;
+        assert_eq!(drm_dispatch_timeout(false, &mut state), None);
+        assert_eq!(drm_dispatch_timeout(true, &mut state), Some(crate::FRAME_INTERVAL));
+        state.needs_redraw = true;
+        assert_eq!(drm_dispatch_timeout(false, &mut state), Some(crate::FRAME_INTERVAL));
+    }
+
+    #[test]
+    fn vblank_watchdog_ignores_healthy_flips_and_recovers_a_lost_flip() {
+        use std::time::{Duration, Instant};
+
+        struct Probe {
+            submitted: Option<Instant>,
+            recovered: u32,
+            armed: bool,
+        }
+
+        let limit = Duration::from_millis(40);
+        let t0 = Instant::now();
+        assert_eq!(vblank_watchdog_decision(None, t0, limit), WatchdogAction::Disarm);
+        assert_eq!(
+            vblank_watchdog_decision(Some(t0), t0 + Duration::from_millis(16), limit),
+            WatchdogAction::Wait(Duration::from_millis(24))
+        );
+        assert_eq!(vblank_watchdog_decision(Some(t0), t0 + limit, limit), WatchdogAction::Recover);
+
+        // Drive a real calloop EventLoop with dispatch(None, ...): healthy flips never trigger recovery,
+        // a stalled flip recovers once after `limit`, and going idle disarms cleanly.
+        let mut loop_inst: EventLoop<'static, Probe> = EventLoop::try_new().expect("event loop");
+        let mut probe = Probe { submitted: Some(Instant::now()), recovered: 0, armed: true };
+        loop_inst
+            .handle()
+            .insert_source(Timer::from_duration(limit), move |_, (), p: &mut Probe| {
+                let now = Instant::now();
+                match vblank_watchdog_decision(p.submitted, now, limit) {
+                    WatchdogAction::Disarm => {
+                        p.armed = false;
+                        TimeoutAction::Drop
+                    }
+                    WatchdogAction::Wait(remaining) => TimeoutAction::ToDuration(remaining),
+                    WatchdogAction::Recover => {
+                        p.recovered += 1;
+                        p.submitted = None;
+                        p.armed = false;
+                        TimeoutAction::Drop
+                    }
+                }
+            })
+            .expect("insert watchdog timer");
+
+        // Healthy phase: refresh submitted timestamp before `limit` elapses -> zero recoveries.
+        std::thread::sleep(Duration::from_millis(20));
+        probe.submitted = Some(Instant::now());
+        std::thread::sleep(Duration::from_millis(25));
+        loop_inst.dispatch(Some(Duration::ZERO), &mut probe).expect("dispatch healthy");
+        assert_eq!(probe.recovered, 0, "healthy page flips must never trip the vblank watchdog");
+        assert!(probe.armed, "watchdog stays armed while a fresh flip is in flight");
+
+        // Lost-flip phase: sleep inside dispatch(None, ...) with no other wakeups -> recovers automatically.
+        loop_inst.dispatch(None, &mut probe).expect("dispatch lost flip");
+        assert_eq!(probe.recovered, 1, "a lost page flip must recover even with dispatch(None)");
+        assert!(!probe.armed, "watchdog disarms cleanly once no flip is waiting");
+    }
+
+    #[test]
+    fn direct_scanout_candidate_requires_unobstructed_native_fullscreen() {
+        let out = Rectangle::new((0, 0).into(), (1920, 1080).into());
+        let smaller = Rectangle::new((0, 0).into(), (1280, 720).into());
+        assert!(is_direct_scanout_candidate(true, true, out, out));
+        assert!(!is_direct_scanout_candidate(false, true, out, out));
+        assert!(!is_direct_scanout_candidate(true, false, out, out));
+        assert!(!is_direct_scanout_candidate(true, true, smaller, out));
+    }
+
+    #[test]
+    fn drm_frame_flags_allow_any_scanout_for_fullscreen_but_never_display_only_or_sw_gamma() {
+        assert_eq!(drm_frame_flags(true, false, true), FrameFlags::empty());
+        assert_eq!(drm_frame_flags(false, true, true), FrameFlags::DEFAULT);
+        assert_eq!(drm_frame_flags(false, false, false), FrameFlags::DEFAULT);
+        assert!(drm_frame_flags(false, false, true).contains(FrameFlags::ALLOW_PRIMARY_PLANE_SCANOUT_ANY));
     }
 }

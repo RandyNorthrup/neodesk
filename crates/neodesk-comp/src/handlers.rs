@@ -32,14 +32,14 @@ use smithay::reexports::wayland_server::{Client, Resource};
 use smithay::utils::{IsAlive, Logical, Point, Rectangle, SERIAL_COUNTER, Serial};
 use smithay::wayland::buffer::BufferHandler;
 use smithay::wayland::compositor::{
-    BufferAssignment, CompositorClientState, CompositorHandler, CompositorState, SubsurfaceCachedState,
-    SurfaceAttributes, add_blocker, add_pre_commit_hook, get_children, get_parent, is_sync_subsurface, with_states,
+    CompositorClientState, CompositorHandler, CompositorState, SubsurfaceCachedState, SurfaceAttributes,
+    add_pre_commit_hook, get_children, get_parent, is_sync_subsurface, with_states,
 };
 use smithay::wayland::dmabuf::{DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier};
 use smithay::wayland::drm_lease::{
     DrmLease, DrmLeaseBuilder, DrmLeaseHandler, DrmLeaseRequest, DrmLeaseState, LeaseRejected,
 };
-use smithay::wayland::drm_syncobj::{DrmSyncobjCachedState, DrmSyncobjHandler, DrmSyncobjState};
+use smithay::wayland::drm_syncobj::{DrmSyncobjHandler, DrmSyncobjState};
 use smithay::wayland::foreign_toplevel_list::{ForeignToplevelListHandler, ForeignToplevelListState};
 use smithay::wayland::fractional_scale::FractionalScaleHandler;
 use smithay::wayland::idle_inhibit::IdleInhibitHandler;
@@ -152,35 +152,7 @@ impl CompositorHandler for NeoDeskComp {
     fn new_surface(&mut self, surface: &WlSurface) {
         add_pre_commit_hook::<Self, _>(surface, |state, _dh, surface| {
             state.wake_for_timed_picture(surface);
-            let maybe_blocker = with_states(surface, |states| {
-                let has_new_buffer = matches!(
-                    states.cached_state.get::<SurfaceAttributes>().pending().buffer,
-                    Some(BufferAssignment::NewBuffer(_))
-                );
-                if !has_new_buffer {
-                    return None;
-                }
-                let mut guard = states.cached_state.get::<DrmSyncobjCachedState>();
-                let pending = guard.pending();
-                pending.release_point.as_ref()?;
-                pending.acquire_point.as_ref().and_then(|pt| pt.generate_blocker().ok())
-            });
-            if let Some((blocker, source)) = maybe_blocker {
-                let surf = surface.clone();
-                if state
-                    .loop_handle
-                    .insert_source(source, move |(), &mut (), comp| {
-                        let dh = comp.display_handle.clone();
-                        if let Some(client) = surf.client() {
-                            comp.client_compositor_state(&client).blocker_cleared(comp, &dh);
-                        }
-                        Ok(())
-                    })
-                    .is_ok()
-                {
-                    add_blocker(surface, blocker);
-                }
-            }
+            state.expect_picture(surface);
         });
     }
 
@@ -194,8 +166,23 @@ impl CompositorHandler for NeoDeskComp {
         unreachable!("every connected client carries ClientState or XWaylandClientData")
     }
 
-    #[allow(clippy::too_many_lines)] // full Wayland surface commit path across toplevels, popups, and layers
     fn commit(&mut self, surface: &WlSurface) {
+        if !self.hold_picture(surface) {
+            self.take_commit(surface);
+        }
+    }
+
+    fn destroyed(&mut self, _surface: &WlSurface) {
+        self.popups.cleanup();
+        self.sync_idle_inhibitors();
+        self.needs_redraw = true;
+    }
+}
+
+impl NeoDeskComp {
+    /// A commit of `surface` counts now: its picture, its size, and what it asks for.
+    #[allow(clippy::too_many_lines)] // full Wayland surface commit path across toplevels, popups, and layers
+    pub(crate) fn take_commit(&mut self, surface: &WlSurface) {
         on_commit_buffer_handler::<Self>(surface);
         crate::blur::commit(surface);
         if is_sync_subsurface(surface) {
@@ -364,12 +351,6 @@ impl CompositorHandler for NeoDeskComp {
             self.sync_idle_inhibitors();
         }
 
-        self.needs_redraw = true;
-    }
-
-    fn destroyed(&mut self, _surface: &WlSurface) {
-        self.popups.cleanup();
-        self.sync_idle_inhibitors();
         self.needs_redraw = true;
     }
 }
@@ -862,9 +843,10 @@ impl SelectionHandler for NeoDeskComp {
     type SelectionUserData = ();
 
     fn new_selection(&mut self, ty: SelectionTarget, source: Option<SelectionSource>, _seat: Seat<Self>) {
+        let types = source.map(|source| source.mime_types());
+        self.x11.remember_offer(ty, types.clone());
         if let Some(xwm) = self.xwm.as_mut() {
-            let mimes = source.map(|src| src.mime_types());
-            let _ = xwm.new_selection(ty, mimes);
+            let _ = xwm.new_selection(ty, types);
         }
     }
 

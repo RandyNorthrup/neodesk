@@ -23,9 +23,9 @@ use neodesk_compat_core::pkgmgr::{
     winget_manifest_urls,
 };
 use neodesk_compat_core::prefix::{
-    AppManifest, GraphicsDriver, WindowsEngine, discover_installed_shortcuts, ensure_isolated_library_link, prefix_dir,
-    render_desktop_entry, render_registry_patch_with_dpi, sanitize_app_id, save_manifest, sync_user_folder_links,
-    write_registry_patch,
+    AppManifest, DiscoveredShortcut, GraphicsDriver, WindowsEngine, discover_shortcut_entries,
+    ensure_isolated_library_link, is_secondary_shortcut_name, prefix_dir, render_desktop_entry,
+    render_registry_patch_with_dpi, sanitize_app_id, save_manifest, sync_user_folder_links, write_registry_patch,
 };
 use neodesk_core::paths::{self, XdgDirs};
 use rusqlite::{Connection, OpenFlags};
@@ -747,7 +747,17 @@ fn walk_exes(dir: &Path, depth: usize, max_depth: usize, out: &mut BTreeMap<Path
                 let low = name.to_ascii_lowercase();
                 if matches!(
                     low.as_str(),
-                    "temp" | "tmp" | "package cache" | "winsxs" | "assembly" | "cache" | "windows" | "common files"
+                    "temp"
+                        | "tmp"
+                        | "package cache"
+                        | "winsxs"
+                        | "assembly"
+                        | "cache"
+                        | "windows"
+                        | "common files"
+                        | "internet explorer"
+                        | "windows media player"
+                        | "windows nt"
                 ) && depth <= 1
                 {
                     continue;
@@ -792,19 +802,90 @@ fn is_ignored_by_choco(exe: &Path) -> bool {
     PathBuf::from(ignore).is_file()
 }
 
+fn is_windows_system_exe(path: &Path) -> bool {
+    let mut prev_drive_c = false;
+    for comp in path.components() {
+        let std::path::Component::Normal(seg) = comp else {
+            prev_drive_c = false;
+            continue;
+        };
+        let low = seg.to_string_lossy().to_ascii_lowercase();
+        if prev_drive_c && low == "windows" {
+            return true;
+        }
+        prev_drive_c = low == "drive_c";
+    }
+    false
+}
+
 #[derive(Debug, Clone)]
 struct DiscoveredCandidate {
     path: PathBuf,
     from_shortcut: bool,
     from_explicit: bool,
+    shortcut_name: Option<String>,
+    shortcut_args: Vec<String>,
+    shortcut_working_dir: Option<PathBuf>,
 }
 
-fn pick_primary_executable(
-    candidates: &[DiscoveredCandidate],
-    pkg_id: &str,
-    pkg_name: &str,
-    commands: &[String],
-) -> Option<PathBuf> {
+impl DiscoveredCandidate {
+    fn new(path: PathBuf, from_shortcut: bool, from_explicit: bool) -> Self {
+        Self {
+            path,
+            from_shortcut,
+            from_explicit,
+            shortcut_name: None,
+            shortcut_args: Vec::new(),
+            shortcut_working_dir: None,
+        }
+    }
+
+    fn from_shortcut(shortcut: DiscoveredShortcut) -> Self {
+        Self {
+            path: shortcut.executable,
+            from_shortcut: true,
+            from_explicit: false,
+            shortcut_name: Some(shortcut.name),
+            shortcut_args: shortcut.args,
+            shortcut_working_dir: shortcut.working_dir,
+        }
+    }
+}
+
+/// What was in an app's drive before its installation, to tell afterwards what the installation brought.
+struct BeforeInstall {
+    started: SystemTime,
+    exes: BTreeMap<PathBuf, u64>,
+}
+
+impl BeforeInstall {
+    fn look(pfx: &Path) -> Self {
+        Self { started: SystemTime::now(), exes: snapshot_prefix_exes(pfx) }
+    }
+
+    /// The programs that the installation brought: those it made shortcuts for, and all new or changed ones.
+    fn arrived(&self, pfx: &Path) -> Vec<DiscoveredCandidate> {
+        let shortcuts =
+            discover_shortcut_entries(pfx, self.started).into_iter().map(DiscoveredCandidate::from_shortcut);
+        let exes = snapshot_prefix_exes(pfx).into_iter().filter(|(path, size)| self.exes.get(path) != Some(size));
+        shortcuts.chain(exes.map(|(path, _)| DiscoveredCandidate::new(path, false, false))).collect()
+    }
+
+    /// Existing executables already in the prefix (marked `from_shortcut = false`), used only when
+    /// a reinstall or upgrade writes no `.lnk` files and leaves every binary's size unchanged.
+    fn existing_fallback(pfx: &Path) -> Vec<DiscoveredCandidate> {
+        snapshot_prefix_exes(pfx).into_keys().map(|path| DiscoveredCandidate::new(path, false, false)).collect()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PrimaryLaunch {
+    executable: PathBuf,
+    args: Vec<String>,
+    working_dir: Option<PathBuf>,
+}
+
+fn package_id_tokens(pkg_id: &str) -> (String, String) {
     let base_pkg = pkg_id
         .trim()
         .to_ascii_lowercase()
@@ -816,6 +897,85 @@ fn pick_primary_executable(
         .to_owned();
     let id_tail = base_pkg.rsplit(['.', '-', '_']).next().unwrap_or(&base_pkg).to_owned();
     let base_clean: String = base_pkg.chars().filter(char::is_ascii_alphanumeric).collect();
+    (id_tail, base_clean)
+}
+
+fn score_candidate(
+    cand: &DiscoveredCandidate,
+    info: Option<&pe::PeInfo>,
+    id_tail: &str,
+    base_clean: &str,
+    name_clean: &str,
+    cmd_stems: &HashSet<String>,
+) -> i32 {
+    let stem = cand.path.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
+    let stem_clean: String = stem.chars().filter(char::is_ascii_alphanumeric).collect();
+    let mut rank: i32 = 0;
+
+    if cand.from_explicit {
+        rank += 140;
+    }
+    if cand.from_shortcut {
+        rank += 100;
+        if cand.shortcut_args.is_empty() {
+            rank += 80;
+        }
+        if let Some(sc_name) = cand.shortcut_name.as_deref() {
+            if is_secondary_shortcut_name(sc_name) {
+                rank -= 120;
+            }
+            let sc_clean: String =
+                sc_name.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_ascii_lowercase();
+            if !name_clean.is_empty() && (sc_clean == name_clean || sc_clean.contains(name_clean)) {
+                rank += 30;
+            }
+        }
+    }
+    if is_windows_system_exe(&cand.path) {
+        rank -= 250;
+    }
+    if cmd_stems.contains(&stem) {
+        rank += 110;
+    }
+    if !id_tail.is_empty() && (stem == id_tail || stem_clean == id_tail || stem_clean == base_clean) {
+        rank += 160;
+    } else if !name_clean.is_empty()
+        && (stem_clean == name_clean || name_clean.contains(&stem_clean))
+        && stem_clean.len() >= 2
+    {
+        rank += 70;
+    }
+
+    if let Some(info) = info {
+        rank += 40;
+        if matches!(info.binary_kind, BinaryKind::Installer(_)) {
+            rank -= 500;
+        }
+        if info.subsystem == Subsystem::Gui {
+            if cand.from_shortcut {
+                rank += 140;
+            } else if cmd_stems.is_empty() {
+                rank += 30;
+            }
+        }
+        if info.best_icon.is_some() {
+            rank += 10;
+        }
+    }
+
+    // Prefer shallower paths (e.g. `App/app.exe` over `App/resources/sub/tool.exe`).
+    #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
+    let depth_penalty = (cand.path.components().count() as i32) * 3;
+    rank - depth_penalty
+}
+
+fn pick_primary_launch(
+    candidates: &[DiscoveredCandidate],
+    pkg_id: &str,
+    pkg_name: &str,
+    commands: &[String],
+) -> Option<PrimaryLaunch> {
+    let (id_tail, base_clean) = package_id_tokens(pkg_id);
     let name_clean: String =
         pkg_name.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_ascii_lowercase();
     let cmd_stems: HashSet<String> = commands
@@ -834,64 +994,169 @@ fn pick_primary_executable(
         non_noise
     };
 
-    let mut best: Option<(i32, PathBuf)> = None;
-    for cand in pool {
-        let stem = cand.path.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
-        let stem_clean: String = stem.chars().filter(char::is_ascii_alphanumeric).collect();
-        let mut rank: i32 = 0;
-
-        if cand.from_explicit {
-            rank += 140;
-        }
-        if cand.from_shortcut {
-            rank += 100;
-        }
-        if cmd_stems.contains(&stem) {
-            rank += 110;
-        }
-        if !id_tail.is_empty() && (stem == id_tail || stem_clean == id_tail || stem_clean == base_clean) {
-            rank += 160;
-        } else if !name_clean.is_empty()
-            && (stem_clean == name_clean || name_clean.contains(&stem_clean))
-            && stem_clean.len() >= 2
-        {
-            rank += 70;
-        }
-
-        if let Ok(info) = pe::inspect_path(&cand.path) {
-            if info.arch == Architecture::Arm64 {
+    let inspected: Vec<(&DiscoveredCandidate, Option<pe::PeInfo>)> = pool
+        .into_iter()
+        .filter_map(|cand| {
+            let info = pe::inspect_path(&cand.path).ok();
+            if info.as_ref().is_some_and(|i| i.arch == Architecture::Arm64) {
                 // Never select a foreign ARM64 PE over an x86_64/x86 executable on x86_64 hosts.
-                continue;
+                return None;
             }
-            rank += 40;
-            if matches!(info.binary_kind, BinaryKind::Installer(_)) {
-                rank -= 500;
-            }
-            if info.subsystem == Subsystem::Gui {
-                if cand.from_shortcut {
-                    // Dual GUI+CLI suites (e.g. 7-Zip `7zFM.exe` + `7z.exe`, WinRAR) should
-                    // register their Start Menu GUI application as the primary app entry while
-                    // keeping CLI shims wired via `explicit_bins`.
-                    rank += 140;
-                } else if cmd_stems.is_empty() {
-                    rank += 30;
-                }
-            }
-            if info.best_icon.is_some() {
-                rank += 10;
-            }
-        }
+            Some((cand, info))
+        })
+        .collect();
 
-        // Prefer shallower paths (e.g. `App/app.exe` over `App/resources/sub/tool.exe`).
-        #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
-        let depth_penalty = (cand.path.components().count() as i32) * 3;
-        rank -= depth_penalty;
+    // Dual GUI+CLI suites (e.g. 7-Zip `7zFM.exe` + `7z.exe`, Python IDLE + `python.exe`,
+    // Git GUI/Bash + `git.exe`, VLC) must register their Start Menu GUI application as the
+    // launcher entry while keeping CLI commands available via terminal shims.
+    let gui_shortcuts: Vec<(&DiscoveredCandidate, Option<&pe::PeInfo>)> = inspected
+        .iter()
+        .filter_map(|(cand, info)| {
+            let pe_info = info.as_ref()?;
+            if cand.from_shortcut
+                && !is_windows_system_exe(&cand.path)
+                && !matches!(pe_info.binary_kind, BinaryKind::Installer(_))
+                && pe_info.subsystem == Subsystem::Gui
+            {
+                Some((*cand, Some(pe_info)))
+            } else {
+                None
+            }
+        })
+        .collect();
 
-        if best.as_ref().is_none_or(|(b, _)| rank > *b) {
-            best = Some((rank, cand.path.clone()));
+    let active_pool: Vec<(&DiscoveredCandidate, Option<&pe::PeInfo>)> = if gui_shortcuts.is_empty() {
+        inspected.iter().map(|(c, i)| (*c, i.as_ref())).collect()
+    } else {
+        gui_shortcuts
+    };
+
+    let mut best: Option<(i32, bool, usize, &DiscoveredCandidate)> = None;
+    for (cand, info) in active_pool {
+        let rank = score_candidate(cand, info, &id_tail, &base_clean, &name_clean, &cmd_stems);
+        let key = (rank, cand.shortcut_args.is_empty(), usize::MAX - cand.shortcut_args.len());
+        let beats = match best {
+            None => true,
+            Some((b_rank, b_no_args, b_inv_len, b_cand)) => {
+                (key, std::cmp::Reverse(&cand.path)) > ((b_rank, b_no_args, b_inv_len), std::cmp::Reverse(&b_cand.path))
+            }
+        };
+        if beats {
+            best = Some((rank, cand.shortcut_args.is_empty(), usize::MAX - cand.shortcut_args.len(), cand));
         }
     }
-    best.map(|(_, p)| p)
+
+    best.map(|(_, _, _, cand)| PrimaryLaunch {
+        executable: cand.path.clone(),
+        args: if cand.from_shortcut { cand.shortcut_args.clone() } else { Vec::new() },
+        working_dir: if cand.from_shortcut { cand.shortcut_working_dir.clone() } else { None },
+    })
+}
+
+fn pick_console_fallback(
+    candidates: &[DiscoveredCandidate],
+    pkg_id: &str,
+    pkg_name: &str,
+    commands: &[String],
+) -> Option<PathBuf> {
+    let (id_tail, base_clean) = package_id_tokens(pkg_id);
+    let name_clean: String =
+        pkg_name.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_ascii_lowercase();
+    let cmd_stems: HashSet<String> = commands
+        .iter()
+        .map(|c| c.trim().trim_end_matches(".exe").to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+
+    let mut best: Option<(i32, &PathBuf)> = None;
+    for cand in candidates {
+        if !cand.path.is_file()
+            || is_ignored_by_choco(&cand.path)
+            || is_noise_executable(&cand.path)
+            || is_windows_system_exe(&cand.path)
+        {
+            continue;
+        }
+        let Ok(info) = pe::inspect_path(&cand.path) else {
+            continue;
+        };
+        if info.arch == Architecture::Arm64
+            || matches!(info.binary_kind, BinaryKind::Installer(_))
+            || info.subsystem != Subsystem::Console
+        {
+            continue;
+        }
+        let rank = score_candidate(cand, Some(&info), &id_tail, &base_clean, &name_clean, &cmd_stems);
+        if best
+            .is_none_or(|(b_rank, b_path)| (rank, std::cmp::Reverse(&cand.path)) > (b_rank, std::cmp::Reverse(b_path)))
+        {
+            best = Some((rank, &cand.path));
+        }
+    }
+    best.map(|(_, path)| path.clone())
+}
+
+fn resolve_declared_command_bins(
+    candidates: &[DiscoveredCandidate],
+    pkg_id: &str,
+    pkg_name: &str,
+    commands: &[String],
+    primary_exe: &Path,
+    explicit_bins: &mut Vec<(String, PathBuf)>,
+) {
+    let cli_fallback = pick_console_fallback(candidates, pkg_id, pkg_name, commands);
+    for cmd in commands {
+        if !explicit_bins.iter().any(|(c, _)| c.eq_ignore_ascii_case(cmd)) {
+            let wanted = cmd.trim_end_matches(".exe");
+            let matched = candidates
+                .iter()
+                .find(|cand| {
+                    cand.path.file_stem().and_then(|s| s.to_str()).is_some_and(|st| st.eq_ignore_ascii_case(wanted))
+                })
+                .map(|c| c.path.clone())
+                .or_else(|| cli_fallback.clone())
+                .unwrap_or_else(|| primary_exe.to_path_buf());
+            explicit_bins.push((cmd.clone(), matched));
+        }
+    }
+}
+
+fn append_console_cli_bins(
+    candidates: &[DiscoveredCandidate],
+    pkg_id: &str,
+    primary_exe: &Path,
+    explicit_bins: &mut Vec<(String, PathBuf)>,
+) {
+    if !pe::inspect_path(primary_exe).is_ok_and(|info| info.subsystem == Subsystem::Gui) {
+        return;
+    }
+    let (id_tail, base_clean) = package_id_tokens(pkg_id);
+    for cand in candidates {
+        if !cand.path.is_file()
+            || is_ignored_by_choco(&cand.path)
+            || is_noise_executable(&cand.path)
+            || is_windows_system_exe(&cand.path)
+        {
+            continue;
+        }
+        let Ok(info) = pe::inspect_path(&cand.path) else {
+            continue;
+        };
+        if info.arch == Architecture::Arm64 || info.subsystem != Subsystem::Console {
+            continue;
+        }
+        let Some(stem) = cand.path.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        let stem_low = stem.to_ascii_lowercase();
+        let stem_clean: String = stem_low.chars().filter(char::is_ascii_alphanumeric).collect();
+        let matches_pkg =
+            !id_tail.is_empty() && (stem_low == id_tail || stem_clean == id_tail || stem_clean == base_clean);
+        let plain_console_shortcut = cand.from_shortcut && cand.shortcut_args.is_empty();
+        if (matches_pkg || plain_console_shortcut) && !explicit_bins.iter().any(|(c, _)| c.eq_ignore_ascii_case(stem)) {
+            explicit_bins.push((stem.to_owned(), cand.path.clone()));
+        }
+    }
 }
 
 fn wait_child_with_timeout(child: &mut std::process::Child, timeout: Duration) -> Result<i32, String> {
@@ -1198,7 +1463,9 @@ fn finalize_pkg_registration(
 
     manifest.name.clone_from(&clean_name);
     manifest.executable = primary_exe.to_string_lossy().into_owned();
-    manifest.working_dir = primary_exe.parent().map(Path::to_path_buf);
+    if manifest.working_dir.is_none() {
+        manifest.working_dir = primary_exe.parent().map(Path::to_path_buf);
+    }
     manifest.source = Some(source.as_str().to_owned());
 
     detect_and_append_runtime_verbs(&mut manifest, pe_info.as_ref(), primary_exe);
@@ -1384,54 +1651,128 @@ fn parse_appx_manifest_display_name(extract_dir: &Path) -> Option<String> {
     if raw.is_empty() || raw.starts_with("ms-resource:") { None } else { Some(raw.to_owned()) }
 }
 
-/// Extract a local `.msix` / `.appx` / `.msixbundle` / `.appxbundle` package cleanly into
-/// `pfx/drive_c/Program Files/<app_id>` and return its primary `(display_name, executable)`
-/// resolved from `AppxManifest.xml` (or first non-helper `.exe`).
+/// Refuse updating an app whose Wine prefix currently has live processes so files are never
+/// swapped out from underneath a running program (`#504`).
+pub(crate) fn ensure_prefix_not_running(pfx: &Path, display_name: &str) -> Result<(), String> {
+    let wine_pfx = pfx.join("pfx");
+    if crate::any_wine_process_in_prefix(&wine_pfx) {
+        let label = display_name.trim();
+        let who = if label.is_empty() { "the app" } else { label };
+        return Err(format!("Close {who} to update it"));
+    }
+    Ok(())
+}
+
+/// Atomically unpack an MSIX/APPX (or `.msixbundle`/`.appxbundle`) into
+/// `pfx/drive_c/Program Files/<app_id>` and return its primary `(display_name, executable)`.
+///
+/// Resolves the primary executable from `AppxManifest.xml` (or the best candidate if the package
+/// names none). Unpacks and validates into a sibling staging directory first, checks that no Wine
+/// process is running in the prefix, and atomically swaps via `renameat2(RENAME_EXCHANGE)` so
+/// there is no gap between old and new versions while user settings in `pfx/drive_c/users/` and
+/// registry hives stay untouched.
 pub(crate) fn install_local_msix_into_prefix(
     source_path: &Path,
     pfx: &Path,
     app_id: &str,
     fallback_name: &str,
-) -> Result<neodesk_compat_core::prefix::DiscoveredShortcut, String> {
-    let target_dir = pfx.join("pfx/drive_c/Program Files").join(sanitize_app_id(app_id));
-    fs::create_dir_all(&target_dir).map_err(|err| format!("create package dir: {err}"))?;
-    let is_bundle = source_path
-        .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("msixbundle") || e.eq_ignore_ascii_case("appxbundle"));
-    if is_bundle {
-        let bundle_tmp = target_dir.join(".neodesk-bundle-unpack");
-        let _ = paths::remove_tree(&bundle_tmp);
-        extract_archive_into(source_path, &bundle_tmp)?;
-        let inner =
-            find_first_with_ext(&bundle_tmp, "msix").or_else(|| find_first_with_ext(&bundle_tmp, "appx")).ok_or_else(
-                || format!("bundle {} contained no compatible x64/x86 .msix or .appx package", source_path.display()),
-            )?;
-        let res = extract_archive_into(&inner, &target_dir);
-        let _ = paths::remove_tree(&bundle_tmp);
-        res?;
-    } else {
-        extract_archive_into(source_path, &target_dir)?;
+) -> Result<DiscoveredShortcut, String> {
+    let prog_files = pfx.join("pfx/drive_c/Program Files");
+    fs::create_dir_all(&prog_files).map_err(|err| format!("create Program Files dir: {err}"))?;
+    let safe_id = sanitize_app_id(app_id);
+    let target_dir = prog_files.join(&safe_id);
+    let staging_dir = prog_files.join(format!(".{safe_id}.neodesk-staging"));
+    let legacy_backup_dir = prog_files.join(format!(".{safe_id}.neodesk-backup"));
+    let _ = paths::remove_tree(&legacy_backup_dir);
+    if target_dir.exists() {
+        ensure_prefix_not_running(pfx, fallback_name)?;
+    }
+    let _ = paths::remove_tree(&staging_dir);
+    fs::create_dir_all(&staging_dir).map_err(|err| format!("create package staging dir: {err}"))?;
+
+    let unpack_res: Result<(String, PathBuf), String> = (|| {
+        let is_bundle = source_path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("msixbundle") || e.eq_ignore_ascii_case("appxbundle"));
+        if is_bundle {
+            let bundle_tmp = staging_dir.join(".neodesk-bundle-unpack");
+            let _ = paths::remove_tree(&bundle_tmp);
+            extract_archive_into(source_path, &bundle_tmp)?;
+            let inner = find_first_with_ext(&bundle_tmp, "msix")
+                .or_else(|| find_first_with_ext(&bundle_tmp, "appx"))
+                .ok_or_else(|| {
+                format!("bundle {} contained no compatible x64/x86 .msix or .appx package", source_path.display())
+            })?;
+            let res = extract_archive_into(&inner, &staging_dir);
+            let _ = paths::remove_tree(&bundle_tmp);
+            res?;
+        } else {
+            extract_archive_into(source_path, &staging_dir)?;
+        }
+
+        let staged_exe = find_appx_manifest_executable(&staging_dir)
+            .or_else(|| {
+                let mut exes = BTreeMap::new();
+                walk_exes(&staging_dir, 0, 5, &mut exes);
+                let found: Vec<_> = exes.into_keys().map(|path| DiscoveredCandidate::new(path, false, false)).collect();
+                pick_primary_launch(&found, app_id, fallback_name, &[]).map(|primary| primary.executable)
+            })
+            .ok_or_else(|| format!("package {} contained no runnable Windows executable", source_path.display()))?;
+        let rel_exe = staged_exe
+            .strip_prefix(&staging_dir)
+            .map(Path::to_path_buf)
+            .map_err(|_| format!("invalid staged executable path {}", staged_exe.display()))?;
+        let name = parse_appx_manifest_display_name(&staging_dir).unwrap_or_else(|| fallback_name.to_owned());
+        Ok((name, rel_exe))
+    })();
+
+    let (name, rel_exe) = match unpack_res {
+        Ok(ok) => ok,
+        Err(err) => {
+            let _ = paths::remove_tree(&staging_dir);
+            return Err(err);
+        }
+    };
+
+    if target_dir.exists() {
+        if let Err(err) = ensure_prefix_not_running(pfx, &name) {
+            let _ = paths::remove_tree(&staging_dir);
+            return Err(err);
+        }
+        // Zero-gap atomic directory exchange: `target_dir` receives the new version and
+        // `staging_dir` receives the old version in a single kernel operation.
+        if let Err(err) = rustix::fs::renameat_with(
+            rustix::fs::CWD,
+            &staging_dir,
+            rustix::fs::CWD,
+            &target_dir,
+            rustix::fs::RenameFlags::EXCHANGE,
+        ) {
+            let _ = paths::remove_tree(&staging_dir);
+            return Err(format!("swap updated package dir: {err}"));
+        }
+        let _ = paths::remove_tree(&staging_dir);
+    } else if let Err(err) = fs::rename(&staging_dir, &target_dir) {
+        let _ = paths::remove_tree(&staging_dir);
+        return Err(format!("activate package dir: {err}"));
     }
 
-    let executable = find_appx_manifest_executable(&target_dir)
-        .or_else(|| {
-            let mut exes = BTreeMap::new();
-            walk_exes(&target_dir, 0, 5, &mut exes);
-            exes.into_keys().next()
-        })
-        .ok_or_else(|| format!("package {} contained no runnable Windows executable", source_path.display()))?;
-    let name = parse_appx_manifest_display_name(&target_dir).unwrap_or_else(|| fallback_name.to_owned());
+    let executable = target_dir.join(rel_exe);
     let working_dir = executable.parent().map(Path::to_path_buf);
-    Ok(neodesk_compat_core::prefix::DiscoveredShortcut { name, executable, args: Vec::new(), working_dir })
+    Ok(DiscoveredShortcut { name, executable, args: Vec::new(), working_dir })
 }
 
+/// The program that an unpacked `MSIX` package names as its app.
 fn find_appx_manifest_executable(extract_dir: &Path) -> Option<PathBuf> {
     let manifest_path = find_relative_file_ci(extract_dir, "AppxManifest.xml")?;
     let xml = fs::read_to_string(&manifest_path).ok()?;
-    let pos = xml.find("Executable=\"")?;
-    let rest = &xml[pos + "Executable=\"".len()..];
-    let end = rest.find('"')?;
-    find_relative_file_ci(extract_dir, &rest[..end])
+    let app = xml.match_indices("<Application").map(|(at, tag)| &xml[at + tag.len()..]);
+    let app = app.into_iter().find(|rest| rest.starts_with(char::is_whitespace))?;
+    let (_, value) = app[..app.find('>')?].split_once("Executable")?;
+    let value = value.trim_start().strip_prefix('=')?.trim_start();
+    let quote = value.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+    let (name, _) = value[1..].split_once(quote)?;
+    find_relative_file_ci(extract_dir, name)
 }
 
 /// Install a `winget` package end-to-end into an isolated NeoDesk OS Windows prefix.
@@ -1458,6 +1799,11 @@ pub fn install_winget_package(
         locale.package_name.clone().or_else(|| manifest_yaml.package_name.clone()).unwrap_or_else(|| hit.name.clone());
 
     let app_id = package_app_id(PkgSource::Winget, &hit.id);
+    let existing_pfx = prefix_dir(dirs, &app_id);
+    let existed_before = existing_pfx.join("manifest.toml").is_file();
+    if existed_before {
+        ensure_prefix_not_running(&existing_pfx, &display_name)?;
+    }
     let work = TempWorkDir(pkgmgr_temp_dir(dirs, &app_id)?);
 
     let default_fname = match resolved.installer_type {
@@ -1499,7 +1845,7 @@ pub fn install_winget_package(
         override_args,
         checksum_verified,
     );
-    if install_res.is_err() {
+    if install_res.is_err() && !existed_before {
         let _ = uninstall_installed_app(dirs, &app_id);
     }
     install_res
@@ -1520,7 +1866,9 @@ pub(crate) fn install_winget_payload(
     override_args: Option<&str>,
     checksum_verified: bool,
 ) -> Result<InstalledPackage, String> {
-    let before = snapshot_prefix_exes(pfx);
+    ensure_prefix_not_running(pfx, display_name)?;
+    let before = BeforeInstall::look(pfx);
+    let mut named_by_package: Option<PrimaryLaunch> = None;
     let mut explicit_candidates: Vec<DiscoveredCandidate> = Vec::new();
     let mut explicit_bins: Vec<(String, PathBuf)> = Vec::new();
 
@@ -1542,11 +1890,7 @@ pub(crate) fn install_winget_payload(
                 let mut exes = BTreeMap::new();
                 walk_exes(&target_dir, 0, 6, &mut exes);
                 for p in exes.into_keys() {
-                    explicit_candidates.push(DiscoveredCandidate {
-                        path: p,
-                        from_shortcut: false,
-                        from_explicit: true,
-                    });
+                    explicit_candidates.push(DiscoveredCandidate::new(p, false, true));
                 }
             } else {
                 let bin_name = resolved.commands.first().map_or_else(
@@ -1561,11 +1905,7 @@ pub(crate) fn install_winget_payload(
                 );
                 let dest = target_dir.join(&bin_name);
                 fs::copy(dl_path, &dest).map_err(|err| format!("copy portable exe: {err}"))?;
-                explicit_candidates.push(DiscoveredCandidate {
-                    path: dest.clone(),
-                    from_shortcut: false,
-                    from_explicit: true,
-                });
+                explicit_candidates.push(DiscoveredCandidate::new(dest.clone(), false, true));
                 for cmd in &resolved.commands {
                     explicit_bins.push((cmd.clone(), dest.clone()));
                 }
@@ -1596,11 +1936,7 @@ pub(crate) fn install_winget_payload(
                 extract_archive_into(dl_path, &target_dir)?;
                 for nf in &resolved.nested_files {
                     if let Some(found) = find_relative_file_ci(&target_dir, &nf.relative_file_path) {
-                        explicit_candidates.push(DiscoveredCandidate {
-                            path: found.clone(),
-                            from_shortcut: false,
-                            from_explicit: true,
-                        });
+                        explicit_candidates.push(DiscoveredCandidate::new(found.clone(), false, true));
                         if let Some(alias) = &nf.portable_command_alias {
                             explicit_bins.push((alias.clone(), found));
                         }
@@ -1610,22 +1946,16 @@ pub(crate) fn install_winget_payload(
                     let mut exes = BTreeMap::new();
                     walk_exes(&target_dir, 0, 6, &mut exes);
                     for p in exes.into_keys() {
-                        explicit_candidates.push(DiscoveredCandidate {
-                            path: p,
-                            from_shortcut: false,
-                            from_explicit: false,
-                        });
+                        explicit_candidates.push(DiscoveredCandidate::new(p, false, false));
                     }
                 }
             }
         }
         WingetInstallerType::Msix => {
             let shortcut = install_local_msix_into_prefix(dl_path, pfx, pkg_id, display_name)?;
-            explicit_candidates.push(DiscoveredCandidate {
-                path: shortcut.executable,
-                from_shortcut: false,
-                from_explicit: true,
-            });
+            named_by_package =
+                Some(PrimaryLaunch { executable: shortcut.executable.clone(), args: Vec::new(), working_dir: None });
+            explicit_candidates.push(DiscoveredCandidate::new(shortcut.executable, false, true));
         }
         _ => {
             let is_inno = resolved.installer_type == WingetInstallerType::Inno
@@ -1642,7 +1972,7 @@ pub(crate) fn install_winget_payload(
                     run_silent_installer_in_prefix(pfx, env, dl_path, &resolved.installer_type, &switches, &[])?;
 
                 let after_check = snapshot_prefix_exes(pfx);
-                let installed_any = after_check.keys().any(|p| !before.contains_key(p));
+                let installed_any = after_check.keys().any(|p| !before.exes.contains_key(p));
                 if !installed_any {
                     // Fallback 1: self-extracting archive (7-Zip / WinRAR / NSIS / electron-builder) via `7z x`.
                     if extract_archive_into(dl_path, &target_dir).is_ok() {
@@ -1650,11 +1980,7 @@ pub(crate) fn install_winget_payload(
                         let mut exes = BTreeMap::new();
                         walk_exes(&target_dir, 0, 5, &mut exes);
                         for p in exes.into_keys() {
-                            explicit_candidates.push(DiscoveredCandidate {
-                                path: p,
-                                from_shortcut: false,
-                                from_explicit: false,
-                            });
+                            explicit_candidates.push(DiscoveredCandidate::new(p, false, false));
                         }
                     } else if exit_code != 0 && switches != vec!["/S"] {
                         let _ = run_silent_installer_in_prefix(
@@ -1671,35 +1997,29 @@ pub(crate) fn install_winget_payload(
         }
     }
 
-    // Merge shortcuts + pre/post diff + explicit candidates.
     let mut candidates = explicit_candidates;
-    for sc in discover_installed_shortcuts(pfx) {
-        candidates.push(DiscoveredCandidate { path: sc.executable, from_shortcut: true, from_explicit: false });
-    }
-    let after = snapshot_prefix_exes(pfx);
-    for (path, size) in &after {
-        if before.get(path) != Some(size) {
-            candidates.push(DiscoveredCandidate { path: path.clone(), from_shortcut: false, from_explicit: false });
-        }
+    candidates.extend(before.arrived(pfx));
+    if candidates.is_empty() {
+        candidates.extend(BeforeInstall::existing_fallback(pfx));
     }
 
-    let primary_exe = pick_primary_executable(&candidates, pkg_id, display_name, &resolved.commands)
+    let primary = named_by_package
+        .or_else(|| pick_primary_launch(&candidates, pkg_id, display_name, &resolved.commands))
         .ok_or_else(|| format!("installer for {pkg_id} completed but no Windows executable was found"))?;
+    let primary_exe = primary.executable;
+    let mut app_manifest = app_manifest;
+    app_manifest.args = primary.args;
+    app_manifest.working_dir = primary.working_dir;
 
-    for cmd in &resolved.commands {
-        if !explicit_bins.iter().any(|(c, _)| c.eq_ignore_ascii_case(cmd)) {
-            let matched = candidates
-                .iter()
-                .find(|cand| {
-                    cand.path
-                        .file_stem()
-                        .and_then(|s| s.to_str())
-                        .is_some_and(|st| st.eq_ignore_ascii_case(cmd.trim_end_matches(".exe")))
-                })
-                .map_or_else(|| primary_exe.clone(), |c| c.path.clone());
-            explicit_bins.push((cmd.clone(), matched));
-        }
-    }
+    resolve_declared_command_bins(
+        &candidates,
+        pkg_id,
+        display_name,
+        &resolved.commands,
+        &primary_exe,
+        &mut explicit_bins,
+    );
+    append_console_cli_bins(&candidates, pkg_id, &primary_exe, &mut explicit_bins);
 
     finalize_pkg_registration(
         dirs,
@@ -2097,11 +2417,7 @@ fn execute_choco_nupkg_recursive(
                         let mut exes = BTreeMap::new();
                         walk_exes(Path::new(dst), 0, 5, &mut exes);
                         for p in exes.into_keys() {
-                            state.candidates.push(DiscoveredCandidate {
-                                path: p,
-                                from_shortcut: false,
-                                from_explicit: false,
-                            });
+                            state.candidates.push(DiscoveredCandidate::new(p, false, false));
                         }
                     }
                 }
@@ -2116,11 +2432,7 @@ fn execute_choco_nupkg_recursive(
                                 .or_else(|| p.file_stem().and_then(|s| s.to_str()).map(str::to_owned))
                                 .unwrap_or_else(|| info.id.clone());
                             state.explicit_bins.push((name, p.clone()));
-                            state.candidates.push(DiscoveredCandidate {
-                                path: p,
-                                from_shortcut: false,
-                                from_explicit: true,
-                            });
+                            state.candidates.push(DiscoveredCandidate::new(p, false, true));
                         }
                     }
                 }
@@ -2128,10 +2440,16 @@ fn execute_choco_nupkg_recursive(
                     if let Some(ref fp) = action.file_path {
                         let p = PathBuf::from(fp);
                         if p.is_file() {
+                            let shortcut_args = action.silent_args.as_deref().map_or_else(Vec::new, split_windows_args);
+                            let shortcut_working_dir =
+                                action.destination.as_deref().map(PathBuf::from).filter(|d| d.is_dir());
                             state.candidates.push(DiscoveredCandidate {
                                 path: p,
                                 from_shortcut: true,
                                 from_explicit: true,
+                                shortcut_name: action.name.clone().filter(|s| !s.is_empty()),
+                                shortcut_args,
+                                shortcut_working_dir,
                             });
                         }
                     }
@@ -2146,11 +2464,7 @@ fn execute_choco_nupkg_recursive(
                             if state.installer_type.is_empty() {
                                 "portable".clone_into(&mut state.installer_type);
                             }
-                            state.candidates.push(DiscoveredCandidate {
-                                path: p,
-                                from_shortcut: false,
-                                from_explicit: true,
-                            });
+                            state.candidates.push(DiscoveredCandidate::new(p, false, true));
                         }
                     }
                 }
@@ -2184,7 +2498,7 @@ fn execute_choco_nupkg_recursive(
             {
                 state.explicit_bins.push((stem.to_owned(), p.clone()));
             }
-            state.candidates.push(DiscoveredCandidate { path: p, from_shortcut: false, from_explicit: single_exe });
+            state.candidates.push(DiscoveredCandidate::new(p, false, single_exe));
         }
     }
 
@@ -2222,7 +2536,7 @@ pub fn install_choco_package(
     let work = TempWorkDir(pkgmgr_temp_dir(dirs, &app_id)?);
 
     let (pfx, app_manifest, env) = prepare_isolated_pkg_prefix(dirs, &app_id, clean_id, &[])?;
-    let before = snapshot_prefix_exes(&pfx);
+    let before = BeforeInstall::look(&pfx);
     let mut visited = HashSet::new();
     let mut state = ChocoExecState::default();
 
@@ -2246,26 +2560,22 @@ pub fn install_choco_package(
         }
     };
 
-    for sc in discover_installed_shortcuts(&pfx) {
-        state.candidates.push(DiscoveredCandidate { path: sc.executable, from_shortcut: true, from_explicit: false });
-    }
-    let after = snapshot_prefix_exes(&pfx);
-    for (path, size) in &after {
-        if before.get(path) != Some(size) {
-            state.candidates.push(DiscoveredCandidate {
-                path: path.clone(),
-                from_shortcut: false,
-                from_explicit: false,
-            });
-        }
+    state.candidates.extend(before.arrived(&pfx));
+    if state.candidates.is_empty() {
+        state.candidates.extend(BeforeInstall::existing_fallback(&pfx));
     }
 
     let cmd_names: Vec<String> = state.explicit_bins.iter().map(|(c, _)| c.clone()).collect();
     let display_name = if info.title.is_empty() { info.id.clone() } else { info.title.clone() };
-    let Some(primary_exe) = pick_primary_executable(&state.candidates, &info.id, &display_name, &cmd_names) else {
+    let Some(primary) = pick_primary_launch(&state.candidates, &info.id, &display_name, &cmd_names) else {
         let _ = uninstall_installed_app(dirs, &app_id);
         return Err(format!("Chocolatey package '{}' completed but no Windows executable was found", info.id));
     };
+    let primary_exe = primary.executable;
+    let mut app_manifest = app_manifest;
+    app_manifest.args = primary.args;
+    app_manifest.working_dir = primary.working_dir;
+    append_console_cli_bins(&state.candidates, &info.id, &primary_exe, &mut state.explicit_bins);
 
     let inst_type = if state.installer_type.is_empty() { "portable" } else { state.installer_type.as_str() };
     let res = finalize_pkg_registration(
@@ -2693,16 +3003,97 @@ fn run_winget_list(dirs: &XdgDirs, args: &[String]) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum WingetUpgradeSource {
+    WingetCatalog,
+    MicrosoftStore(String),
+}
+
+fn classify_winget_upgrade_source(pkg_id: &str) -> WingetUpgradeSource {
+    if let Some(pid) = crate::msstore::extract_msstore_product_id(pkg_id) {
+        WingetUpgradeSource::MicrosoftStore(pid)
+    } else {
+        WingetUpgradeSource::WingetCatalog
+    }
+}
+
+fn matches_winget_upgrade_target(pkg: &InstalledPackage, target: Option<&str>) -> bool {
+    let Some(t) = target else { return true };
+    if pkg.id.eq_ignore_ascii_case(t) || pkg.name.eq_ignore_ascii_case(t) {
+        return true;
+    }
+    crate::msstore::extract_msstore_product_id(&pkg.id).is_some_and(|pid| pid.eq_ignore_ascii_case(t))
+}
+
+fn collect_winget_upgrade_candidates(
+    dirs: &XdgDirs,
+    ledger: &PackageLedger,
+    target: Option<&str>,
+) -> Vec<InstalledPackage> {
+    let mut installed: Vec<InstalledPackage> = ledger
+        .list(Some(PkgSource::Winget))
+        .into_iter()
+        .filter(|p| matches_winget_upgrade_target(p, target))
+        .cloned()
+        .collect();
+
+    // Include any installed Microsoft Store prefix missing from the package ledger so `winget upgrade`
+    // covers every Store app on the system (#504).
+    let mut seen_store_pids: HashSet<String> =
+        installed.iter().filter_map(|p| crate::msstore::extract_msstore_product_id(&p.id)).collect();
+    for (pid, app_id, name, ver) in crate::msstore::list_installed_msstore_records(dirs) {
+        if !seen_store_pids.insert(pid) {
+            continue;
+        }
+        let synth = InstalledPackage {
+            source: PkgSource::Winget,
+            id: app_id.clone(),
+            name,
+            version: ver,
+            app_id,
+            executable: String::new(),
+            subsystem: String::new(),
+            installer_type: String::new(),
+            installed_epoch: 0,
+            checksum_verified: true,
+            commands: Vec::new(),
+            source_url: None,
+        };
+        if matches_winget_upgrade_target(&synth, target) {
+            installed.push(synth);
+        }
+    }
+    installed
+}
+
+fn print_winget_upgrade_list(
+    pending: &[(InstalledPackage, String, WingetUpgradeSource)],
+    had_lookup_err: bool,
+) -> ExitCode {
+    if pending.is_empty() {
+        if had_lookup_err {
+            err_line("Could not check all installed packages for upgrades.");
+        } else {
+            out_line("No installed winget or Microsoft Store packages have available upgrades.");
+        }
+    } else {
+        out_line(&format!("{:<30} {:<34} {:<14} Available", "Name", "Id", "Version"));
+        out_line(&"-".repeat(92));
+        for (pkg, avail, _) in pending {
+            out_line(&format!(
+                "{:<30} {:<34} {:<14} {avail}",
+                truncate_col(&pkg.name, 29),
+                truncate_col(&pkg.id, 33),
+                truncate_col(&pkg.version, 13),
+            ));
+        }
+    }
+    if had_lookup_err { ExitCode::FAILURE } else { ExitCode::SUCCESS }
+}
+
 fn run_winget_upgrade(dirs: &XdgDirs, args: &[String]) -> ExitCode {
     let upgrade_all = args.iter().any(|a| a == "--all" || a == "-r");
     let target = args.iter().find(|a| !a.starts_with('-')).map(String::as_str);
-    let db_path = match ensure_winget_index(dirs, false) {
-        Ok(p) => p,
-        Err(err) => {
-            err_line(&format!("winget: {err}"));
-            return ExitCode::FAILURE;
-        }
-    };
     let ledger = match PackageLedger::load(&package_ledger_path(dirs)) {
         Ok(l) => l,
         Err(err) => {
@@ -2710,44 +3101,86 @@ fn run_winget_upgrade(dirs: &XdgDirs, args: &[String]) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let installed: Vec<InstalledPackage> = ledger
-        .list(Some(PkgSource::Winget))
-        .into_iter()
-        .filter(|p| target.is_none_or(|t| p.id.eq_ignore_ascii_case(t) || p.name.eq_ignore_ascii_case(t)))
-        .cloned()
-        .collect();
+    let installed = collect_winget_upgrade_candidates(dirs, &ledger, target);
 
-    let mut pending = Vec::new();
+    let has_catalog_pkg =
+        installed.iter().any(|p| matches!(classify_winget_upgrade_source(&p.id), WingetUpgradeSource::WingetCatalog));
+    let db_path = if has_catalog_pkg {
+        match ensure_winget_index(dirs, false) {
+            Ok(p) => Some(p),
+            Err(err) => {
+                err_line(&format!("winget: {err}"));
+                return ExitCode::FAILURE;
+            }
+        }
+    } else {
+        None
+    };
+
+    let has_store_pkg = installed
+        .iter()
+        .any(|p| matches!(classify_winget_upgrade_source(&p.id), WingetUpgradeSource::MicrosoftStore(_)));
+    let store_work = if has_store_pkg {
+        match pkgmgr_temp_dir(dirs, "winget-msstore-upgrade") {
+            Ok(p) => Some(TempWorkDir(p)),
+            Err(err) => {
+                err_line(&format!("winget: {err}"));
+                return ExitCode::FAILURE;
+            }
+        }
+    } else {
+        None
+    };
+
+    let mut pending: Vec<(InstalledPackage, String, WingetUpgradeSource)> = Vec::new();
+    let mut had_lookup_err = false;
     for pkg in &installed {
-        if let Ok(hit) = resolve_winget_hit(&db_path, &pkg.id, true)
-            && hit.version != pkg.version
-        {
-            pending.push((pkg.clone(), hit.version));
+        match classify_winget_upgrade_source(&pkg.id) {
+            WingetUpgradeSource::WingetCatalog => {
+                if let Some(ref db) = db_path {
+                    match resolve_winget_hit(db, &pkg.id, true) {
+                        Ok(hit) => {
+                            if crate::msstore::is_version_newer(&pkg.version, &hit.version) {
+                                pending.push((pkg.clone(), hit.version, WingetUpgradeSource::WingetCatalog));
+                            }
+                        }
+                        Err(err) => {
+                            err_line(&format!("winget upgrade: could not check {} ({}): {err}", pkg.name, pkg.id));
+                            had_lookup_err = true;
+                        }
+                    }
+                }
+            }
+            WingetUpgradeSource::MicrosoftStore(pid) => {
+                if let Some(ref work) = store_work {
+                    match crate::msstore::check_latest_msstore_version(&pid, &work.0) {
+                        Ok(latest) => {
+                            if crate::msstore::is_version_newer(&pkg.version, &latest.version) {
+                                pending.push((pkg.clone(), latest.version, WingetUpgradeSource::MicrosoftStore(pid)));
+                            }
+                        }
+                        Err(err) => {
+                            err_line(&format!("winget upgrade: could not check {} ({pid}): {err}", pkg.name));
+                            had_lookup_err = true;
+                        }
+                    }
+                }
+            }
         }
     }
 
     if !upgrade_all && target.is_none() {
-        if pending.is_empty() {
-            out_line("No installed winget packages have available upgrades.");
-        } else {
-            out_line(&format!("{:<30} {:<34} {:<14} Available", "Name", "Id", "Version"));
-            out_line(&"-".repeat(92));
-            for (pkg, avail) in pending {
-                out_line(&format!(
-                    "{:<30} {:<34} {:<14} {avail}",
-                    truncate_col(&pkg.name, 29),
-                    truncate_col(&pkg.id, 33),
-                    truncate_col(&pkg.version, 13),
-                ));
-            }
-        }
-        return ExitCode::SUCCESS;
+        return print_winget_upgrade_list(&pending, had_lookup_err);
     }
 
-    let mut had_err = false;
-    for (pkg, avail) in pending {
+    let mut had_err = had_lookup_err;
+    for (pkg, avail, src) in pending {
         out_line(&format!("Upgrading {} ({} -> {avail})...", pkg.id, pkg.version));
-        if let Err(err) = install_winget_package(dirs, &pkg.id, Some(&avail), None, true, None) {
+        let res = match src {
+            WingetUpgradeSource::WingetCatalog => install_winget_package(dirs, &pkg.id, Some(&avail), None, true, None),
+            WingetUpgradeSource::MicrosoftStore(pid) => crate::msstore::install_msstore_product(dirs, &pid),
+        };
+        if let Err(err) = res {
             err_line(&format!("winget upgrade {}: {err}", pkg.id));
             had_err = true;
         }
@@ -3127,6 +3560,177 @@ mod work_folder_tests {
     }
 }
 
+/// Another app's shortcut lies on the real desktop, which every app's drive shows as its own.
+#[cfg(test)]
+mod old_shortcut_tests {
+    use neodesk_compat_core::pkgmgr::WingetSwitches;
+
+    use super::*;
+
+    const GUI: u8 = 2;
+
+    struct Pc {
+        folder: tempfile::TempDir,
+        dirs: XdgDirs,
+        pfx: PathBuf,
+    }
+
+    impl Pc {
+        fn with_an_old_shortcut() -> Self {
+            let folder = tempfile::tempdir().expect("folder");
+            let at = |name: &str| folder.path().join(name);
+            let dirs = XdgDirs {
+                home: at("home"),
+                config_home: at("config"),
+                data_home: at("data"),
+                state_home: at("state"),
+                cache_home: at("cache"),
+                runtime_dir: Some(at("run")),
+            };
+            let pfx = prefix_dir(&dirs, "calculator");
+            let desktop = at("home/Desktop");
+            fs::create_dir_all(&desktop).expect("desktop");
+            fs::create_dir_all(pfx.join("pfx/drive_c/Program Files")).expect("drive");
+            sync_user_folder_links(&pfx, &dirs.home);
+            fs::write(desktop.join("other.exe"), program()).expect("other app");
+            let user = std::env::var("USER").unwrap_or_else(|_| "user".to_owned());
+            let link = shortcut_to(&format!("C:\\users\\{user}\\Desktop\\other.exe"));
+            fs::write(desktop.join("Other.lnk"), link).expect("shortcut");
+            std::thread::sleep(Duration::from_millis(20)); // file times are a little less precise than the clock
+            Self { folder, dirs, pfx }
+        }
+
+        /// Install an archive with these files, and return the program that the app starts.
+        fn install(&self, kind: WingetInstallerType, archive: &str, files: &[(&str, &[u8])]) -> String {
+            let content = self.folder.path().join("content");
+            for (name, bytes) in files {
+                let file = content.join(name);
+                fs::create_dir_all(file.parent().expect("parent")).expect("folder");
+                fs::write(file, bytes).expect("file");
+            }
+            let archive = self.folder.path().join(archive);
+            let packed = Command::new("/usr/bin/bsdtar")
+                .args(["--format", "zip", "-cf"])
+                .arg(&archive)
+                .arg("-C")
+                .arg(&content)
+                .arg(".")
+                .status()
+                .expect("bsdtar");
+            assert!(packed.success());
+            let resolved = ResolvedWingetInstaller {
+                architecture: "x64".to_owned(),
+                installer_type: kind,
+                nested_installer_type: None,
+                installer_url: String::new(),
+                installer_sha256: String::new(),
+                scope: None,
+                switches: WingetSwitches::default(),
+                nested_files: Vec::new(),
+                commands: Vec::new(),
+            };
+            let installed = install_winget_payload(
+                &self.dirs,
+                "Vendor.Product",
+                "Some Product",
+                "1.0",
+                &resolved,
+                &archive,
+                self.folder.path(),
+                &self.pfx,
+                AppManifest { app_id: "calculator".to_owned(), ..AppManifest::default() },
+                &HashMap::new(),
+                None,
+                true,
+            )
+            .expect("install");
+            let drive = self.pfx.join("pfx/drive_c");
+            Path::new(&installed.executable).strip_prefix(&drive).expect("on its drive").display().to_string()
+        }
+    }
+
+    /// The header of a 64-bit program with windows.
+    fn program() -> Vec<u8> {
+        let mut file = vec![0_u8; 0x600];
+        for (at, bytes) in [
+            (0, b"MZ".as_slice()),
+            (0x3c, &[0x80]),
+            (0x80, b"PE"),
+            (0x84, &0x8664_u16.to_le_bytes()),
+            (0x94, &240_u16.to_le_bytes()),
+            (0x98, &0x20b_u16.to_le_bytes()),
+            (0x98 + 68, &[GUI]),
+            (0x98 + 108, &[16]),
+        ] {
+            file[at..at + bytes.len()].copy_from_slice(bytes);
+        }
+        file
+    }
+
+    fn shortcut_to(target: &str) -> Vec<u8> {
+        let size = u32::try_from(28 + target.len() + 2).expect("size");
+        let mut link = vec![0_u8; 76];
+        link[0] = 0x4c;
+        link[4..20].copy_from_slice(&[1, 20, 2, 0, 0, 0, 0, 0, 0xc0, 0, 0, 0, 0, 0, 0, 0x46]);
+        link[20] = 2; // only the part with the path of the program
+        for number in [size, 28, 1, 0, 28, 0, size - 1] {
+            link.extend_from_slice(&number.to_le_bytes());
+        }
+        link.extend_from_slice(target.as_bytes());
+        link.extend_from_slice(&[0, 0]);
+        link
+    }
+
+    #[test]
+    fn an_app_from_an_archive_starts_its_own_program() {
+        let pc = Pc::with_an_old_shortcut();
+        let started = pc.install(WingetInstallerType::Zip, "app.zip", &[("bin/thing.exe", &program())]);
+        assert_eq!(started, "Program Files/vendor-product/bin/thing.exe");
+    }
+
+    #[test]
+    fn a_store_app_starts_the_program_that_its_package_names() {
+        for named in [r#"Executable="App\Calc.exe""#, r"Executable = 'App\Calc.exe'"] {
+            let pc = Pc::with_an_old_shortcut();
+            let manifest =
+                format!(r#"<Package><Applications><Application Id="App" {named}/></Applications></Package>"#);
+            let files: [(&str, &[u8]); 3] =
+                [("AppxManifest.xml", manifest.as_bytes()), ("App/Calc.exe", &program()), ("Product.exe", &program())];
+            let started = pc.install(WingetInstallerType::Msix, "app.msix", &files);
+            assert_eq!(started, "Program Files/vendor-product/App/Calc.exe", "{named}");
+        }
+    }
+
+    #[test]
+    fn a_package_that_names_no_program_starts_the_one_that_fits_its_name() {
+        let pc = Pc::with_an_old_shortcut();
+        let files: [(&str, &[u8]); 2] = [("AHelper.exe", &program()), ("Product.exe", &program())];
+        let started = pc.install(WingetInstallerType::Msix, "app.msix", &files);
+        assert_eq!(started, "Program Files/vendor-product/Product.exe");
+    }
+
+    #[test]
+    fn an_app_with_a_setup_starts_its_own_program() {
+        let pc = Pc::with_an_old_shortcut();
+        let before = BeforeInstall::look(&pc.pfx);
+        // What a setup does: programs on its drive, and a shortcut on the desktop to one of them.
+        let folder = pc.pfx.join("pfx/drive_c/Program Files/Thing");
+        fs::create_dir_all(&folder).expect("folder");
+        for name in ["main.exe", "tool.exe"] {
+            fs::write(folder.join(name), program()).expect("program");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+        let link = shortcut_to("C:\\Program Files\\Thing\\main.exe");
+        fs::write(pc.dirs.home.join("Desktop/Thing.lnk"), link).expect("shortcut");
+        let found = before.arrived(&pc.pfx);
+        assert!(found.iter().all(|c| !c.path.ends_with("other.exe")), "{found:?}");
+        assert_eq!(
+            pick_primary_launch(&found, "Vendor.Product", "Some Product", &[]).map(|primary| primary.executable),
+            Some(folder.join("main.exe"))
+        );
+    }
+}
+
 #[cfg(test)]
 mod webview2_detection_tests {
     use super::{
@@ -3260,5 +3864,521 @@ mod webview2_detection_tests {
         assert!(bar.contains("18.4M / 43.8M"));
         assert!(parse_curl_progress_line("  % Total    % Received % Xferd").is_none());
         assert!(parse_curl_progress_line("curl: (22) The requested URL returned error: 404").is_none());
+    }
+}
+
+#[cfg(test)]
+mod primary_launcher_selection_tests {
+    use neodesk_compat_core::prefix::load_manifest;
+
+    use super::*;
+
+    const PE_SUBSYSTEM_GUI: u8 = 2;
+    const PE_SUBSYSTEM_CONSOLE: u8 = 3;
+
+    fn pe_binary(subsystem: u8) -> Vec<u8> {
+        let mut file = vec![0_u8; 0x600];
+        for (at, bytes) in [
+            (0, b"MZ".as_slice()),
+            (0x3c, &[0x80]),
+            (0x80, b"PE"),
+            (0x84, &0x8664_u16.to_le_bytes()),
+            (0x94, &240_u16.to_le_bytes()),
+            (0x98, &0x20b_u16.to_le_bytes()),
+            (0x98 + 68, &[subsystem]),
+            (0x98 + 108, &[16]),
+        ] {
+            file[at..at + bytes.len()].copy_from_slice(bytes);
+        }
+        file
+    }
+
+    fn test_dirs(root: &Path) -> XdgDirs {
+        XdgDirs {
+            home: root.join("home"),
+            config_home: root.join("config"),
+            data_home: root.join("data"),
+            state_home: root.join("state"),
+            cache_home: root.join("cache"),
+            runtime_dir: Some(root.join("run")),
+        }
+    }
+
+    #[test]
+    fn seven_zip_choco_opens_gui_file_manager_and_keeps_cli_shim() {
+        let td = tempfile::tempdir().expect("tempdir");
+        let dirs = test_dirs(td.path());
+        let pfx = td.path().join("ch-7zip");
+        let dir = pfx.join("pfx/drive_c/Program Files/7-Zip");
+        fs::create_dir_all(&dir).expect("mkdir 7zip");
+
+        let cli = dir.join("7z.exe");
+        let gui_helper = dir.join("7zG.exe");
+        let gui_fm = dir.join("7zFM.exe");
+        fs::write(&cli, pe_binary(PE_SUBSYSTEM_CONSOLE)).expect("7z.exe");
+        fs::write(&gui_helper, pe_binary(PE_SUBSYSTEM_GUI)).expect("7zG.exe");
+        fs::write(&gui_fm, pe_binary(PE_SUBSYSTEM_GUI)).expect("7zFM.exe");
+
+        let candidates = vec![
+            DiscoveredCandidate::new(cli.clone(), false, true),
+            DiscoveredCandidate::new(gui_helper, false, false),
+            DiscoveredCandidate::from_shortcut(DiscoveredShortcut {
+                name: "7-Zip File Manager".to_owned(),
+                executable: gui_fm.clone(),
+                args: Vec::new(),
+                working_dir: Some(dir.clone()),
+            }),
+        ];
+        let commands = vec!["7z".to_owned()];
+        let primary = pick_primary_launch(&candidates, "7zip", "7-Zip", &commands).expect("primary");
+        assert_eq!(primary.executable, gui_fm);
+        assert_eq!(primary.args, Vec::<String>::new());
+
+        let mut explicit_bins = vec![("7z".to_owned(), cli.clone())];
+        append_console_cli_bins(&candidates, "7zip", &primary.executable, &mut explicit_bins);
+        let mut manifest = AppManifest { app_id: "ch-7zip".to_owned(), ..AppManifest::default() };
+        manifest.args = primary.args;
+        manifest.working_dir = primary.working_dir;
+        let record = finalize_pkg_registration(
+            &dirs,
+            PkgSource::Choco,
+            "7zip",
+            "7-Zip",
+            "26.7.0",
+            "exe",
+            &pfx,
+            manifest,
+            &primary.executable,
+            &explicit_bins,
+            false,
+            None,
+        )
+        .expect("register 7zip");
+
+        assert_eq!(record.subsystem, "gui");
+        assert_eq!(PathBuf::from(&record.executable), gui_fm);
+        assert!(
+            record.commands.contains(&"7z".to_owned()),
+            "7z CLI shim must remain registered: {:?}",
+            record.commands
+        );
+        assert!(dirs.data_home.join("applications/neodesk-win-ch-7zip.desktop").is_file());
+        assert!(compat_bin_dir(&dirs).join("7z").is_file());
+    }
+
+    #[test]
+    fn python_idle_preserves_shortcut_args_and_keeps_python_cli_shim() {
+        let td = tempfile::tempdir().expect("tempdir");
+        let dirs = test_dirs(td.path());
+        let pfx = td.path().join("ch-python");
+        let dir = pfx.join("pfx/drive_c/Program Files/Python312");
+        fs::create_dir_all(&dir).expect("mkdir python");
+
+        let py_cli = dir.join("python.exe");
+        let py_gui = dir.join("pythonw.exe");
+        fs::write(&py_cli, pe_binary(PE_SUBSYSTEM_CONSOLE)).expect("python.exe");
+        fs::write(&py_gui, pe_binary(PE_SUBSYSTEM_GUI)).expect("pythonw.exe");
+
+        let idle_script = r"C:\Program Files\Python312\Lib\idlelib\idle.pyw".to_owned();
+        let candidates = vec![
+            DiscoveredCandidate::from_shortcut(DiscoveredShortcut {
+                name: "Python 3.12 (64-bit)".to_owned(),
+                executable: py_cli.clone(),
+                args: Vec::new(),
+                working_dir: Some(dir.clone()),
+            }),
+            DiscoveredCandidate::from_shortcut(DiscoveredShortcut {
+                name: "IDLE (Python 3.12 64-bit)".to_owned(),
+                executable: py_gui.clone(),
+                args: vec![idle_script.clone()],
+                working_dir: Some(dir.clone()),
+            }),
+        ];
+
+        let primary =
+            pick_primary_launch(&candidates, "python", "Python 3.12", &["python".to_owned()]).expect("primary");
+        assert_eq!(primary.executable, py_gui);
+        assert_eq!(primary.args, vec![idle_script.clone()]);
+
+        let mut explicit_bins = Vec::new();
+        append_console_cli_bins(&candidates, "python", &primary.executable, &mut explicit_bins);
+        let mut manifest = AppManifest { app_id: "ch-python".to_owned(), ..AppManifest::default() };
+        manifest.args = primary.args;
+        manifest.working_dir = primary.working_dir;
+        let record = finalize_pkg_registration(
+            &dirs,
+            PkgSource::Choco,
+            "python",
+            "Python 3.12",
+            "3.12.8",
+            "exe",
+            &pfx,
+            manifest,
+            &primary.executable,
+            &explicit_bins,
+            true,
+            None,
+        )
+        .expect("register python");
+
+        assert_eq!(record.subsystem, "gui");
+        assert!(record.commands.contains(&"python".to_owned()), "python CLI shim missing: {:?}", record.commands);
+        let saved = load_manifest(&pfx).expect("load manifest");
+        assert_eq!(saved.args, vec![idle_script]);
+    }
+
+    #[test]
+    fn git_selects_gui_shortcut_and_keeps_git_cli_shim() {
+        let td = tempfile::tempdir().expect("tempdir");
+        let pfx = td.path().join("ch-git");
+        let git_root = pfx.join("pfx/drive_c/Program Files/Git");
+        let git_cmd_dir = git_root.join("cmd");
+        fs::create_dir_all(&git_cmd_dir).expect("mkdir git");
+
+        let git_cli = git_cmd_dir.join("git.exe");
+        let git_cmd = git_root.join("git-cmd.exe");
+        let git_bash = git_root.join("git-bash.exe");
+        let git_gui = git_cmd_dir.join("git-gui.exe");
+        fs::write(&git_cli, pe_binary(PE_SUBSYSTEM_CONSOLE)).expect("git.exe");
+        fs::write(&git_cmd, pe_binary(PE_SUBSYSTEM_CONSOLE)).expect("git-cmd.exe");
+        fs::write(&git_bash, pe_binary(PE_SUBSYSTEM_GUI)).expect("git-bash.exe");
+        fs::write(&git_gui, pe_binary(PE_SUBSYSTEM_GUI)).expect("git-gui.exe");
+
+        let candidates = vec![
+            DiscoveredCandidate::new(git_cli.clone(), false, true),
+            DiscoveredCandidate::from_shortcut(DiscoveredShortcut {
+                name: "Git CMD".to_owned(),
+                executable: git_cmd,
+                args: vec!["--cd-to-home".to_owned()],
+                working_dir: None,
+            }),
+            DiscoveredCandidate::from_shortcut(DiscoveredShortcut {
+                name: "Git Bash".to_owned(),
+                executable: git_bash.clone(),
+                args: vec!["--cd-to-home".to_owned()],
+                working_dir: None,
+            }),
+            DiscoveredCandidate::from_shortcut(DiscoveredShortcut {
+                name: "Git GUI".to_owned(),
+                executable: git_gui.clone(),
+                args: Vec::new(),
+                working_dir: None,
+            }),
+        ];
+        let primary = pick_primary_launch(&candidates, "git", "Git", &["git".to_owned()]).expect("git primary");
+        assert_eq!(primary.executable, git_gui);
+        assert_eq!(primary.args, Vec::<String>::new());
+
+        let mut explicit_bins = Vec::new();
+        append_console_cli_bins(&candidates, "git", &primary.executable, &mut explicit_bins);
+        assert!(explicit_bins.iter().any(|(name, p)| name == "git" && p == &git_cli));
+
+        // When only Git Bash is installed, it still beats console git.exe and preserves --cd-to-home.
+        let bash_only = vec![
+            DiscoveredCandidate::new(git_cli, false, true),
+            DiscoveredCandidate::from_shortcut(DiscoveredShortcut {
+                name: "Git Bash".to_owned(),
+                executable: git_bash.clone(),
+                args: vec!["--cd-to-home".to_owned()],
+                working_dir: None,
+            }),
+        ];
+        let bash_primary = pick_primary_launch(&bash_only, "git", "Git", &["git".to_owned()]).expect("git bash");
+        assert_eq!(bash_primary.executable, git_bash);
+        assert_eq!(bash_primary.args, vec!["--cd-to-home"]);
+    }
+
+    #[test]
+    fn nodejs_console_only_shortcuts_stay_console_and_ignore_windows_system_helpers() {
+        let td = tempfile::tempdir().expect("tempdir");
+        let dirs = test_dirs(td.path());
+        let pfx = td.path().join("ch-nodejs");
+        let node_dir = pfx.join("pfx/drive_c/Program Files/nodejs");
+        let sys_dir = pfx.join("pfx/drive_c/windows/system32");
+        let win_dir = pfx.join("pfx/drive_c/windows");
+        fs::create_dir_all(&node_dir).expect("mkdir node");
+        fs::create_dir_all(&sys_dir).expect("mkdir sys32");
+
+        let node_exe = node_dir.join("node.exe");
+        let cmd_exe = sys_dir.join("cmd.exe");
+        let hh_exe = win_dir.join("hh.exe");
+        fs::write(&node_exe, pe_binary(PE_SUBSYSTEM_CONSOLE)).expect("node.exe");
+        fs::write(&cmd_exe, pe_binary(PE_SUBSYSTEM_CONSOLE)).expect("cmd.exe");
+        // Windows Help Viewer (hh.exe) is GUI, but lives in C:\windows and must never hijack a CLI package.
+        fs::write(&hh_exe, pe_binary(PE_SUBSYSTEM_GUI)).expect("hh.exe");
+
+        let candidates = vec![
+            DiscoveredCandidate::new(node_exe.clone(), false, true),
+            DiscoveredCandidate::from_shortcut(DiscoveredShortcut {
+                name: "Node.js".to_owned(),
+                executable: node_exe.clone(),
+                args: Vec::new(),
+                working_dir: Some(node_dir),
+            }),
+            DiscoveredCandidate::from_shortcut(DiscoveredShortcut {
+                name: "Node.js command prompt".to_owned(),
+                executable: cmd_exe,
+                args: vec!["/k".to_owned(), r"C:\Program Files\nodejs\nodevars.bat".to_owned()],
+                working_dir: None,
+            }),
+            DiscoveredCandidate::from_shortcut(DiscoveredShortcut {
+                name: "Node.js documentation".to_owned(),
+                executable: hh_exe,
+                args: vec!["node.chm".to_owned()],
+                working_dir: None,
+            }),
+        ];
+
+        let primary =
+            pick_primary_launch(&candidates, "nodejs", "Node.js", &["node".to_owned()]).expect("node primary");
+        assert_eq!(primary.executable, node_exe);
+        assert_eq!(primary.args, Vec::<String>::new());
+
+        let record = finalize_pkg_registration(
+            &dirs,
+            PkgSource::Choco,
+            "nodejs",
+            "Node.js",
+            "22.12.0",
+            "msi",
+            &pfx,
+            AppManifest { app_id: "ch-nodejs".to_owned(), ..AppManifest::default() },
+            &primary.executable,
+            &[],
+            true,
+            None,
+        )
+        .expect("register nodejs");
+
+        assert_eq!(record.subsystem, "console");
+        assert!(!dirs.data_home.join("applications/neodesk-win-ch-nodejs.desktop").exists());
+        assert!(compat_bin_dir(&dirs).join("node").is_file());
+    }
+
+    #[test]
+    fn vlc_prefers_plain_shortcut_over_reset_preferences_or_skinned_shortcuts() {
+        let td = tempfile::tempdir().expect("tempdir");
+        let pfx = td.path().join("ch-vlc");
+        let vlc_dir = pfx.join("pfx/drive_c/Program Files/VideoLAN/VLC");
+        fs::create_dir_all(&vlc_dir).expect("mkdir vlc");
+
+        let vlc_exe = vlc_dir.join("vlc.exe");
+        let cache_gen = vlc_dir.join("vlc-cache-gen.exe");
+        fs::write(&vlc_exe, pe_binary(PE_SUBSYSTEM_GUI)).expect("vlc.exe");
+        fs::write(&cache_gen, pe_binary(PE_SUBSYSTEM_CONSOLE)).expect("vlc-cache-gen.exe");
+
+        let candidates = vec![
+            DiscoveredCandidate::new(cache_gen, false, false),
+            DiscoveredCandidate::from_shortcut(DiscoveredShortcut {
+                name: "VLC media player - reset preferences and cache files".to_owned(),
+                executable: vlc_exe.clone(),
+                args: vec!["--reset-config".to_owned(), "--reset-plugins-cache".to_owned(), "vlc://quit".to_owned()],
+                working_dir: Some(vlc_dir.clone()),
+            }),
+            DiscoveredCandidate::from_shortcut(DiscoveredShortcut {
+                name: "VLC media player skinned".to_owned(),
+                executable: vlc_exe.clone(),
+                args: vec!["-Iskins".to_owned()],
+                working_dir: Some(vlc_dir.clone()),
+            }),
+            DiscoveredCandidate::from_shortcut(DiscoveredShortcut {
+                name: "VLC media player".to_owned(),
+                executable: vlc_exe.clone(),
+                args: Vec::new(),
+                working_dir: Some(vlc_dir),
+            }),
+        ];
+
+        let primary = pick_primary_launch(&candidates, "vlc", "VLC media player", &[]).expect("vlc primary");
+        assert_eq!(primary.executable, vlc_exe);
+        assert!(primary.args.is_empty(), "expected plain VLC shortcut with no args, got {:?}", primary.args);
+    }
+
+    #[test]
+    fn reinstall_without_shortcuts_retains_unchanged_executables_as_non_shortcuts() {
+        let td = tempfile::tempdir().expect("tempdir");
+        let pfx = td.path().join("ch-tool");
+        let tool_dir = pfx.join("pfx/drive_c/Program Files/MyTool");
+        let ie_dir = pfx.join("pfx/drive_c/Program Files/Internet Explorer");
+        fs::create_dir_all(&tool_dir).expect("mkdir tool");
+        fs::create_dir_all(&ie_dir).expect("mkdir ie");
+
+        let tool_exe = tool_dir.join("mytool.exe");
+        let ie_exe = ie_dir.join("iexplore.exe");
+        fs::write(&tool_exe, pe_binary(PE_SUBSYSTEM_CONSOLE)).expect("mytool.exe");
+        fs::write(&ie_exe, pe_binary(PE_SUBSYSTEM_GUI)).expect("iexplore.exe");
+
+        // Reinstall leaves file sizes unchanged and writes no .lnk shortcuts.
+        let before = BeforeInstall::look(&pfx);
+        assert_eq!(before.arrived(&pfx).len(), 0);
+        let fallback = BeforeInstall::existing_fallback(&pfx);
+        assert_eq!(fallback.len(), 1, "expected only mytool.exe (skipping Wine IE stub), got {fallback:?}");
+        assert_eq!(fallback[0].path, tool_exe);
+        assert!(!fallback[0].from_shortcut, "existing fallback must never impersonate a Start Menu shortcut");
+        let primary = pick_primary_launch(&fallback, "mytool", "MyTool", &[]).expect("reinstall primary");
+        assert_eq!(primary.executable, tool_exe);
+    }
+
+    #[test]
+    fn declared_command_aliases_resolve_to_console_binary_not_gui_launcher() {
+        let td = tempfile::tempdir().expect("tempdir");
+        let pfx = td.path().join("wg-python");
+        let dir = pfx.join("pfx/drive_c/Program Files/Python312");
+        fs::create_dir_all(&dir).expect("mkdir python");
+
+        let py_cli = dir.join("python.exe");
+        let py_gui = dir.join("pythonw.exe");
+        fs::write(&py_cli, pe_binary(PE_SUBSYSTEM_CONSOLE)).expect("python.exe");
+        fs::write(&py_gui, pe_binary(PE_SUBSYSTEM_GUI)).expect("pythonw.exe");
+
+        let candidates = vec![
+            DiscoveredCandidate::new(py_cli.clone(), false, false),
+            DiscoveredCandidate::from_shortcut(DiscoveredShortcut {
+                name: "IDLE (Python 3.12 64-bit)".to_owned(),
+                executable: py_gui.clone(),
+                args: vec![r"C:\Program Files\Python312\Lib\idlelib\idle.pyw".to_owned()],
+                working_dir: Some(dir),
+            }),
+        ];
+        let commands = vec!["python".to_owned(), "python3".to_owned()];
+        let primary =
+            pick_primary_launch(&candidates, "Python.Python.3.12", "Python 3.12", &commands).expect("primary");
+        assert_eq!(primary.executable, py_gui);
+
+        let mut explicit_bins = Vec::new();
+        resolve_declared_command_bins(
+            &candidates,
+            "Python.Python.3.12",
+            "Python 3.12",
+            &commands,
+            &primary.executable,
+            &mut explicit_bins,
+        );
+        assert!(explicit_bins.iter().any(|(c, p)| c == "python" && p == &py_cli), "{explicit_bins:?}");
+        assert!(
+            explicit_bins.iter().any(|(c, p)| c == "python3" && p == &py_cli),
+            "python3 alias must target console python.exe, not GUI pythonw.exe: {explicit_bins:?}"
+        );
+    }
+
+    #[test]
+    fn winget_upgrade_routes_msstore_packages_and_matches_product_ids() {
+        assert_eq!(
+            classify_winget_upgrade_source("msstore-9wzdncrfhvn5"),
+            WingetUpgradeSource::MicrosoftStore("9WZDNCRFHVN5".to_owned())
+        );
+        assert_eq!(
+            classify_winget_upgrade_source("msstore-xpdm1zw6815mqm"),
+            WingetUpgradeSource::MicrosoftStore("XPDM1ZW6815MQM".to_owned())
+        );
+        assert_eq!(classify_winget_upgrade_source("VideoLAN.VLC"), WingetUpgradeSource::WingetCatalog);
+
+        let store_pkg = InstalledPackage {
+            source: PkgSource::Winget,
+            id: "msstore-9wzdncrfhvn5".to_owned(),
+            name: "Windows Calculator".to_owned(),
+            version: "2021.2400.0.0".to_owned(),
+            app_id: "msstore-9wzdncrfhvn5".to_owned(),
+            executable: String::new(),
+            subsystem: "gui".to_owned(),
+            installer_type: "msix".to_owned(),
+            installed_epoch: 0,
+            checksum_verified: true,
+            commands: Vec::new(),
+            source_url: None,
+        };
+        assert!(matches_winget_upgrade_target(&store_pkg, None));
+        assert!(matches_winget_upgrade_target(&store_pkg, Some("msstore-9wzdncrfhvn5")));
+        assert!(matches_winget_upgrade_target(&store_pkg, Some("9WZDNCRFHVN5")));
+        assert!(matches_winget_upgrade_target(&store_pkg, Some("Windows Calculator")));
+        assert!(!matches_winget_upgrade_target(&store_pkg, Some("VideoLAN.VLC")));
+    }
+
+    #[test]
+    fn atomic_msix_update_preserves_settings_and_rolls_back_on_corrupt_archive() {
+        struct KillOnDrop(std::process::Child);
+        impl Drop for KillOnDrop {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+
+        let td = tempfile::tempdir().expect("tempdir");
+        let pfx = td.path().join("msstore-9testapp00001");
+        let settings_file = pfx.join("pfx/drive_c/users/randy/AppData/Local/TestApp/settings.ini");
+        fs::create_dir_all(settings_file.parent().expect("parent")).expect("mkdir settings");
+        fs::write(&settings_file, "theme=dark\n").expect("write settings");
+
+        let make_msix = |path: &Path, marker: &[u8]| {
+            let src = td.path().join(format!("src-{}", path.file_name().and_then(|n| n.to_str()).unwrap_or("pkg")));
+            let _ = fs::remove_dir_all(&src);
+            fs::create_dir_all(&src).expect("mkdir src");
+            fs::write(
+                src.join("AppxManifest.xml"),
+                "<Package><Properties><DisplayName>TestApp</DisplayName></Properties>\
+                 <Applications><Application Id=\"App\" Executable=\"TestApp.exe\" /></Applications></Package>",
+            )
+            .expect("write manifest");
+            let mut exe = pe_binary(PE_SUBSYSTEM_GUI);
+            exe.extend_from_slice(marker);
+            fs::write(src.join("TestApp.exe"), &exe).expect("write exe");
+            let out = Command::new("/usr/bin/python3")
+                .args([
+                    "-c",
+                    "import pathlib, sys, zipfile\nsrc = pathlib.Path(sys.argv[1])\nwith zipfile.ZipFile(sys.argv[2], 'w') as z:\n    for p in src.iterdir(): z.write(p, p.name)\n",
+                    &src.to_string_lossy(),
+                    &path.to_string_lossy(),
+                ])
+                .output()
+                .expect("zip msix");
+            assert!(out.status.success(), "zip failed: {}", String::from_utf8_lossy(&out.stderr));
+        };
+
+        let v1_msix = td.path().join("app-v1.msix");
+        make_msix(&v1_msix, b"VER_1");
+        let s1 =
+            install_local_msix_into_prefix(&v1_msix, &pfx, "msstore-9testapp00001", "TestApp").expect("v1 install");
+        assert!(fs::read(&s1.executable).expect("read v1").ends_with(b"VER_1"));
+
+        // Corrupt update archive MUST fail AND leave v1 binary + user settings completely intact.
+        let bad_msix = td.path().join("app-corrupt.msix");
+        fs::write(&bad_msix, b"not-a-valid-msix-zip").expect("write bad");
+        assert!(install_local_msix_into_prefix(&bad_msix, &pfx, "msstore-9testapp00001", "TestApp").is_err());
+        assert!(fs::read(&s1.executable).expect("v1 still intact").ends_with(b"VER_1"));
+        assert_eq!(fs::read_to_string(&settings_file).expect("settings intact"), "theme=dark\n");
+
+        // Valid v2 update atomically swaps the binary via RENAME_EXCHANGE AND keeps user settings intact.
+        let v2_msix = td.path().join("app-v2.msix");
+        make_msix(&v2_msix, b"VER_2");
+
+        // While a process is running in the prefix (`WINEPREFIX=<pfx>/pfx`), updating MUST be refused
+        // with a plain message without touching or moving any installed file. Wait for the child to
+        // print "ready" after `execve` so `/proc/<pid>/environ` is populated before probing.
+        let mut live_proc = KillOnDrop(
+            Command::new("/bin/sh")
+                .args(["-c", "echo ready; exec /usr/bin/sleep 30"])
+                .env("WINEPREFIX", pfx.join("pfx"))
+                .stdout(Stdio::piped())
+                .spawn()
+                .expect("spawn dummy prefix process"),
+        );
+        let mut ready = String::new();
+        std::io::BufRead::read_line(
+            &mut std::io::BufReader::new(live_proc.0.stdout.take().expect("piped stdout")),
+            &mut ready,
+        )
+        .expect("wait for execve");
+        assert_eq!(ready.trim(), "ready");
+        let running_err = install_local_msix_into_prefix(&v2_msix, &pfx, "msstore-9testapp00001", "TestApp")
+            .expect_err("running app must refuse update");
+        drop(live_proc);
+        assert_eq!(running_err, "Close TestApp to update it");
+        assert!(fs::read(&s1.executable).expect("v1 untouched while running").ends_with(b"VER_1"));
+
+        let s2 = install_local_msix_into_prefix(&v2_msix, &pfx, "msstore-9testapp00001", "TestApp").expect("v2 update");
+        assert_eq!(s2.executable, s1.executable);
+        assert!(fs::read(&s2.executable).expect("read v2").ends_with(b"VER_2"));
+        assert_eq!(fs::read_to_string(&settings_file).expect("settings preserved"), "theme=dark\n");
     }
 }

@@ -1,3 +1,15 @@
+
+From: Randy Northrup <randy.northrup@gmail.com>
+Date: Thu, 31 Dec 2026 06:22:49 -0800
+Subject: [PATCH] ntdll, server: Create real Unix symlinks for symbolic links
+ and junctions.
+
+Symbolic links and junctions of Windows programs were files and folders named
+with a question mark, which only Wine could follow. They are Unix symlinks now
+when the target resolves to an existing file or folder of the same kind, and
+keep the "user.WINEREPARSE" form otherwise. Relative targets stay relative.
+Deleting a link never touches its target.
+
 diff --git a/dlls/ntdll/tests/file.c b/dlls/ntdll/tests/file.c
 index 9cd9044..4551a0c 100644
 --- a/dlls/ntdll/tests/file.c

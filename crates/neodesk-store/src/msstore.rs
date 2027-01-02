@@ -5,11 +5,12 @@
 //! cached artwork/logos), Microsoft Account sign-in status, and Google Play installed app discovery
 //! for **App Store** and the **Microsoft Store** window (`#121`, `#136`).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use neodesk_compat_core::pkgmgr::{PackageLedger, PkgSource, package_ledger_path};
 use neodesk_compat_core::prefix::{load_manifest, prefix_dir, sanitize_app_id};
 use neodesk_core::paths;
 use serde_json::Value;
@@ -1194,6 +1195,17 @@ pub fn search_live(query: &str) -> Vec<AppEntry> {
 #[must_use]
 pub fn list_installed_msstore() -> Vec<AppEntry> {
     let Ok(dirs) = paths::resolve() else { return Vec::new() };
+    let ledger_versions: HashMap<String, String> =
+        PackageLedger::load(&package_ledger_path(&dirs)).ok().map_or_default(|ledger| {
+            ledger
+                .list(Some(PkgSource::Winget))
+                .into_iter()
+                .filter_map(|p| {
+                    let pid = p.id.to_ascii_lowercase().strip_prefix("msstore-")?.to_ascii_uppercase();
+                    if p.version.trim().is_empty() { None } else { Some((pid, p.version.clone())) }
+                })
+                .collect()
+        });
     let prefixes_dir = dirs.data_home.join("neodesk/compat/windows");
     let Ok(read) = fs::read_dir(prefixes_dir) else { return Vec::new() };
     let mut out = Vec::new();
@@ -1209,12 +1221,13 @@ pub fn list_installed_msstore() -> Vec<AppEntry> {
                 .find(|a| a.product_id.eq_ignore_ascii_case(&pid))
                 .map_or_else(|| "org.neodesk.MicrosoftStore".to_owned(), |a| a.icon.to_owned())
         });
+        let version = ledger_versions.get(&pid).cloned().unwrap_or_else(|| "Installed".to_owned());
         out.push(AppEntry {
             package: pid,
             title: manifest.name,
             summary: "Installed from Microsoft Store".to_owned(),
             repo: "microsoft-store".to_owned(),
-            version: "Installed".to_owned(),
+            version,
             source: PackageSource::MicrosoftStore,
             installed: true,
             system: false,
@@ -1223,6 +1236,80 @@ pub fn list_installed_msstore() -> Vec<AppEntry> {
     }
     out.sort_by_key(|e| e.title.to_lowercase());
     out
+}
+
+/// An available Microsoft Store app update returned by `neodesk-compat --check-msstore-updates --json` (`#504`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoreAppUpdate {
+    /// Canonical uppercase Microsoft Store Product ID (`XP*` or `9*`).
+    pub product_id: String,
+    /// Display name of the app.
+    pub name: String,
+    /// Currently installed version recorded locally.
+    pub installed_version: String,
+    /// Newer available version reported by Microsoft Store.
+    pub available_version: String,
+}
+
+/// Structured result of checking installed Microsoft Store apps for updates (`#504`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StoreUpdateCheckReport {
+    /// RFC 3339 UTC timestamp from `neodesk-compat`.
+    pub checked_at_utc: String,
+    /// Number of installed Microsoft Store apps checked.
+    pub checked_count: usize,
+    /// Apps that have a newer version available.
+    pub updates: Vec<StoreAppUpdate>,
+    /// Per-app non-fatal lookup warnings.
+    pub errors: Vec<String>,
+}
+
+/// Parse the JSON emitted by `neodesk-compat --check-msstore-updates --json`.
+#[must_use]
+pub fn parse_msstore_update_report(val: &Value) -> StoreUpdateCheckReport {
+    let checked_at_utc = val.get("checked_at_utc").and_then(Value::as_str).unwrap_or("").trim().to_owned();
+    let checked_count = usize::try_from(val.get("checked_count").and_then(Value::as_u64).unwrap_or(0)).unwrap_or(0);
+    let mut updates = Vec::new();
+    if let Some(arr) = val.get("updates").and_then(Value::as_array) {
+        for item in arr {
+            let pid = item.get("product_id").and_then(Value::as_str).unwrap_or("").trim().to_ascii_uppercase();
+            if !valid_msstore_id(&pid) {
+                continue;
+            }
+            let name = item.get("name").and_then(Value::as_str).unwrap_or(&pid).trim().to_owned();
+            let installed_version =
+                item.get("installed_version").and_then(Value::as_str).unwrap_or("").trim().to_owned();
+            let available_version =
+                item.get("available_version").and_then(Value::as_str).unwrap_or("").trim().to_owned();
+            if available_version.is_empty() {
+                continue;
+            }
+            updates.push(StoreAppUpdate { product_id: pid, name, installed_version, available_version });
+        }
+    }
+    let errors = val.get("errors").and_then(Value::as_array).map_or_default(|arr| {
+        arr.iter().filter_map(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned).collect()
+    });
+    StoreUpdateCheckReport { checked_at_utc, checked_count, updates, errors }
+}
+
+/// Invoke `neodesk-compat --check-msstore-updates --json` to check every installed Microsoft Store app for updates.
+///
+/// # Errors
+/// Returns a user-facing error if `neodesk-compat` fails to run or returns invalid JSON.
+pub fn check_msstore_updates_cli() -> Result<StoreUpdateCheckReport, String> {
+    let out = Command::new("neodesk-compat")
+        .args(["--check-msstore-updates", "--json"])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|err| format!("could not run update check: {err}"))?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+        return Err(if stderr.is_empty() { "update check did not finish".to_owned() } else { stderr });
+    }
+    let val: Value =
+        serde_json::from_slice(&out.stdout).map_err(|err| format!("could not read update check response: {err}"))?;
+    Ok(parse_msstore_update_report(&val))
 }
 
 /// List all installed Google Play / Android apps from `$XDG_DATA_HOME/applications/neodesk-android-*.desktop`.
@@ -1476,5 +1563,38 @@ mod tests {
                 app.product_id
             );
         }
+    }
+
+    #[test]
+    fn parses_msstore_update_check_json_report() {
+        let payload = json!({
+            "checked_at_utc": "2027-01-02T11:35:00Z",
+            "checked_count": 2,
+            "updates": [
+                {
+                    "product_id": "9wzdncrfhvn5",
+                    "name": "Windows Calculator",
+                    "installed_version": "2021.2400.0.0",
+                    "available_version": "2021.2607.0.0",
+                    "kind": "msix"
+                },
+                {
+                    "product_id": "XPDM1ZW6815MQM",
+                    "name": "VLC",
+                    "installed_version": "3.0.20",
+                    "available_version": "3.0.21",
+                    "kind": "win32"
+                }
+            ],
+            "errors": []
+        });
+        let rep = parse_msstore_update_report(&payload);
+        assert_eq!(rep.checked_count, 2);
+        assert_eq!(rep.checked_at_utc, "2027-01-02T11:35:00Z");
+        assert_eq!(rep.updates.len(), 2);
+        assert_eq!(rep.updates[0].product_id, "9WZDNCRFHVN5");
+        assert_eq!(rep.updates[0].available_version, "2021.2607.0.0");
+        assert_eq!(rep.updates[1].product_id, "XPDM1ZW6815MQM");
+        assert_eq!(rep.updates[1].available_version, "3.0.21");
     }
 }

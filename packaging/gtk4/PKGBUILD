@@ -1,13 +1,15 @@
 # Maintainer: Randy Northrup
-# GTK 4 as Arch builds it, with three fixes that Arch's build lacks:
+# GTK 4 as Arch builds it, with four fixes that Arch's build lacks:
 # - The redrawn area of a text holds everything that is drawn, so tall letters are not cut and leave nothing behind
 #   (#366, `patches/01-text-node-area.patch`).
 # - The glow at the end of a page fades to the end, also when the app is busy meanwhile
 #   (#406, `patches/02-end-of-page-glow.patch`).
 # - The frame around what has the keyboard stays until the mouse is used, instead of three seconds
 #   (#445, `patches/03-focus-frame.patch`).
+# - A window that draws nothing for 30 seconds gives its spare images back, 24 MB at 1920x1080 and 95 MB at 3840x2160
+#   (#523, `patches/04-idle-window-images.patch`; `idle-window.py` measures it on a running desktop).
 #
-# The name is Arch's own, and the release is Arch's with a number of our own after it (1.3: our third build of Arch's
+# The name is Arch's own, and the release is Arch's with a number of our own after it (1.4: our fourth build of Arch's
 # release 1). So an upgrade always prefers a newer build of Arch, and no app ever waits for this one.
 # `neodesk-helper own-builds` installs it where it is newer.
 #
@@ -18,9 +20,9 @@
 # and Fabian Bornschein <fabiscafe@archlinux.org>.
 pkgname=gtk4
 pkgver=4.24.2
-pkgrel=1.3
+pkgrel=1.4
 epoch=1
-pkgdesc="GObject-based multi-platform GUI toolkit (with NeoDesk's fixes for cut letters, the end of pages, and the focus frame)"
+pkgdesc="GObject-based multi-platform GUI toolkit (with NeoDesk's fixes for cut letters, the end of pages, the focus frame, and idle windows)"
 url="https://www.gtk.org/"
 arch=('x86_64')
 license=('LGPL-2.1-or-later')
@@ -100,6 +102,7 @@ prepare() {
 	patch --batch -Np1 -i "${startdir}/patches/01-text-node-area.patch"
 	patch --batch -Np1 -i "${startdir}/patches/02-end-of-page-glow.patch"
 	patch --batch -Np1 -i "${startdir}/patches/03-focus-frame.patch"
+	patch --batch -Np1 -i "${startdir}/patches/04-idle-window-images.patch"
 }
 
 build() {
