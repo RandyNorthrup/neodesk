@@ -2481,11 +2481,11 @@ impl DrmRuntime {
         self.reset_failed_outputs(&resets, state);
     }
 
-    /// The frames that were begun and didn't come about, because there was nothing new to draw or no screen for it.
+    /// After everything was drawn: no screen has a frame on its way but those that wait for one.
     fn forget_undrawn_frames(&self, state: &NeoDeskComp) {
         for active in self.devices.values().flat_map(|gpu| gpu.crtcs.values()) {
-            if !active.waiting_vblank && !state.has_chosen_picture(&active.output) {
-                crate::held_pictures::frame_under_way(&active.output, false);
+            if !active.has_to_wait(state) {
+                state.forget_undrawn_frame(&active.output);
             }
         }
     }

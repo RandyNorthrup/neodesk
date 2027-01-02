@@ -88,8 +88,6 @@ struct Pace {
     taken: Option<u64>,
     /// Those that the graphics card is still busy with, the newest last.
     unfinished: VecDeque<DrmSyncPoint>,
-    /// The one for the next frame, while the graphics card still draws it. It is kept apart from the newest one.
-    chosen: Option<Picture>,
 }
 
 impl Pace {
@@ -187,28 +185,17 @@ impl Picture {
     }
 }
 
-/// The window whose next picture is chosen, although the graphics card still draws it.
+/// The picture of a window for the next frame, while the graphics card still draws it. It is kept apart from the newest.
 #[derive(Debug)]
 pub(crate) struct ChosenPicture {
     surface: WlSurface,
+    picture: Picture,
     /// The screen that shows the window.
     output: Option<Output>,
     /// So long nothing else is drawn there.
     until: Instant,
     /// Wakes the compositor then.
     wake: Option<RegistrationToken>,
-}
-
-/// A newer picture is taken, or the window has none anymore: the chosen one won't be seen.
-fn drop_chosen_picture(states: &SurfaceData) {
-    let mut attributes = states.cached_state.get::<SurfaceAttributes>();
-    let newest = attributes.current();
-    if newest.buffer.is_none() {
-        return; // only something else has changed
-    }
-    if let Some(chosen) = pace_of(states).chosen.take() {
-        chosen.give_way(newest);
-    }
 }
 
 fn pace_of(states: &SurfaceData) -> RefMut<'_, Pace> {
@@ -326,16 +313,17 @@ impl NeoDeskComp {
     /// A commit of `surface` was applied. Whether its picture isn't taken yet, and the rest of the commit with it.
     pub(crate) fn hold_picture(&mut self, surface: &WlSurface) -> bool {
         let Some(picture) = with_states(surface, arrived_picture) else {
-            with_states(surface, drop_chosen_picture);
+            self.drop_chosen_picture(surface);
             return false;
         };
         let finished = is_finished(&picture);
         let screen = self.screen_under_way(surface);
+        let has_chosen = self.chosen_pictures.iter().any(|chosen| chosen.surface == *surface);
         let can_hold = with_states(surface, |states| {
             let mut pace = pace_of(states);
             let can_hold = match &screen {
                 Some((_, frame)) => !finished || pace.can_hold(*frame),
-                None => !finished && pace.chosen.is_some(),
+                None => !finished && has_chosen,
             };
             if !can_hold && finished {
                 pace.taken = screen.as_ref().map(|(_, frame)| *frame);
@@ -351,7 +339,7 @@ impl NeoDeskComp {
         if !finished && self.choose_picture(surface, &picture) {
             return true;
         }
-        with_states(surface, drop_chosen_picture);
+        self.drop_chosen_picture(surface);
         false
     }
 
@@ -380,29 +368,20 @@ impl NeoDeskComp {
             let _ = point.wait(i64::MAX);
             return false;
         }
-        with_states(surface, |states| {
-            let chosen = Picture::take(states);
-            pace_of(states).chosen = Some(chosen);
-        });
+        let picture = with_states(surface, Picture::take);
         let output = self.output_with(surface).cloned();
         if let Some(output) = &output {
             frame_under_way(output, true);
         }
         let until = Instant::now() + self.refresh_with(surface) / QUICK;
         let wake = self.loop_handle.insert_source(Timer::from_deadline(until), |_, &mut (), _| TimeoutAction::Drop);
-        self.chosen_pictures.push(ChosenPicture { surface: surface.clone(), output, until, wake: wake.ok() });
+        self.chosen_pictures.push(ChosenPicture { surface: surface.clone(), picture, output, until, wake: wake.ok() });
         true
     }
 
     /// The graphics card has finished the picture `point` of `surface`.
     fn take_chosen_picture(&mut self, surface: &WlSurface, point: &DrmSyncPoint) {
-        for chosen in self.chosen_pictures.extract_if(.., |chosen| chosen.surface == *surface) {
-            if let Some(wake) = chosen.wake {
-                self.loop_handle.remove(wake);
-            }
-        }
-        let is_it = |chosen: &mut Picture| chosen.sync.acquire_point.as_ref().is_some_and(|own| is_same(own, point));
-        let Some(chosen) = with_states(surface, |states| pace_of(states).chosen.take_if(is_it)) else { return };
+        let Some(chosen) = self.chosen_picture_of(surface, Some(point)) else { return };
         if !surface.alive() {
             return chosen.give_back();
         }
@@ -413,6 +392,28 @@ impl NeoDeskComp {
         });
         self.take_commit(surface);
         with_states(surface, |states| newer.put(states));
+    }
+
+    /// A newer picture of `surface` is taken, or the window has none anymore: the chosen one won't be seen.
+    fn drop_chosen_picture(&mut self, surface: &WlSurface) {
+        let has_newer =
+            with_states(surface, |states| states.cached_state.get::<SurfaceAttributes>().current().buffer.is_some());
+        if let Some(chosen) = has_newer.then(|| self.chosen_picture_of(surface, None)).flatten() {
+            with_states(surface, |states| chosen.give_way(states.cached_state.get::<SurfaceAttributes>().current()));
+        }
+    }
+
+    /// Take the chosen picture of `surface` out, if it is the one that `point` stands for.
+    fn chosen_picture_of(&mut self, surface: &WlSurface, point: Option<&DrmSyncPoint>) -> Option<Picture> {
+        let found = self.chosen_pictures.iter().position(|chosen| {
+            let own = chosen.picture.sync.acquire_point.as_ref();
+            chosen.surface == *surface && point.is_none_or(|point| own.is_some_and(|own| is_same(own, point)))
+        })?;
+        let chosen = self.chosen_pictures.swap_remove(found);
+        if let Some(wake) = chosen.wake {
+            self.loop_handle.remove(wake);
+        }
+        Some(chosen.picture)
     }
 
     /// Whether `output` shows a window whose next picture is about to be finished. It is worth a moment then, because
@@ -426,9 +427,15 @@ impl NeoDeskComp {
         self.chosen_pictures.iter().any(|chosen| now < chosen.until && chosen.output.as_ref() == Some(&shown))
     }
 
-    /// Whether the next frame of `output` was begun with a picture that isn't finished.
-    pub(crate) fn has_chosen_picture(&self, output: &Output) -> bool {
-        self.chosen_pictures.iter().any(|chosen| chosen.output.as_ref() == Some(output))
+    /// The next frame of `output` was begun, and didn't come about: there was nothing new to draw, or no screen for it, or
+    /// the graphics card takes too long. What was held for it can be taken in the next round then, which starts at once.
+    pub(crate) fn forget_undrawn_frame(&self, output: &Output) {
+        if frame_on_its_way(output).is_some() {
+            frame_under_way(output, false);
+            if !self.held_pictures.is_empty() {
+                let _ = self.loop_handle.insert_source(Timer::immediate(), |_, &mut (), _| TimeoutAction::Drop);
+            }
+        }
     }
 
     /// Do `then` when the graphics card has finished the picture `point` of `surface`.
