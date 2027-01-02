@@ -799,6 +799,26 @@ struct DiscoveredCandidate {
     from_explicit: bool,
 }
 
+/// What was in an app's drive before its installation, to tell afterwards what the installation brought.
+struct BeforeInstall {
+    started: SystemTime,
+    exes: BTreeMap<PathBuf, u64>,
+}
+
+impl BeforeInstall {
+    fn look(pfx: &Path) -> Self {
+        Self { started: SystemTime::now(), exes: snapshot_prefix_exes(pfx) }
+    }
+
+    /// The programs that the installation brought: those it made shortcuts for, and all new or changed ones.
+    fn arrived(&self, pfx: &Path) -> Vec<DiscoveredCandidate> {
+        let found = |path, from_shortcut| DiscoveredCandidate { path, from_shortcut, from_explicit: false };
+        let shortcuts = discover_installed_shortcuts(pfx, self.started).into_iter().map(|s| found(s.executable, true));
+        let exes = snapshot_prefix_exes(pfx).into_iter().filter(|(path, size)| self.exes.get(path) != Some(size));
+        shortcuts.chain(exes.map(|(path, _)| found(path, false))).collect()
+    }
+}
+
 fn pick_primary_executable(
     candidates: &[DiscoveredCandidate],
     pkg_id: &str,
@@ -1386,7 +1406,7 @@ fn parse_appx_manifest_display_name(extract_dir: &Path) -> Option<String> {
 
 /// Extract a local `.msix` / `.appx` / `.msixbundle` / `.appxbundle` package cleanly into
 /// `pfx/drive_c/Program Files/<app_id>` and return its primary `(display_name, executable)`
-/// resolved from `AppxManifest.xml` (or first non-helper `.exe`).
+/// resolved from `AppxManifest.xml` (or the program that fits the app best, if the package names none).
 pub(crate) fn install_local_msix_into_prefix(
     source_path: &Path,
     pfx: &Path,
@@ -1417,7 +1437,9 @@ pub(crate) fn install_local_msix_into_prefix(
         .or_else(|| {
             let mut exes = BTreeMap::new();
             walk_exes(&target_dir, 0, 5, &mut exes);
-            exes.into_keys().next()
+            let found = |path| DiscoveredCandidate { path, from_shortcut: false, from_explicit: false };
+            let found: Vec<_> = exes.into_keys().map(found).collect();
+            pick_primary_executable(&found, app_id, fallback_name, &[])
         })
         .ok_or_else(|| format!("package {} contained no runnable Windows executable", source_path.display()))?;
     let name = parse_appx_manifest_display_name(&target_dir).unwrap_or_else(|| fallback_name.to_owned());
@@ -1425,13 +1447,17 @@ pub(crate) fn install_local_msix_into_prefix(
     Ok(neodesk_compat_core::prefix::DiscoveredShortcut { name, executable, args: Vec::new(), working_dir })
 }
 
+/// The program that an unpacked `MSIX` package names as its app.
 fn find_appx_manifest_executable(extract_dir: &Path) -> Option<PathBuf> {
     let manifest_path = find_relative_file_ci(extract_dir, "AppxManifest.xml")?;
     let xml = fs::read_to_string(&manifest_path).ok()?;
-    let pos = xml.find("Executable=\"")?;
-    let rest = &xml[pos + "Executable=\"".len()..];
-    let end = rest.find('"')?;
-    find_relative_file_ci(extract_dir, &rest[..end])
+    let app = xml.match_indices("<Application").map(|(at, tag)| &xml[at + tag.len()..]);
+    let app = app.into_iter().find(|rest| rest.starts_with(char::is_whitespace))?;
+    let (_, value) = app[..app.find('>')?].split_once("Executable")?;
+    let value = value.trim_start().strip_prefix('=')?.trim_start();
+    let quote = value.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+    let (name, _) = value[1..].split_once(quote)?;
+    find_relative_file_ci(extract_dir, name)
 }
 
 /// Install a `winget` package end-to-end into an isolated NeoDesk OS Windows prefix.
@@ -1520,7 +1546,8 @@ pub(crate) fn install_winget_payload(
     override_args: Option<&str>,
     checksum_verified: bool,
 ) -> Result<InstalledPackage, String> {
-    let before = snapshot_prefix_exes(pfx);
+    let before = BeforeInstall::look(pfx);
+    let mut named_by_package: Option<PathBuf> = None;
     let mut explicit_candidates: Vec<DiscoveredCandidate> = Vec::new();
     let mut explicit_bins: Vec<(String, PathBuf)> = Vec::new();
 
@@ -1621,6 +1648,7 @@ pub(crate) fn install_winget_payload(
         }
         WingetInstallerType::Msix => {
             let shortcut = install_local_msix_into_prefix(dl_path, pfx, pkg_id, display_name)?;
+            named_by_package = Some(shortcut.executable.clone());
             explicit_candidates.push(DiscoveredCandidate {
                 path: shortcut.executable,
                 from_shortcut: false,
@@ -1642,7 +1670,7 @@ pub(crate) fn install_winget_payload(
                     run_silent_installer_in_prefix(pfx, env, dl_path, &resolved.installer_type, &switches, &[])?;
 
                 let after_check = snapshot_prefix_exes(pfx);
-                let installed_any = after_check.keys().any(|p| !before.contains_key(p));
+                let installed_any = after_check.keys().any(|p| !before.exes.contains_key(p));
                 if !installed_any {
                     // Fallback 1: self-extracting archive (7-Zip / WinRAR / NSIS / electron-builder) via `7z x`.
                     if extract_archive_into(dl_path, &target_dir).is_ok() {
@@ -1671,19 +1699,11 @@ pub(crate) fn install_winget_payload(
         }
     }
 
-    // Merge shortcuts + pre/post diff + explicit candidates.
     let mut candidates = explicit_candidates;
-    for sc in discover_installed_shortcuts(pfx) {
-        candidates.push(DiscoveredCandidate { path: sc.executable, from_shortcut: true, from_explicit: false });
-    }
-    let after = snapshot_prefix_exes(pfx);
-    for (path, size) in &after {
-        if before.get(path) != Some(size) {
-            candidates.push(DiscoveredCandidate { path: path.clone(), from_shortcut: false, from_explicit: false });
-        }
-    }
+    candidates.extend(before.arrived(pfx));
 
-    let primary_exe = pick_primary_executable(&candidates, pkg_id, display_name, &resolved.commands)
+    let primary_exe = named_by_package
+        .or_else(|| pick_primary_executable(&candidates, pkg_id, display_name, &resolved.commands))
         .ok_or_else(|| format!("installer for {pkg_id} completed but no Windows executable was found"))?;
 
     for cmd in &resolved.commands {
@@ -2222,7 +2242,7 @@ pub fn install_choco_package(
     let work = TempWorkDir(pkgmgr_temp_dir(dirs, &app_id)?);
 
     let (pfx, app_manifest, env) = prepare_isolated_pkg_prefix(dirs, &app_id, clean_id, &[])?;
-    let before = snapshot_prefix_exes(&pfx);
+    let before = BeforeInstall::look(&pfx);
     let mut visited = HashSet::new();
     let mut state = ChocoExecState::default();
 
@@ -2246,19 +2266,7 @@ pub fn install_choco_package(
         }
     };
 
-    for sc in discover_installed_shortcuts(&pfx) {
-        state.candidates.push(DiscoveredCandidate { path: sc.executable, from_shortcut: true, from_explicit: false });
-    }
-    let after = snapshot_prefix_exes(&pfx);
-    for (path, size) in &after {
-        if before.get(path) != Some(size) {
-            state.candidates.push(DiscoveredCandidate {
-                path: path.clone(),
-                from_shortcut: false,
-                from_explicit: false,
-            });
-        }
-    }
+    state.candidates.extend(before.arrived(&pfx));
 
     let cmd_names: Vec<String> = state.explicit_bins.iter().map(|(c, _)| c.clone()).collect();
     let display_name = if info.title.is_empty() { info.id.clone() } else { info.title.clone() };
@@ -3124,6 +3132,177 @@ mod work_folder_tests {
         remove_abandoned_work(scratch.path());
         assert!(!abandoned.exists() && mine.exists());
         paths::remove_tree(&mine).expect("delete");
+    }
+}
+
+/// Another app's shortcut lies on the real desktop, which every app's drive shows as its own.
+#[cfg(test)]
+mod old_shortcut_tests {
+    use neodesk_compat_core::pkgmgr::WingetSwitches;
+
+    use super::*;
+
+    const GUI: u8 = 2;
+
+    struct Pc {
+        folder: tempfile::TempDir,
+        dirs: XdgDirs,
+        pfx: PathBuf,
+    }
+
+    impl Pc {
+        fn with_an_old_shortcut() -> Self {
+            let folder = tempfile::tempdir().expect("folder");
+            let at = |name: &str| folder.path().join(name);
+            let dirs = XdgDirs {
+                home: at("home"),
+                config_home: at("config"),
+                data_home: at("data"),
+                state_home: at("state"),
+                cache_home: at("cache"),
+                runtime_dir: Some(at("run")),
+            };
+            let pfx = prefix_dir(&dirs, "calculator");
+            let desktop = at("home/Desktop");
+            fs::create_dir_all(&desktop).expect("desktop");
+            fs::create_dir_all(pfx.join("pfx/drive_c/Program Files")).expect("drive");
+            sync_user_folder_links(&pfx, &dirs.home);
+            fs::write(desktop.join("other.exe"), program()).expect("other app");
+            let user = std::env::var("USER").unwrap_or_else(|_| "user".to_owned());
+            let link = shortcut_to(&format!("C:\\users\\{user}\\Desktop\\other.exe"));
+            fs::write(desktop.join("Other.lnk"), link).expect("shortcut");
+            std::thread::sleep(Duration::from_millis(20)); // file times are a little less precise than the clock
+            Self { folder, dirs, pfx }
+        }
+
+        /// Install an archive with these files, and return the program that the app starts.
+        fn install(&self, kind: WingetInstallerType, archive: &str, files: &[(&str, &[u8])]) -> String {
+            let content = self.folder.path().join("content");
+            for (name, bytes) in files {
+                let file = content.join(name);
+                fs::create_dir_all(file.parent().expect("parent")).expect("folder");
+                fs::write(file, bytes).expect("file");
+            }
+            let archive = self.folder.path().join(archive);
+            let packed = Command::new("/usr/bin/bsdtar")
+                .args(["--format", "zip", "-cf"])
+                .arg(&archive)
+                .arg("-C")
+                .arg(&content)
+                .arg(".")
+                .status()
+                .expect("bsdtar");
+            assert!(packed.success());
+            let resolved = ResolvedWingetInstaller {
+                architecture: "x64".to_owned(),
+                installer_type: kind,
+                nested_installer_type: None,
+                installer_url: String::new(),
+                installer_sha256: String::new(),
+                scope: None,
+                switches: WingetSwitches::default(),
+                nested_files: Vec::new(),
+                commands: Vec::new(),
+            };
+            let installed = install_winget_payload(
+                &self.dirs,
+                "Vendor.Product",
+                "Some Product",
+                "1.0",
+                &resolved,
+                &archive,
+                self.folder.path(),
+                &self.pfx,
+                AppManifest { app_id: "calculator".to_owned(), ..AppManifest::default() },
+                &HashMap::new(),
+                None,
+                true,
+            )
+            .expect("install");
+            let drive = self.pfx.join("pfx/drive_c");
+            Path::new(&installed.executable).strip_prefix(&drive).expect("on its drive").display().to_string()
+        }
+    }
+
+    /// The header of a 64-bit program with windows.
+    fn program() -> Vec<u8> {
+        let mut file = vec![0_u8; 0x600];
+        for (at, bytes) in [
+            (0, b"MZ".as_slice()),
+            (0x3c, &[0x80]),
+            (0x80, b"PE"),
+            (0x84, &0x8664_u16.to_le_bytes()),
+            (0x94, &240_u16.to_le_bytes()),
+            (0x98, &0x20b_u16.to_le_bytes()),
+            (0x98 + 68, &[GUI]),
+            (0x98 + 108, &[16]),
+        ] {
+            file[at..at + bytes.len()].copy_from_slice(bytes);
+        }
+        file
+    }
+
+    fn shortcut_to(target: &str) -> Vec<u8> {
+        let size = u32::try_from(28 + target.len() + 2).expect("size");
+        let mut link = vec![0_u8; 76];
+        link[0] = 0x4c;
+        link[4..20].copy_from_slice(&[1, 20, 2, 0, 0, 0, 0, 0, 0xc0, 0, 0, 0, 0, 0, 0, 0x46]);
+        link[20] = 2; // only the part with the path of the program
+        for number in [size, 28, 1, 0, 28, 0, size - 1] {
+            link.extend_from_slice(&number.to_le_bytes());
+        }
+        link.extend_from_slice(target.as_bytes());
+        link.extend_from_slice(&[0, 0]);
+        link
+    }
+
+    #[test]
+    fn an_app_from_an_archive_starts_its_own_program() {
+        let pc = Pc::with_an_old_shortcut();
+        let started = pc.install(WingetInstallerType::Zip, "app.zip", &[("bin/thing.exe", &program())]);
+        assert_eq!(started, "Program Files/vendor-product/bin/thing.exe");
+    }
+
+    #[test]
+    fn a_store_app_starts_the_program_that_its_package_names() {
+        for named in [r#"Executable="App\Calc.exe""#, r"Executable = 'App\Calc.exe'"] {
+            let pc = Pc::with_an_old_shortcut();
+            let manifest =
+                format!(r#"<Package><Applications><Application Id="App" {named}/></Applications></Package>"#);
+            let files: [(&str, &[u8]); 3] =
+                [("AppxManifest.xml", manifest.as_bytes()), ("App/Calc.exe", &program()), ("Product.exe", &program())];
+            let started = pc.install(WingetInstallerType::Msix, "app.msix", &files);
+            assert_eq!(started, "Program Files/vendor-product/App/Calc.exe", "{named}");
+        }
+    }
+
+    #[test]
+    fn a_package_that_names_no_program_starts_the_one_that_fits_its_name() {
+        let pc = Pc::with_an_old_shortcut();
+        let files: [(&str, &[u8]); 2] = [("AHelper.exe", &program()), ("Product.exe", &program())];
+        let started = pc.install(WingetInstallerType::Msix, "app.msix", &files);
+        assert_eq!(started, "Program Files/vendor-product/Product.exe");
+    }
+
+    #[test]
+    fn an_app_with_a_setup_starts_its_own_program() {
+        let pc = Pc::with_an_old_shortcut();
+        let before = BeforeInstall::look(&pc.pfx);
+        // What a setup does: programs on its drive, and a shortcut on the desktop to one of them.
+        let folder = pc.pfx.join("pfx/drive_c/Program Files/Thing");
+        fs::create_dir_all(&folder).expect("folder");
+        for name in ["main.exe", "tool.exe"] {
+            fs::write(folder.join(name), program()).expect("program");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+        let link = shortcut_to("C:\\Program Files\\Thing\\main.exe");
+        fs::write(pc.dirs.home.join("Desktop/Thing.lnk"), link).expect("shortcut");
+        let found = before.arrived(&pc.pfx);
+        assert!(found.iter().all(|c| !c.path.ends_with("other.exe")), "{found:?}");
+        assert_eq!(
+            pick_primary_executable(&found, "Vendor.Product", "Some Product", &[]),
+            Some(folder.join("main.exe"))
+        );
     }
 }
 
