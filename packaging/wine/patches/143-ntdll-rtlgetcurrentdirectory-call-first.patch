@@ -1,0 +1,62 @@
+From: Randy Northrup <randy.northrup@gmail.com>
+Date: Sat, 2 Jan 2027 03:00:00 -0800
+Subject: [PATCH] ntdll: Call internal helper first in RtlGetCurrentDirectory_U.
+
+Cygwin and MSYS2 (msys-2.0.dll / cygwin1.dll, used by Git for Windows bash.exe,
+dash.exe, sh.exe, and post-install.bat) run find_fast_cwd_pointer() during DLL
+initialization, scanning the first 80 bytes of ntdll!RtlGetCurrentDirectory_U
+with memchr(..., 0xe8, 80) and unconditionally dereferencing the signed 32-bit
+displacement after the first 0xe8 byte.
+
+When TRACE() is emitted before the first real CALL instruction in
+RtlGetCurrentDirectory_U, a RIP-relative LEA into .rdata (such as
+"4c 8d 05 61 e8 03 00") can contain an incidental 0xe8 byte inside its
+displacement. MSYS2 decodes the following four bytes as a relative branch
+offset into unmapped memory (~1.8 GiB below ntdll.dll), causing an
+EXCEPTION_ACCESS_VIOLATION loop inside Cygwin's startup SEH handler that spins
+at 100% CPU for minutes.
+
+Move the body into a DECLSPEC_NOINLINE helper get_current_directory_u() and
+call it before TRACE() in RtlGetCurrentDirectory_U so the first 0xe8 byte on
+both x86_64 and i386 is always a real near CALL into mapped ntdll .text,
+regardless of .rdata section offsets.
+
+Tested with packaging/wine/tests/cygwin-fast-cwd-scan.c and Git-2.56.1.2-64-bit.exe.
+
+Signed-off-by: Randy Northrup <randy.northrup@gmail.com>
+---
+ dlls/ntdll/path.c | 13 +++++++++----
+ 1 file changed, 9 insertions(+), 4 deletions(-)
+
+diff --git a/dlls/ntdll/path.c b/dlls/ntdll/path.c
+--- a/dlls/ntdll/path.c
++++ b/dlls/ntdll/path.c
+@@ -943,13 +943,11 @@
+  *		RtlGetCurrentDirectory_U (NTDLL.@)
+  *
+  */
+-ULONG WINAPI RtlGetCurrentDirectory_U(ULONG buflen, LPWSTR buf)
++static ULONG DECLSPEC_NOINLINE get_current_directory_u(ULONG buflen, LPWSTR buf)
+ {
+     UNICODE_STRING*     us;
+     ULONG               len;
+ 
+-    TRACE("(%lu %p)\n", buflen, buf);
+-
+     RtlAcquirePebLock();
+ 
+     if (NtCurrentTeb()->Tib.SubSystemTib)  /* FIXME: hack */
+@@ -976,6 +974,13 @@
+     return len * sizeof(WCHAR);
+ }
+ 
++ULONG WINAPI RtlGetCurrentDirectory_U(ULONG buflen, LPWSTR buf)
++{
++    ULONG ret = get_current_directory_u(buflen, buf);
++    TRACE("(%lu %p) -> %lu\n", buflen, buf, ret);
++    return ret;
++}
++
+ /******************************************************************
+  *		RtlSetCurrentDirectory_U (NTDLL.@)
+  *

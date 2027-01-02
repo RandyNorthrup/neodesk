@@ -1895,13 +1895,41 @@ pub fn sync_installed_app_palettes(dirs: &XdgDirs, theme: &theme_model::Theme) -
     updated
 }
 
+/// The folder of an app that is being removed starts with this, in place of its name.
+const REMOVED_MARK: &str = ".removed-";
+
+/// For as long as the returned file lives, nobody else writes into an app's folder or removes it.
+///
+/// # Errors
+/// If the folder isn't there.
+pub fn lock_app(prefix_path: &Path) -> std::io::Result<fs::File> {
+    let folder = fs::File::open(prefix_path)?;
+    folder.lock()?;
+    Ok(folder)
+}
+
 /// Atomically uninstall an isolated Windows app: deletes its tracked `.desktop` files, extracted
 /// icons, and entire isolated prefix folder with zero leftover clutter.
 ///
 /// # Errors
 /// Returns an `io::Error` if removing the prefix directory fails.
 pub fn uninstall_app(prefix_path: &Path) -> std::io::Result<()> {
-    if let Ok(manifest) = load_manifest(prefix_path) {
+    let lock = lock_app(prefix_path)?;
+    let manifest = load_manifest(prefix_path).ok();
+    let name = prefix_path.file_name().unwrap_or_default().to_string_lossy();
+    let removed = prefix_path.with_file_name(format!("{REMOVED_MARK}{name}-{}", std::process::id()));
+    // What still writes to the app's folder by its name doesn't keep it from being empty at the end.
+    fs::rename(prefix_path, &removed)?;
+    let _ = fs::remove_file(removed.join("manifest.toml")); // so that it isn't an app any more in any list
+    if let Err(err) = paths::remove_tree(&removed) {
+        fs::rename(&removed, prefix_path)?;
+        if let Some(manifest) = &manifest {
+            save_manifest(prefix_path, manifest)?;
+        }
+        return Err(err);
+    }
+    drop(lock);
+    if let Some(manifest) = manifest {
         if let Some(desktop) = manifest.desktop_entry {
             let _ = fs::remove_file(desktop);
         }
@@ -1915,7 +1943,19 @@ pub fn uninstall_app(prefix_path: &Path) -> std::io::Result<()> {
             let _ = fs::remove_file(extra_icon);
         }
     }
-    paths::remove_tree(prefix_path)
+    finish_removals(prefix_path.parent().unwrap_or(prefix_path));
+    Ok(())
+}
+
+/// Delete what is left of apps whose removal was cut off, by a power failure for example.
+fn finish_removals(apps: &Path) {
+    for entry in fs::read_dir(apps).into_iter().flatten().flatten() {
+        let is_removed = entry.file_name().to_string_lossy().starts_with(REMOVED_MARK);
+        // Whoever is still at it holds the lock.
+        if is_removed && fs::File::open(entry.path()).is_ok_and(|folder| folder.try_lock().is_ok()) {
+            let _ = paths::remove_tree(&entry.path());
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1978,6 +2018,27 @@ mod tests {
         assert!(overrides.contains("ole32=builtin"), "expected ole32=builtin in {overrides}");
         assert!(overrides.contains("d3d9=native,builtin"), "expected d3d9=native,builtin in {overrides}");
         assert!(overrides.contains("dxgi=native,builtin"), "expected dxgi=native,builtin in {overrides}");
+    }
+
+    #[test]
+    fn an_app_is_removed_as_a_whole_also_while_something_writes_to_it() {
+        let apps = tempfile::tempdir().expect("folder");
+        let app = apps.path().join("demo");
+        save_manifest(&app, &sample_manifest("demo", "Demo", "demo.exe", WindowsEngine::Wine11)).expect("save");
+        let cut_off = apps.path().join(".removed-other-1");
+        fs::create_dir_all(cut_off.join("pfx/drive_c")).expect("folder");
+
+        let writer = lock_app(&app).expect("lock");
+        std::thread::scope(|scope| {
+            let removal = scope.spawn(|| uninstall_app(&app));
+            std::thread::sleep(Duration::from_millis(200));
+            assert!(!removal.is_finished() && load_manifest(&app).is_ok(), "it has to wait for who writes");
+            fs::write(app.join(".file-types"), "late").expect("write");
+            drop(writer);
+            removal.join().expect("thread").expect("removed");
+        });
+        assert_eq!(fs::read_dir(apps.path()).expect("list").count(), 0, "nothing is left, also of earlier removals");
+        assert!(uninstall_app(&app).is_err(), "there is no such app any more");
     }
 
     #[test]

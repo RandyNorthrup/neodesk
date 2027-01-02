@@ -5073,6 +5073,134 @@ DRILLS = [
         ),
         r"paid_product_shows_buy_on_microsoft_website_and_ownership_note",
     ),
+    Drill(
+        "compat-installer-rejects-failed-msiexec-exit-code",
+        "failed msiexec / installer exit codes (such as 1603 -> POSIX 67) are rejected instead of swallowed (#539)",
+        "crates/neodesk-compat/src/pkgmgr.rs",
+        "fn is_valid_installer_exit_code(exit_code: i32, accepted: &[i32]) -> bool {\n"
+        "    let valid = if accepted.is_empty() { &[0, 3010, 1641][..] } else { accepted };",
+        "fn is_valid_installer_exit_code(exit_code: i32, accepted: &[i32]) -> bool {\n"
+        "    let _ = (exit_code, accepted);\n"
+        "    if true {\n"
+        "        return true;\n"
+        "    }\n"
+        "    let valid = if accepted.is_empty() { &[0, 3010, 1641][..] } else { accepted };",
+        (
+            CARGO,
+            "test",
+            "-p",
+            "neodesk-compat",
+            "--locked",
+            "--lib",
+            "pkgmgr::primary_launcher_selection_tests::valid_installer_exit_code_handles_wine_8bit_truncation_and_rejects_msi_failure",
+        ),
+        r"valid_installer_exit_code_handles_wine_8bit_truncation_and_rejects_msi_failure",
+    ),
+    Drill(
+        "compat-nodejs-sibling-cmd-shims-and-failed-upgrade-keeps-existing",
+        "failed upgrades never uninstall existing apps and console packages keep sibling .cmd shims (#539)",
+        "crates/neodesk-compat/src/pkgmgr.rs",
+        "fn cleanup_failed_install_if_new(dirs: &XdgDirs, app_id: &str, existed_before: bool) {\n"
+        "    if !existed_before {",
+        "fn cleanup_failed_install_if_new(dirs: &XdgDirs, app_id: &str, existed_before: bool) {\n"
+        "    let _ = existed_before;\n"
+        "    if true {",
+        (
+            CARGO,
+            "test",
+            "-p",
+            "neodesk-compat",
+            "--locked",
+            "--lib",
+            "pkgmgr::primary_launcher_selection_tests::failed_install_preserves_previously_installed_package_and_cleans_up_fresh_install",
+        ),
+        r"failed_install_preserves_previously_installed_package_and_cleans_up_fresh_install",
+    ),
+    Drill(
+        "compat-uninstall-waits-for-who-writes",
+        "an app is not removed while something writes into its folder (#545)",
+        "crates/neodesk-compat-core/src/prefix.rs",
+        ("    folder.lock()?;\n"),
+        "",
+        (
+            CARGO,
+            "test",
+            "-p",
+            "neodesk-compat-core",
+            "--locked",
+            "--lib",
+            "prefix::tests::an_app_is_removed_as_a_whole_also_while_something_writes_to_it",
+        ),
+        r"an_app_is_removed_as_a_whole_also_while_something_writes_to_it",
+    ),
+    Drill(
+        "compat-removed-app-gets-no-types",
+        "the types of an app that is just removed are not written (#545)",
+        "crates/neodesk-compat/src/open_files.rs",
+        "    let _lock = lock_app(&prefix).map_err(unknown)?;",
+        "",
+        (
+            CARGO,
+            "test",
+            "-p",
+            "neodesk-compat",
+            "--locked",
+            "--lib",
+            "open_files::tests::an_app_that_is_just_removed_gets_no_types",
+        ),
+        r"an_app_that_is_just_removed_gets_no_types",
+    ),
+    Drill(
+        "compat-installer-has-time-while-it-works",
+        "an installer is only stopped when it does nothing, however long it takes (#539)",
+        "crates/neodesk-compat/src/pkgmgr.rs",
+        ("            if has_worked(&work, &now) {\n"),
+        ("            if work.is_empty() && has_worked(&work, &now) {\n"),
+        (
+            CARGO,
+            "test",
+            "-p",
+            "neodesk-compat",
+            "--locked",
+            "--lib",
+            "pkgmgr::primary_launcher_selection_tests::an_installer_may_take_as_long_as_it_works",
+        ),
+        r"an_installer_may_take_as_long_as_it_works",
+    ),
+    Drill(
+        "compat-choco-needed-version",
+        "a package that another one needs is installed in the version that is asked for (#539)",
+        "crates/neodesk-compat/src/pkgmgr.rs",
+        ".filter(|lowest| !lowest.is_empty() && !is_open)",
+        ".filter(|lowest| !lowest.is_empty() && is_open)",
+        (
+            CARGO,
+            "test",
+            "-p",
+            "neodesk-compat",
+            "--locked",
+            "--lib",
+            "pkgmgr::primary_launcher_selection_tests::a_needed_package_gets_the_version_that_is_asked_for",
+        ),
+        r"a_needed_package_gets_the_version_that_is_asked_for",
+    ),
+    Drill(
+        "compat-choco-scripts-see-windows",
+        "install scripts of Chocolatey packages find the registry, files and folders as on Windows (#539)",
+        "data/os/powershell/neodesk-choco-helpers.psm1",
+        ("        @('System.Environment', [NeoDesk.Windows.Environment]),\n"),
+        "",
+        (
+            CARGO,
+            "test",
+            "-p",
+            "neodesk-compat",
+            "--locked",
+            "--lib",
+            "pkgmgr::primary_launcher_selection_tests::scripts_of_chocolatey_packages_find_what_they_find_on_windows",
+        ),
+        r"scripts_of_chocolatey_packages_find_what_they_find_on_windows",
+    ),
 ]
 
 

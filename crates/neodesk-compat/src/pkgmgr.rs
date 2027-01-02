@@ -16,7 +16,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use neodesk_compat_core::pe::{self, Architecture, BinaryKind, InstallerFramework, Subsystem};
 use neodesk_compat_core::pkgmgr::{
-    CHOCO_API_BASE_URL, ChocoPackageInfo, ChocoPlan, InstalledPackage, PackageLedger, PkgSource,
+    CHOCO_API_BASE_URL, ChocoDependency, ChocoPackageInfo, ChocoPlan, InstalledPackage, PackageLedger, PkgSource,
     ResolvedWingetInstaller, WINGET_SOURCE_MSIX_URL, WingetInstallerType, choco_dep_to_runtime_verb, compat_bin_dir,
     default_silent_switches, is_ignorable_choco_dep, package_app_id, package_ledger_path, parse_choco_atom_feed,
     parse_nuspec, parse_winget_locale, parse_winget_manifest, select_best_winget_installer, split_windows_args,
@@ -24,7 +24,7 @@ use neodesk_compat_core::pkgmgr::{
 };
 use neodesk_compat_core::prefix::{
     AppManifest, DiscoveredShortcut, GraphicsDriver, WindowsEngine, discover_shortcut_entries,
-    ensure_isolated_library_link, is_secondary_shortcut_name, prefix_dir, render_desktop_entry,
+    ensure_isolated_library_link, is_secondary_shortcut_name, load_manifest, prefix_dir, render_desktop_entry,
     render_registry_patch_with_dpi, sanitize_app_id, save_manifest, sync_user_folder_links, write_registry_patch,
 };
 use neodesk_core::paths::{self, XdgDirs};
@@ -42,8 +42,16 @@ pub const WINGET_VERSION: &str = "v1.10.340-neodesk";
 pub const CHOCO_VERSION: &str = "2.4.1-neodesk";
 
 const WINGET_INDEX_TTL_SECS: u64 = 24 * 60 * 60;
-const INSTALLER_TIMEOUT: Duration = Duration::from_secs(150);
-const PWSH_TIMEOUT: Duration = Duration::from_secs(180);
+/// The longest that an installation may take, as with Chocolatey.
+const INSTALLER_TIMEOUT: Duration = Duration::from_mins(45);
+/// An installer that neither computes nor reads or writes for so long waits for an answer that nobody can give.
+const INSTALLER_IDLE: Duration = Duration::from_secs(150);
+const ACTIVITY_INTERVAL: Duration = Duration::from_secs(5);
+/// Less than this in an [`ACTIVITY_INTERVAL`] is a window that only shows itself: clock ticks (1/100 s), and bytes.
+const WORKING_TICKS: u64 = 5;
+const WORKING_BYTES: u64 = 64 * 1024;
+/// How a package's script ends when all is well, as with Chocolatey: 1605 and 1614 say that the app wasn't there.
+const CHOCO_SCRIPT_CODES: [i32; 5] = [0, 1605, 1614, 1641, 3010];
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
 const SYSTEM_CHOCO_HELPERS: &str = "/usr/share/neodesk/os/neodesk-choco-helpers.psm1";
 
@@ -1159,19 +1167,135 @@ fn append_console_cli_bins(
     }
 }
 
-fn wait_child_with_timeout(child: &mut std::process::Child, timeout: Duration) -> Result<i32, String> {
-    let deadline = Instant::now() + timeout;
+fn append_sibling_cmd_bins(primary_exe: &Path, explicit_bins: &mut Vec<(String, PathBuf)>) {
+    if !pe::inspect_path(primary_exe).is_ok_and(|info| info.subsystem == Subsystem::Console) {
+        return;
+    }
+    let Some(dir) = primary_exe.parent() else {
+        return;
+    };
+    let primary_stem = primary_exe.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut cmd_files: Vec<PathBuf> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_file() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("cmd")))
+        .collect();
+    cmd_files.sort();
+    for path in cmd_files {
+        if is_ignored_by_choco(&path) {
+            continue;
+        }
+        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        let low = stem.to_ascii_lowercase();
+        if low.is_empty()
+            || stem.eq_ignore_ascii_case(primary_stem)
+            || low.contains("uninstall")
+            || low.contains("unins")
+            || low.contains("install")
+            || low.contains("setup")
+            || low.contains("update")
+            || low.contains("repair")
+            || low.ends_with("vars")
+        {
+            continue;
+        }
+        if !explicit_bins.iter().any(|(c, _)| c.eq_ignore_ascii_case(stem)) {
+            explicit_bins.push((stem.to_owned(), path));
+        }
+    }
+}
+
+fn is_valid_installer_exit_code(exit_code: i32, accepted: &[i32]) -> bool {
+    let valid = if accepted.is_empty() { &[0, 3010, 1641][..] } else { accepted };
+    valid.iter().any(|&code| {
+        exit_code == code
+            // Wine truncates 32-bit Win32 exit codes to 8-bit POSIX wait status (e.g. 3010 -> 194,
+            // 1641 -> 105). Never treat 0 as matching a non-zero multiple of 256.
+            || (code > 0 && exit_code > 0 && (code & 0xFF) == exit_code)
+    })
+}
+
+fn cleanup_failed_install_if_new(dirs: &XdgDirs, app_id: &str, existed_before: bool) {
+    if !existed_before {
+        let _ = uninstall_installed_app(dirs, app_id);
+    }
+}
+
+/// What the programs of an installation have done so far: for each process its clock ticks and the bytes it moved.
+fn work_in_prefix(wine_pfx: &Path) -> BTreeMap<u32, (u64, u64)> {
+    let prefix = wine_pfx.to_string_lossy();
+    let is_part = |pid: u32| {
+        fs::read(format!("/proc/{pid}/environ")).is_ok_and(|env| {
+            String::from_utf8_lossy(&env).split('\0').any(|variable| {
+                variable.strip_prefix("NEODESK_").unwrap_or(variable).strip_prefix("WINEPREFIX=")
+                    == Some(prefix.as_ref())
+            })
+        })
+    };
+    let work_of = |pid: u32| {
+        let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        let after_name = stat.rsplit_once(") ")?.1;
+        let ticks = after_name.split(' ').skip(11).take(2).filter_map(|field| field.parse::<u64>().ok()).sum();
+        let io = fs::read_to_string(format!("/proc/{pid}/io")).unwrap_or_default();
+        let bytes = io.lines().take(2).filter_map(|line| line.split_once(": ")?.1.parse::<u64>().ok()).sum();
+        Some((pid, (ticks, bytes)))
+    };
+    let processes = fs::read_dir("/proc").into_iter().flatten().flatten();
+    let pids = processes.filter_map(|entry| entry.file_name().to_str()?.parse::<u32>().ok());
+    pids.filter(|pid| is_part(*pid)).filter_map(work_of).collect()
+}
+
+fn has_worked(before: &BTreeMap<u32, (u64, u64)>, now: &BTreeMap<u32, (u64, u64)>) -> bool {
+    if before.len() != now.len() || before.keys().ne(now.keys()) {
+        return true;
+    }
+    let (ticks, bytes) = before.values().zip(now.values()).fold((0, 0), |(ticks, bytes), (before, now)| {
+        (ticks + now.0.saturating_sub(before.0), bytes + now.1.saturating_sub(before.1))
+    });
+    ticks >= WORKING_TICKS || bytes >= WORKING_BYTES
+}
+
+/// Wait for an installation in the Wine prefix `wine_pfx`, as long as it works.
+///
+/// A limit in time alone is either too short for a large app on a slow PC, or lets one wait for an installer that shows
+/// a question where nobody can see it.
+fn wait_while_it_works(
+    child: &mut std::process::Child,
+    wine_pfx: &Path,
+    idle: Duration,
+    interval: Duration,
+) -> Result<i32, String> {
+    let started = Instant::now();
+    let (mut looked, mut worked) = (started, started);
+    let mut work = BTreeMap::new();
     loop {
         match child.try_wait() {
             Ok(Some(status)) => return Ok(status.code().unwrap_or(-1)),
-            Ok(None) if Instant::now() >= deadline => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(format!("process timed out after {}s", timeout.as_secs()));
-            }
             Ok(None) => std::thread::sleep(POLL_INTERVAL),
             Err(err) => return Err(format!("wait error: {err}")),
         }
+        if looked.elapsed() >= interval {
+            let now = work_in_prefix(wine_pfx);
+            if has_worked(&work, &now) {
+                worked = Instant::now();
+            }
+            (looked, work) = (Instant::now(), now);
+        }
+        let problem = if worked.elapsed() >= idle {
+            format!("it did nothing for {} seconds, it probably waits for an answer", idle.as_secs())
+        } else if started.elapsed() >= INSTALLER_TIMEOUT {
+            format!("it took longer than {} minutes", INSTALLER_TIMEOUT.as_secs() / 60)
+        } else {
+            continue;
+        };
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(format!("the installer was stopped: {problem}"));
     }
 }
 
@@ -1356,26 +1480,46 @@ fn run_silent_installer_in_prefix(
         .spawn()
         .map_err(|err| format!("spawn installer {}: {err}", installer_path.display()))?;
 
-    let code = wait_child_with_timeout(&mut child, INSTALLER_TIMEOUT);
+    let code = wait_while_it_works(&mut child, &pfx.join("pfx"), INSTALLER_IDLE, ACTIVITY_INTERVAL);
     run_wineserver_wait(&inst_env);
     stop_prefix_wineserver(pfx);
 
     let exit_code = code?;
     let accepted = if valid_exit_codes.is_empty() { &[0, 3010, 1641][..] } else { valid_exit_codes };
-    if !accepted.contains(&exit_code) {
-        return Ok(exit_code);
+    if !is_valid_installer_exit_code(exit_code, accepted) {
+        let kind = if is_msi { "msiexec" } else { "installer" };
+        return Err(format!(
+            "{kind} failed for '{}' with exit code {exit_code} (expected one of {accepted:?})",
+            installer_path.display()
+        ));
     }
     Ok(exit_code)
 }
 
 fn sanitize_shim_name(raw: &str) -> Option<String> {
-    let trimmed = raw.trim().trim_end_matches(".exe").trim_end_matches(".EXE");
+    let trimmed = raw
+        .trim()
+        .trim_end_matches(".exe")
+        .trim_end_matches(".EXE")
+        .trim_end_matches(".cmd")
+        .trim_end_matches(".CMD")
+        .trim_end_matches(".bat")
+        .trim_end_matches(".BAT");
     if trimmed.is_empty() || trimmed == "." || trimmed == ".." {
         return None;
     }
     let clean: String =
         trimmed.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '+')).collect();
     if clean.is_empty() || clean.starts_with('.') { None } else { Some(clean) }
+}
+
+fn prefix_unix_to_win_path(pfx: &Path, path: &Path) -> String {
+    let drive_c = pfx.join("pfx/drive_c");
+    if let Ok(rel) = path.strip_prefix(&drive_c) {
+        format!("C:\\{}", rel.to_string_lossy().replace('/', "\\"))
+    } else {
+        unix_to_wine_path(&path.to_string_lossy())
+    }
 }
 
 fn create_cli_shim(dirs: &XdgDirs, cmd_name: &str, pfx: &Path, exe_path: &Path, tag: &str) -> Option<String> {
@@ -1385,10 +1529,16 @@ fn create_cli_shim(dirs: &XdgDirs, cmd_name: &str, pfx: &Path, exe_path: &Path, 
     let shim_path = bin_dir.join(&clean);
     let wine_pfx = pfx.join("pfx");
     let escape_sq = |s: &str| s.replace('\'', "'\\''");
+    let is_batch = exe_path.extension().is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"));
+    let exec_line = if is_batch {
+        let win_script = prefix_unix_to_win_path(pfx, exe_path);
+        format!("exec /usr/bin/wine cmd /c '{}' \"$@\"", escape_sq(&win_script))
+    } else {
+        format!("exec /usr/bin/wine '{}' \"$@\"", escape_sq(&exe_path.to_string_lossy()))
+    };
     let script = format!(
-        "#!/bin/sh\n# NeoDesk OS managed Windows CLI shim ({tag})\nexport WINEPREFIX='{}'\nexport WINEDEBUG=\"${{WINEDEBUG:--all}}\"\nexport NEODESK_FAST_DIRCACHE=\"${{NEODESK_FAST_DIRCACHE:-1}}\"\nexport NEODESK_FAST_REGCACHE=\"${{NEODESK_FAST_REGCACHE:-1}}\"\nexport NEODESK_VIRTUAL_THP=\"${{NEODESK_VIRTUAL_THP:-1}}\"\nexec /usr/bin/wine '{}' \"$@\"\n",
+        "#!/bin/sh\n# NeoDesk OS managed Windows CLI shim ({tag})\nexport WINEPREFIX='{}'\nexport WINEDEBUG=\"${{WINEDEBUG:--all}}\"\nexport NEODESK_FAST_DIRCACHE=\"${{NEODESK_FAST_DIRCACHE:-1}}\"\nexport NEODESK_FAST_REGCACHE=\"${{NEODESK_FAST_REGCACHE:-1}}\"\nexport NEODESK_VIRTUAL_THP=\"${{NEODESK_VIRTUAL_THP:-1}}\"\n{exec_line}\n",
         escape_sq(&wine_pfx.to_string_lossy()),
-        escape_sq(&exe_path.to_string_lossy()),
     );
     fs::write(&shim_path, script).ok()?;
     #[cfg(unix)]
@@ -1756,6 +1906,7 @@ pub fn install_winget_package(
         checksum_verified = true;
     }
 
+    let existed_before = load_manifest(&prefix_dir(dirs, &app_id)).is_ok();
     let (pfx, app_manifest, env) = prepare_isolated_pkg_prefix(dirs, &app_id, &display_name, &[])?;
     let install_res = install_winget_payload(
         dirs,
@@ -1772,7 +1923,7 @@ pub fn install_winget_package(
         checksum_verified,
     );
     if install_res.is_err() {
-        let _ = uninstall_installed_app(dirs, &app_id);
+        cleanup_failed_install_if_new(dirs, &app_id, existed_before);
     }
     install_res
 }
@@ -1892,30 +2043,44 @@ pub(crate) fn install_winget_payload(
             // automatic fallback to live silent Wine execution when encrypted/custom.
             let inno_done = is_inno && try_extract_inno_setup(dl_path, &target_dir);
             if !inno_done {
+                let is_msi = matches!(resolved.installer_type, WingetInstallerType::Msi | WingetInstallerType::Wix)
+                    || dl_path.extension().is_some_and(|e| e.eq_ignore_ascii_case("msi"));
                 let switches = build_winget_switches(resolved, &resolved.installer_type, override_args);
-                let exit_code =
-                    run_silent_installer_in_prefix(pfx, env, dl_path, &resolved.installer_type, &switches, &[])?;
-
-                let after_check = snapshot_prefix_exes(pfx);
-                let installed_any = after_check.keys().any(|p| !before.exes.contains_key(p));
-                if !installed_any {
-                    // Fallback 1: self-extracting archive (7-Zip / WinRAR / NSIS / electron-builder) via `7z x`.
-                    if extract_archive_into(dl_path, &target_dir).is_ok() {
-                        extract_nsis_electron_builder_payload(&target_dir);
-                        let mut exes = BTreeMap::new();
-                        walk_exes(&target_dir, 0, 5, &mut exes);
-                        for p in exes.into_keys() {
-                            explicit_candidates.push(DiscoveredCandidate::new(p, false, false));
+                let first_res =
+                    run_silent_installer_in_prefix(pfx, env, dl_path, &resolved.installer_type, &switches, &[]);
+                if is_msi {
+                    let _ = first_res?;
+                } else {
+                    let after_check = snapshot_prefix_exes(pfx);
+                    let installed_any = after_check.keys().any(|p| !before.exes.contains_key(p));
+                    if !installed_any {
+                        // Fallback 1: self-extracting archive (7-Zip / WinRAR / NSIS / electron-builder) via `7z x`.
+                        if extract_archive_into(dl_path, &target_dir).is_ok() {
+                            extract_nsis_electron_builder_payload(&target_dir);
+                            let mut exes = BTreeMap::new();
+                            walk_exes(&target_dir, 0, 5, &mut exes);
+                            for p in exes.into_keys() {
+                                explicit_candidates.push(DiscoveredCandidate::new(p, false, false));
+                            }
+                            if explicit_candidates.is_empty() {
+                                let _ = first_res?;
+                            }
+                        } else if first_res.is_err() && switches != vec!["/S"] {
+                            run_silent_installer_in_prefix(
+                                pfx,
+                                env,
+                                dl_path,
+                                &WingetInstallerType::Nullsoft,
+                                &["/S".to_owned()],
+                                &[],
+                            )
+                            .map(|_| ())
+                            .or(first_res.map(|_| ()))?;
+                        } else {
+                            let _ = first_res?;
                         }
-                    } else if exit_code != 0 && switches != vec!["/S"] {
-                        let _ = run_silent_installer_in_prefix(
-                            pfx,
-                            env,
-                            dl_path,
-                            &WingetInstallerType::Nullsoft,
-                            &["/S".to_owned()],
-                            &[],
-                        );
+                    } else if let Err(why) = first_res {
+                        err_line(&format!("{display_name} is there, but its installer reported an error: {why}"));
                     }
                 }
             }
@@ -1945,6 +2110,7 @@ pub(crate) fn install_winget_payload(
         &mut explicit_bins,
     );
     append_console_cli_bins(&candidates, pkg_id, &primary_exe, &mut explicit_bins);
+    append_sibling_cmd_bins(&primary_exe, &mut explicit_bins);
 
     finalize_pkg_registration(
         dirs,
@@ -2034,6 +2200,12 @@ fn build_winget_switches(
 }
 
 fn resolve_choco_helper_module() -> Result<PathBuf, String> {
+    if let Some(override_path) = std::env::var_os("NEODESK_CHOCO_HELPERS") {
+        let p = PathBuf::from(override_path);
+        if p.is_file() {
+            return Ok(p);
+        }
+    }
     let system = Path::new(SYSTEM_CHOCO_HELPERS);
     if system.is_file() {
         return Ok(system.to_path_buf());
@@ -2109,14 +2281,54 @@ fn find_nuspec_in_dir(dir: &Path) -> Option<PathBuf> {
     None
 }
 
+/// The programs that a package brought, and how.
 #[derive(Default)]
-struct ChocoExecState {
+struct Brought {
     candidates: Vec<DiscoveredCandidate>,
     explicit_bins: Vec<(String, PathBuf)>,
     installer_type: String,
+}
+
+struct ChocoExecState {
+    before: BeforeInstall,
+    /// By the packages that the chosen one needs: this is the app, if the chosen one has no program of its own.
+    by_needed: Brought,
+    brought: Brought,
     checksum_verified: bool,
     source_url: Option<String>,
     runtime_verbs: Vec<String>,
+}
+
+impl ChocoExecState {
+    fn new(pfx: &Path) -> Self {
+        Self {
+            before: BeforeInstall::look(pfx),
+            by_needed: Brought::default(),
+            brought: Brought::default(),
+            checksum_verified: false,
+            source_url: None,
+            runtime_verbs: Vec::new(),
+        }
+    }
+
+    /// All that is there now came with packages that the next one needs.
+    fn needed_are_installed(&mut self, pfx: &Path) {
+        let Brought { candidates, explicit_bins, installer_type } = std::mem::take(&mut self.brought);
+        self.by_needed.candidates.extend(candidates);
+        self.by_needed.candidates.extend(self.before.arrived(pfx));
+        self.by_needed.explicit_bins.extend(explicit_bins);
+        self.by_needed.installer_type = installer_type;
+        self.before = BeforeInstall::look(pfx);
+    }
+}
+
+/// The version to install of a package that another one needs, if it can't be the newest: of `[2.1]` only that one
+/// fits, and of `[2.1,3.0)` the lowest, as `NuGet` does.
+fn needed_version(range: Option<&str>) -> Option<&str> {
+    let range = range?.trim().strip_prefix('[')?;
+    let (lowest, highest) = range.split_once(',').unwrap_or((range, "exact"));
+    let is_open = highest.trim_matches([' ', ')', ']']).is_empty();
+    Some(lowest.trim_matches([' ', ']'])).filter(|lowest| !lowest.is_empty() && !is_open)
 }
 
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
@@ -2181,14 +2393,18 @@ fn execute_choco_nupkg_recursive(
     }
     let embedded_msi = tools_dir.as_ref().and_then(|td| find_first_with_ext(td, "msi"));
 
-    // Detect meta-packages (e.g. `7zip` -> `7zip.install`, `putty` -> `putty.portable`).
+    // The packages that this one needs come first, as with Chocolatey. Many packages have nothing but these (`7zip` ->
+    // `7zip.install`), some with a script in which everything is commented out (`notepadplusplus`, `autohotkey`).
     let is_meta = install_ps1.is_none() && embedded_exes.is_empty() && embedded_msi.is_none();
-    if is_meta {
-        let mut real_deps: Vec<&str> =
-            info.dependencies.iter().map(|d| d.id.as_str()).filter(|id| !is_ignorable_choco_dep(id)).collect();
+    let mut needed: Vec<&ChocoDependency> =
+        info.dependencies.iter().filter(|needed| !is_ignorable_choco_dep(&needed.id)).collect();
+    if is_meta && needed.is_empty() {
+        return Err(format!("Chocolatey meta-package '{pkg_id}' has no installable script or payload"));
+    }
+    if !needed.is_empty() {
         // Prioritize `<pkg>.install` or `<pkg>.portable` first.
-        real_deps.sort_by_key(|dep| {
-            let low = dep.to_ascii_lowercase();
+        needed.sort_by_key(|needed| {
+            let low = needed.id.to_ascii_lowercase();
             let base = pkg_id.to_ascii_lowercase();
             if low == format!("{base}.portable") {
                 0
@@ -2198,14 +2414,11 @@ fn execute_choco_nupkg_recursive(
                 2
             }
         });
-        if real_deps.is_empty() {
-            return Err(format!("Chocolatey meta-package '{pkg_id}' has no installable script or payload"));
-        }
-        for dep_id in real_deps {
+        for dependency in needed {
             let _ = execute_choco_nupkg_recursive(
                 dirs,
-                dep_id,
-                None,
+                &dependency.id,
+                needed_version(dependency.version_range.as_deref()),
                 params,
                 pfx,
                 env,
@@ -2215,7 +2428,10 @@ fn execute_choco_nupkg_recursive(
                 state,
             )?;
         }
-        return Ok(info);
+        if is_meta {
+            return Ok(info);
+        }
+        state.needed_are_installed(pfx);
     }
 
     // Stage extracted package tools folder inside prefix so portable packages that unpack into
@@ -2232,23 +2448,32 @@ fn execute_choco_nupkg_recursive(
         let helper_psm1 = resolve_choco_helper_module()?;
         let plan_path = step_dir.join("plan.json");
         let ps_tmp = step_dir.join("ps-temp");
-        fs::create_dir_all(&ps_tmp).map_err(|err| format!("create ps-temp: {err}"))?;
+        // A script doesn't know where it is started, and may delete "setup.exe" there when it means another one.
+        let started_in = step_dir.join("started-in");
+        for folder in [&ps_tmp, &started_in] {
+            fs::create_dir_all(folder).map_err(|err| format!("create {}: {err}", folder.display()))?;
+        }
         let drive_c = pfx.join("pfx/drive_c");
         let tools_root = drive_c.join("tools");
         let _ = fs::create_dir_all(&tools_root);
 
         let escape_ps = |s: &str| s.replace('\'', "''");
         let ps_command = format!(
-            "$ErrorActionPreference = 'Stop'; $packageName = $env:chocolateyPackageName; $packageVersion = $env:chocolateyPackageVersion; $packageFolder = $env:chocolateyPackageFolder; Import-Module '{}' -DisableNameChecking -Force; Set-Location '{}'; & '{}'",
+            "$packageName = $env:packageName; $packageVersion = $env:packageVersion; $packageFolder = $env:packageFolder; Import-Module '{}' -DisableNameChecking -Force -ErrorAction Stop; & '{}'; $succeeded = $?; Sync-NeoDeskRegistry; if ($env:ChocolateyExitCode) {{ exit [int]$env:ChocolateyExitCode }}; if (-not $succeeded) {{ exit 1 }}",
             escape_ps(&helper_psm1.to_string_lossy()),
-            escape_ps(&ps1_path.parent().unwrap_or(&persistent_pkg_dir).to_string_lossy()),
             escape_ps(&ps1_path.to_string_lossy()),
         );
 
         let mut ps_env = installer_wine_env(env);
         let _ephemeral_display = EphemeralHeadlessDisplay::start_if_needed(&mut ps_env);
+        let user = drive_c.join("users").join(std::env::var("USER").unwrap_or_else(|_| "user".to_owned()));
+        // Files, because a script that writes more than a pipe holds would wait for somebody to read it.
+        let (output_path, errors_path) = (step_dir.join("script.out"), step_dir.join("script.err"));
+        let file = |path: &Path| fs::File::create(path).map_err(|err| format!("create {}: {err}", path.display()));
+        let (output, errors) = (file(&output_path)?, file(&errors_path)?);
         let mut child = Command::new("/usr/bin/pwsh")
             .args(["-NoProfile", "-NonInteractive", "-Command", &ps_command])
+            .current_dir(&started_in)
             .env("NEODESK_CHOCO_PLAN_OUT", &plan_path)
             .env("NEODESK_DRIVE_C", &drive_c)
             .env("NEODESK_WINEPREFIX", pfx.join("pfx"))
@@ -2259,6 +2484,9 @@ fn execute_choco_nupkg_recursive(
             .env("chocolateyToolsLocation", &tools_root)
             .env("chocolateyPackageFolder", &persistent_pkg_dir)
             .env("ChocolateyPackageFolder", &persistent_pkg_dir)
+            .env("packageName", &info.id)
+            .env("packageVersion", &info.version)
+            .env("packageFolder", &persistent_pkg_dir)
             .env("chocolateyPackageName", &info.id)
             .env("ChocolateyPackageName", &info.id)
             .env("chocolateyPackageVersion", &info.version)
@@ -2274,31 +2502,41 @@ fn execute_choco_nupkg_recursive(
             .env("PUBLIC", drive_c.join("users/Public"))
             .env("SystemRoot", drive_c.join("windows"))
             .env("WINDIR", drive_c.join("windows"))
-            .env("LOCALAPPDATA", drive_c.join("users/steamuser/AppData/Local"))
-            .env("APPDATA", drive_c.join("users/steamuser/AppData/Roaming"))
-            .env("USERPROFILE", drive_c.join("users/steamuser"))
+            .env("LOCALAPPDATA", user.join("AppData/Local"))
+            .env("APPDATA", user.join("AppData/Roaming"))
+            .env("USERPROFILE", &user)
+            .env("NO_COLOR", "1")
             .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
+            .stdout(output)
+            .stderr(errors)
             .spawn()
             .map_err(|err| format!("launch pwsh for {}: {err}", info.id))?;
 
-        let ps_rc = wait_child_with_timeout(&mut child, PWSH_TIMEOUT)?;
-        let ps_output = child.wait_with_output().ok();
+        let ended = wait_while_it_works(&mut child, &pfx.join("pfx"), INSTALLER_IDLE, ACTIVITY_INTERVAL);
+        if ended.is_err() {
+            stop_prefix_wineserver(pfx);
+        }
+        let ps_rc = ended?;
         let plan: ChocoPlan = if plan_path.is_file() {
             fs::read_to_string(&plan_path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
         } else {
             ChocoPlan::default()
         };
 
-        if ps_rc != 0 && plan.actions.is_empty() {
-            let stderr =
-                ps_output.as_ref().map_or_else(String::new, |o| String::from_utf8_lossy(&o.stderr).trim().to_owned());
+        let told = |path: &Path| {
+            fs::read(path).map_or_else(|_| String::new(), |text| String::from_utf8_lossy(&text).trim().to_owned())
+        };
+        let errors = told(&errors_path);
+        if !is_valid_installer_exit_code(ps_rc, &CHOCO_SCRIPT_CODES) {
+            let detail = if errors.is_empty() { told(&output_path) } else { errors };
             return Err(format!(
                 "chocolateyInstall.ps1 failed for {} (exit {ps_rc}): {}",
                 info.id,
-                stderr.lines().take(3).collect::<Vec<_>>().join(" | ")
+                detail.lines().take(8).collect::<Vec<_>>().join(" | ")
             ));
+        }
+        if !errors.is_empty() {
+            err_line(&format!("The script of {} went on after an error:\n{errors}", info.id)); // as with Chocolatey
         }
 
         for action in &plan.actions {
@@ -2312,7 +2550,7 @@ fn execute_choco_nupkg_recursive(
                 "installed_inline" => {
                     let ft = action.file_type.as_deref().unwrap_or("exe");
                     let kind = WingetInstallerType::parse(ft);
-                    kind.as_str().clone_into(&mut state.installer_type);
+                    kind.as_str().clone_into(&mut state.brought.installer_type);
                     stop_prefix_wineserver(pfx);
                 }
                 "install_package" | "install_local" | "process" => {
@@ -2321,7 +2559,7 @@ fn execute_choco_nupkg_recursive(
                         if installer.is_file() {
                             let ft = action.file_type.as_deref().unwrap_or("exe");
                             let kind = WingetInstallerType::parse(ft);
-                            kind.as_str().clone_into(&mut state.installer_type);
+                            kind.as_str().clone_into(&mut state.brought.installer_type);
                             let switches = action.silent_args.as_deref().map_or_else(Vec::new, split_windows_args);
                             let _ = run_silent_installer_in_prefix(
                                 pfx,
@@ -2335,14 +2573,14 @@ fn execute_choco_nupkg_recursive(
                     }
                 }
                 "zip_extracted" => {
-                    if state.installer_type.is_empty() {
-                        "zip".clone_into(&mut state.installer_type);
+                    if state.brought.installer_type.is_empty() {
+                        "zip".clone_into(&mut state.brought.installer_type);
                     }
                     if let Some(ref dst) = action.destination {
                         let mut exes = BTreeMap::new();
                         walk_exes(Path::new(dst), 0, 5, &mut exes);
                         for p in exes.into_keys() {
-                            state.candidates.push(DiscoveredCandidate::new(p, false, false));
+                            state.brought.candidates.push(DiscoveredCandidate::new(p, false, false));
                         }
                     }
                 }
@@ -2356,8 +2594,8 @@ fn execute_choco_nupkg_recursive(
                                 .filter(|s| !s.is_empty())
                                 .or_else(|| p.file_stem().and_then(|s| s.to_str()).map(str::to_owned))
                                 .unwrap_or_else(|| info.id.clone());
-                            state.explicit_bins.push((name, p.clone()));
-                            state.candidates.push(DiscoveredCandidate::new(p, false, true));
+                            state.brought.explicit_bins.push((name, p.clone()));
+                            state.brought.candidates.push(DiscoveredCandidate::new(p, false, true));
                         }
                     }
                 }
@@ -2368,7 +2606,7 @@ fn execute_choco_nupkg_recursive(
                             let shortcut_args = action.silent_args.as_deref().map_or_else(Vec::new, split_windows_args);
                             let shortcut_working_dir =
                                 action.destination.as_deref().map(PathBuf::from).filter(|d| d.is_dir());
-                            state.candidates.push(DiscoveredCandidate {
+                            state.brought.candidates.push(DiscoveredCandidate {
                                 path: p,
                                 from_shortcut: true,
                                 from_explicit: true,
@@ -2386,10 +2624,10 @@ fn execute_choco_nupkg_recursive(
                             && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"))
                             && p.starts_with(pfx)
                         {
-                            if state.installer_type.is_empty() {
-                                "portable".clone_into(&mut state.installer_type);
+                            if state.brought.installer_type.is_empty() {
+                                "portable".clone_into(&mut state.brought.installer_type);
                             }
-                            state.candidates.push(DiscoveredCandidate::new(p, false, true));
+                            state.brought.candidates.push(DiscoveredCandidate::new(p, false, true));
                         }
                     }
                 }
@@ -2410,8 +2648,8 @@ fn execute_choco_nupkg_recursive(
             if ran_ps1 && pe::inspect_path(&p).is_ok_and(|pi| matches!(pi.binary_kind, BinaryKind::Installer(_))) {
                 continue;
             }
-            if state.installer_type.is_empty() {
-                "portable".clone_into(&mut state.installer_type);
+            if state.brought.installer_type.is_empty() {
+                "portable".clone_into(&mut state.brought.installer_type);
             }
             // If an exe has no `.gui` sidecar and is a console tool, register as CLI shim.
             let mut gui_sidecar = p.as_os_str().to_os_string();
@@ -2421,9 +2659,9 @@ fn execute_choco_nupkg_recursive(
                 && pe::inspect_path(&p).is_ok_and(|pi| pi.subsystem == Subsystem::Console)
                 && let Some(stem) = p.file_stem().and_then(|s| s.to_str())
             {
-                state.explicit_bins.push((stem.to_owned(), p.clone()));
+                state.brought.explicit_bins.push((stem.to_owned(), p.clone()));
             }
-            state.candidates.push(DiscoveredCandidate::new(p, false, single_exe));
+            state.brought.candidates.push(DiscoveredCandidate::new(p, false, single_exe));
         }
     }
 
@@ -2458,12 +2696,12 @@ pub fn install_choco_package(
         return Err("package ID cannot be empty".to_owned());
     }
     let app_id = package_app_id(PkgSource::Choco, clean_id);
+    let existed_before = load_manifest(&prefix_dir(dirs, &app_id)).is_ok();
     let work = TempWorkDir(pkgmgr_temp_dir(dirs, &app_id)?);
 
     let (pfx, app_manifest, env) = prepare_isolated_pkg_prefix(dirs, &app_id, clean_id, &[])?;
-    let before = BeforeInstall::look(&pfx);
     let mut visited = HashSet::new();
-    let mut state = ChocoExecState::default();
+    let mut state = ChocoExecState::new(&pfx);
 
     let exec_res = execute_choco_nupkg_recursive(
         dirs,
@@ -2480,29 +2718,34 @@ pub fn install_choco_package(
     let info = match exec_res {
         Ok(i) => i,
         Err(err) => {
-            let _ = uninstall_installed_app(dirs, &app_id);
+            cleanup_failed_install_if_new(dirs, &app_id, existed_before);
             return Err(err);
         }
     };
 
-    state.candidates.extend(before.arrived(&pfx));
-    if state.candidates.is_empty() {
-        state.candidates.extend(BeforeInstall::existing_fallback(&pfx));
+    state.brought.candidates.extend(state.before.arrived(&pfx));
+    if state.brought.candidates.is_empty() {
+        state.brought = std::mem::take(&mut state.by_needed);
+    }
+    if state.brought.candidates.is_empty() {
+        state.brought.candidates.extend(BeforeInstall::existing_fallback(&pfx));
     }
 
-    let cmd_names: Vec<String> = state.explicit_bins.iter().map(|(c, _)| c.clone()).collect();
+    let cmd_names: Vec<String> = state.brought.explicit_bins.iter().map(|(c, _)| c.clone()).collect();
     let display_name = if info.title.is_empty() { info.id.clone() } else { info.title.clone() };
-    let Some(primary) = pick_primary_launch(&state.candidates, &info.id, &display_name, &cmd_names) else {
-        let _ = uninstall_installed_app(dirs, &app_id);
+    let Some(primary) = pick_primary_launch(&state.brought.candidates, &info.id, &display_name, &cmd_names) else {
+        cleanup_failed_install_if_new(dirs, &app_id, existed_before);
         return Err(format!("Chocolatey package '{}' completed but no Windows executable was found", info.id));
     };
     let primary_exe = primary.executable;
     let mut app_manifest = app_manifest;
     app_manifest.args = primary.args;
     app_manifest.working_dir = primary.working_dir;
-    append_console_cli_bins(&state.candidates, &info.id, &primary_exe, &mut state.explicit_bins);
+    append_console_cli_bins(&state.brought.candidates, &info.id, &primary_exe, &mut state.brought.explicit_bins);
+    append_sibling_cmd_bins(&primary_exe, &mut state.brought.explicit_bins);
 
-    let inst_type = if state.installer_type.is_empty() { "portable" } else { state.installer_type.as_str() };
+    let inst_type =
+        if state.brought.installer_type.is_empty() { "portable" } else { state.brought.installer_type.as_str() };
     let res = finalize_pkg_registration(
         dirs,
         PkgSource::Choco,
@@ -2513,12 +2756,12 @@ pub fn install_choco_package(
         &pfx,
         app_manifest,
         &primary_exe,
-        &state.explicit_bins,
+        &state.brought.explicit_bins,
         state.checksum_verified,
         state.source_url,
     );
     if res.is_err() {
-        let _ = uninstall_installed_app(dirs, &app_id);
+        cleanup_failed_install_if_new(dirs, &app_id, existed_before);
     }
     res
 }
@@ -4061,5 +4304,200 @@ mod primary_launcher_selection_tests {
             explicit_bins.iter().any(|(c, p)| c == "python3" && p == &py_cli),
             "python3 alias must target console python.exe, not GUI pythonw.exe: {explicit_bins:?}"
         );
+    }
+
+    #[test]
+    fn valid_installer_exit_code_handles_wine_8bit_truncation_and_rejects_msi_failure() {
+        // Default accepted codes: 0, 3010 (0xBC2 -> POSIX 194), 1641 (0x669 -> POSIX 105).
+        assert!(is_valid_installer_exit_code(0, &[]));
+        assert!(is_valid_installer_exit_code(3010, &[]));
+        assert!(is_valid_installer_exit_code(194, &[]));
+        assert!(is_valid_installer_exit_code(1641, &[]));
+        assert!(is_valid_installer_exit_code(105, &[]));
+
+        // MSI ERROR_INSTALL_FAILURE (1603 = 0x643 -> POSIX 67) and other failures must be rejected.
+        assert!(!is_valid_installer_exit_code(67, &[]));
+        assert!(!is_valid_installer_exit_code(1603, &[]));
+        assert!(!is_valid_installer_exit_code(1, &[]));
+        assert!(!is_valid_installer_exit_code(256, &[]));
+        assert!(!is_valid_installer_exit_code(67, &[0]));
+        assert!(!is_valid_installer_exit_code(194, &[0]));
+    }
+
+    #[test]
+    fn failed_install_preserves_previously_installed_package_and_cleans_up_fresh_install() {
+        let td = tempfile::tempdir().expect("tempdir");
+        let dirs = test_dirs(td.path());
+
+        let existing_id = "ch-existing";
+        let existing_pfx = prefix_dir(&dirs, existing_id);
+        let existing_bin = existing_pfx.join("pfx/drive_c/Program Files/Tool/tool.exe");
+        fs::create_dir_all(existing_bin.parent().expect("parent")).expect("mkdir");
+        fs::write(&existing_bin, pe_binary(PE_SUBSYSTEM_CONSOLE)).expect("tool.exe");
+        finalize_pkg_registration(
+            &dirs,
+            PkgSource::Choco,
+            "existing",
+            "Existing Tool",
+            "1.0.0",
+            "msi",
+            &existing_pfx,
+            AppManifest { app_id: existing_id.to_owned(), ..AppManifest::default() },
+            &existing_bin,
+            &[],
+            true,
+            None,
+        )
+        .expect("register existing");
+
+        // A failed upgrade/reinstall must never uninstall a previously installed package.
+        cleanup_failed_install_if_new(&dirs, existing_id, true);
+        assert!(load_manifest(&existing_pfx).is_ok(), "existing manifest must survive a failed reinstall");
+        assert!(compat_bin_dir(&dirs).join("tool").is_file(), "existing CLI shim must survive a failed reinstall");
+
+        // A failed brand-new install cleans up its partial prefix.
+        cleanup_failed_install_if_new(&dirs, existing_id, false);
+        assert!(load_manifest(&existing_pfx).is_err(), "brand-new failed install should clean up");
+    }
+
+    #[test]
+    fn nodejs_console_package_registers_sibling_npm_and_npx_cmd_shims_without_desktop_entry() {
+        let td = tempfile::tempdir().expect("tempdir");
+        let dirs = test_dirs(td.path());
+        let pfx = prefix_dir(&dirs, "ch-nodejs");
+        let node_dir = pfx.join("pfx/drive_c/Program Files/nodejs");
+        fs::create_dir_all(&node_dir).expect("mkdir node");
+
+        let node_exe = node_dir.join("node.exe");
+        let pkg_mgr_cmd = node_dir.join("npm.cmd");
+        let exec_runner_cmd = node_dir.join("npx.cmd");
+        let nodevars_bat = node_dir.join("nodevars.bat");
+        let install_tools_bat = node_dir.join("install_tools.bat");
+        fs::write(&node_exe, pe_binary(PE_SUBSYSTEM_CONSOLE)).expect("node.exe");
+        fs::write(&pkg_mgr_cmd, "@ECHO OFF\r\n").expect("npm.cmd");
+        fs::write(&exec_runner_cmd, "@ECHO OFF\r\n").expect("npx.cmd");
+        fs::write(&nodevars_bat, "@ECHO OFF\r\n").expect("nodevars.bat");
+        fs::write(&install_tools_bat, "@ECHO OFF\r\n").expect("install_tools.bat");
+
+        let mut explicit_bins = Vec::new();
+        append_sibling_cmd_bins(&node_exe, &mut explicit_bins);
+        assert_eq!(
+            explicit_bins,
+            vec![("npm".to_owned(), pkg_mgr_cmd), ("npx".to_owned(), exec_runner_cmd)],
+            "expected npm and npx .cmd shims only"
+        );
+
+        let record = finalize_pkg_registration(
+            &dirs,
+            PkgSource::Choco,
+            "nodejs",
+            "Node.js",
+            "26.15.1",
+            "msi",
+            &pfx,
+            AppManifest { app_id: "ch-nodejs".to_owned(), ..AppManifest::default() },
+            &node_exe,
+            &explicit_bins,
+            true,
+            None,
+        )
+        .expect("register nodejs");
+
+        assert_eq!(record.subsystem, "console");
+        assert!(!dirs.data_home.join("applications/neodesk-win-ch-nodejs.desktop").exists());
+        assert_eq!(record.commands, vec!["node".to_owned(), "npm".to_owned(), "npx".to_owned()]);
+
+        let npm_shim = fs::read_to_string(compat_bin_dir(&dirs).join("npm")).expect("read npm shim");
+        assert!(
+            npm_shim.contains(r"exec /usr/bin/wine cmd /c 'C:\Program Files\nodejs\npm.cmd'"),
+            "npm shim must run Windows cmd.exe with C:\\ path so %~dp0 works: {npm_shim}"
+        );
+        assert!(!compat_bin_dir(&dirs).join("nodevars").exists());
+        assert!(!compat_bin_dir(&dirs).join("install_tools").exists());
+    }
+
+    #[test]
+    fn scripts_of_chocolatey_packages_find_what_they_find_on_windows() {
+        if !Path::new("/usr/bin/pwsh").is_file() {
+            assert!(std::env::var_os("CI").is_none(), "packaging/ci-prepare.sh installs PowerShell");
+            return;
+        }
+        let pc = tempfile::tempdir().expect("folder");
+        let (pfx, tools) = (pc.path().join("pfx"), pc.path().join("tools"));
+        for folder in ["Program Files/TestApp", "ProgramData/Microsoft/Windows/Start Menu/Programs"] {
+            fs::create_dir_all(pfx.join("drive_c").join(folder)).expect("folder");
+        }
+        fs::create_dir_all(tools.join("sub")).expect("folder");
+        fs::create_dir_all(pc.path().join("temp")).expect("folder");
+        for file in ["Installer-64.exe", "a.txt", "sub/b.txt"] {
+            fs::write(tools.join(file), "stub").expect("file");
+        }
+        let registry = "WINE REGISTRY Version 2\n\n\
+             [Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Uninstall\\\\TestApp] 1700000000\n\
+             \"DisplayName\"=\"TestApp 1.0\"\n\
+             \"DisplayVersion\"=\"1.0.0\"\n\
+             \"InstallLocation\"=\"C:\\\\Program Files\\\\TestApp\"\n\
+             \"ModifyPath\"=str(2):\"%ProgramFiles%\\\\TestApp\\\\x.exe\"\n\n\
+             [Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Uninstall\\\\Cafe] 1700000000\n\
+             \"DisplayName\"=\"Caf\\x00e9\"\n\n\
+             [Software\\\\Microsoft\\\\Windows NT\\\\CurrentVersion] 1700000000\n\
+             \"CurrentBuild\"=\"26100\"\n\n\
+             [Software\\\\Classes\\\\.txt] 1700000000\n@=\"txtfile\"\n\n\
+             [Software\\\\Wow6432Node\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Uninstall\\\\Old] 1700000000\n\
+             \"DisplayName\"=\"Old 32\"\n";
+        fs::write(pfx.join("system.reg"), registry).expect("registry");
+        fs::write(pfx.join("user.reg"), "WINE REGISTRY Version 2\n\n[Software] 1700000000\n").expect("registry");
+
+        let in_crate = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("run by cargo"));
+        let command = format!(
+            "Import-Module '{}' -DisableNameChecking -Force -ErrorAction Stop; & '{}'",
+            in_crate.join("../../data/os/powershell/neodesk-choco-helpers.psm1").display(),
+            in_crate.join("src/testdata/choco-script.ps1").display(),
+        );
+        let out = Command::new("/usr/bin/pwsh")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &command])
+            .env("NEODESK_WINEPREFIX", &pfx)
+            .env("NEODESK_DRIVE_C", pfx.join("drive_c"))
+            .env("ProgramFiles", pfx.join("drive_c/Program Files"))
+            .env("TOOLS", &tools)
+            .env("TEMP", pc.path().join("temp"))
+            .output()
+            .expect("run pwsh");
+        let told = String::from_utf8_lossy(&out.stdout);
+        let problems = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success() && told.contains("ALL-AS-ON-WINDOWS"), "{told}\n{problems}");
+    }
+
+    #[test]
+    fn a_needed_package_gets_the_version_that_is_asked_for() {
+        for (range, version) in [
+            (Some("[8.9.1]"), Some("8.9.1")),
+            (Some(" [8.9.1] "), Some("8.9.1")),
+            (Some("[2.1, 3.0)"), Some("2.1")),
+            (Some("[2.1,)"), None),
+            (Some("2.1"), None),
+            (Some("(2.1,3.0)"), None),
+            (Some("(,3.0]"), None),
+            (Some("[]"), None),
+            (None, None),
+        ] {
+            assert_eq!(needed_version(range), version, "{range:?}");
+        }
+    }
+
+    #[test]
+    fn an_installer_may_take_as_long_as_it_works() {
+        let pfx = tempfile::tempdir().expect("folder");
+        let (idle, look) = (Duration::from_millis(1500), Duration::from_millis(300));
+        let run = |script: &str| {
+            let start = |command: &mut Command| command.env("WINEPREFIX", pfx.path()).spawn().expect("sh");
+            let mut installer = start(Command::new("/bin/sh").args(["-c", script]));
+            wait_while_it_works(&mut installer, pfx.path(), idle, look)
+        };
+        let busy =
+            "end=$(($(date +%s) + 4)); while [ $(date +%s) -lt $end ]; do head -c 200000 /dev/zero >/dev/null; done";
+        assert_eq!(run(&format!("{busy}; exit 7")), Ok(7), "it worked all the time");
+        let stopped = run("sleep 30").expect_err("it only waits");
+        assert!(stopped.contains("waits for an answer"), "{stopped}");
     }
 }
