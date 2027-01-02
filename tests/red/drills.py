@@ -708,6 +708,32 @@ DRILLS = [
         r"'launcher-results': Difference",
     ),
     Drill(
+        "cluster-a-refused-chunk-says-why",
+        "the sender of a media chunk hears why a peer refused it before it had all of it (#470)",
+        "crates/neodesk-core/src/cluster.rs",
+        "        (Ok(line), _) => Ok((line, reader)),\n        (Err(_), Err(err)) =>",
+        "        (Ok(line), Ok(())) => Ok((line, reader)),\n        (_, Err(err)) =>",
+        (CARGO, "test", "-p", "neodesk-core", "--locked", "--lib", "cluster::tests::the_answer_of_a_peer"),
+        r"the_answer_of_a_peer_that_reads_nothing_is_heard .*FAILED",
+    ),
+    Drill(
+        "cluster-worker-says-it-listens-when-it-does",
+        "a cluster worker that says it listens can be reached, also through its control socket (#483)",
+        "crates/neodesk-core/src/cluster.rs",
+        "    let unix_listener = control_sock_path.as_deref().and_then(bind_local_control_socket);\n"
+        "    // Only now: who hears this may use either socket at once (#483).\n"
+        "    if let Some(tx) = on_bound {\n"
+        "        let _ = tx.send(Ok(local_addr));\n"
+        "    }\n",
+        "    if let Some(tx) = on_bound {\n"
+        "        let _ = tx.send(Ok(local_addr));\n"
+        "    }\n"
+        "    std::thread::sleep(Duration::from_millis(50));\n"
+        "    let unix_listener = control_sock_path.as_deref().and_then(bind_local_control_socket);\n",
+        (CARGO, "test", "-p", "neodesk-core", "--locked", "--lib", "cluster::tests::local_control_socket"),
+        r"local_control_socket_revokes_peer_rotates_secret_and_blocks_rejoin .*FAILED",
+    ),
+    Drill(
         "shell-the-resting-orb-has-no-ring",
         "the dock gives the ring of the keyboard's focus back together with the keyboard (#460)",
         "crates/neodesk-shell/src/dock/window.rs",
@@ -4491,7 +4517,8 @@ def _run(command: tuple[str, ...], cwd: Path) -> tuple[int, str]:
     proc = subprocess.run(  # noqa: S603
         command, cwd=cwd, env=env, capture_output=True, text=True, timeout=COMMAND_TIMEOUT_S, check=False
     )
-    return proc.returncode, ANSI.sub("", proc.stdout + proc.stderr)
+    # Of a failed run only the end is shown. What a failed test said is on stdout, what cargo built on stderr.
+    return proc.returncode, ANSI.sub("", proc.stderr + proc.stdout)
 
 
 def _restore_git(copy: Path) -> None:

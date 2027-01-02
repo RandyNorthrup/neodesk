@@ -49,7 +49,8 @@ use wait_timeout::ChildExt as _;
 use crate::cluster::{
     ClusterNodeInfo, ClusterTransport, MAX_CONNS_PER_IP, MAX_RPC_LINE_BYTES, O_NOFOLLOW_FLAG, RpcAuth, RpcRequest,
     RpcResponse, Sha256Hasher, constant_time_eq, hex_hmac_sha256_pub, is_valid_cluster_ip,
-    read_bounded_line_with_deadline, resolve_socket_addr, sha256_hex, try_generate_hex_nonce, write_file_0600_atomic,
+    read_bounded_line_with_deadline, resolve_socket_addr, send_payload, sha256_hex, try_generate_hex_nonce,
+    write_file_0600_atomic,
 };
 
 /// Maximum GGUF size accepted for cluster cache replication (`20 GiB`, aligned with total cache quota).
@@ -2461,11 +2462,8 @@ pub fn rpc_llm_sync_model(endpoint: &str, secret: &str, model_path: &Path, model
             chunk_sha256: chunk_sha,
         };
         write_json_line(&mut stream, &req)?;
-        stream.write_all(chunk).map_err(|err| format!("write model chunk at {offset}: {err}"))?;
-        stream.flush().map_err(|err| format!("flush model chunk at {offset}: {err}"))?;
-
-        let mut reader = BufReader::new(stream);
-        let line = read_bounded_line_with_deadline(&mut reader, MAX_RPC_LINE_BYTES, CACHE_PUT_IO_TIMEOUT)?;
+        let (line, _) = send_payload(stream, chunk, CACHE_PUT_IO_TIMEOUT)
+            .map_err(|err| format!("model chunk at {offset} to {endpoint}: {err}"))?;
         match serde_json::from_str::<RpcResponse>(line.trim()).map_err(|err| format!("parse cache-put ack: {err}"))? {
             RpcResponse::LlmCacheAck { .. } => {}
             RpcResponse::Error { message } => return Err(format!("worker {endpoint} rejected chunk: {message}")),

@@ -103,6 +103,8 @@ pub const SCCACHE_RUNTIME_DIR: &str = "/run/neodesk-sccache";
 const NEODESK_HELPER_BIN: &str = "/usr/lib/neodesk/neodesk-helper";
 const PKEXEC_BIN: &str = "/usr/bin/pkexec";
 const MAX_CHUNK_BYTES: usize = 256 * 1024 * 1024; // 256 MiB per media chunk safety cap
+/// How long to wait for the answer of a peer that didn't take the whole payload. It was sent before the connection ended.
+const ANSWER_AFTER_FAILED_SEND: Duration = Duration::from_secs(1);
 const BEACON_VERSION: u8 = 2;
 const MAX_BEACON_BYTES: usize = 4096;
 const MIN_SECRET_LEN: usize = 16;
@@ -4412,13 +4414,10 @@ pub fn run_worker_daemon_with_notify(
     stop: &AtomicBool,
     on_bound: Option<Sender<Result<SocketAddr, String>>>,
 ) -> Result<(), String> {
-    let (listener, bound_port) = match TcpListener::bind((bind_addr, control_port)) {
+    let (listener, local_addr) = match TcpListener::bind((bind_addr, control_port)) {
         Ok(l) => {
             let local_addr = l.local_addr().map_err(|err| format!("local_addr: {err}"))?;
-            if let Some(tx) = on_bound {
-                let _ = tx.send(Ok(local_addr));
-            }
-            (l, local_addr.port())
+            (l, local_addr)
         }
         Err(err) => {
             let msg = format!("bind {bind_addr}:{control_port}: {err}");
@@ -4428,7 +4427,16 @@ pub fn run_worker_daemon_with_notify(
             return Err(msg);
         }
     };
+    let bound_port = local_addr.port();
     listener.set_nonblocking(true).map_err(|err| format!("set_nonblocking: {err}"))?;
+
+    // Optional local-only 0600 Unix control socket for instant CLI/UI ReloadConfig & RevokePeer.
+    let control_sock_path = state.inner.lock().ok().and_then(|g| g.control_socket_path.clone());
+    let unix_listener = control_sock_path.as_deref().and_then(bind_local_control_socket);
+    // Only now: who hears this may use either socket at once (#483).
+    if let Some(tx) = on_bound {
+        let _ = tx.send(Ok(local_addr));
+    }
 
     let disable_side_effects = state.inner.lock().is_ok_and(|g| g.disable_external_side_effects);
     let fabric_ipv4 = if disable_side_effects { None } else { cluster_fabric_ipv4() };
@@ -4455,10 +4463,6 @@ pub fn run_worker_daemon_with_notify(
             run_thunderbolt_discovery_loop(local_ip, bound_port, DEFAULT_DISCOVERY_PORT, &st, &dstop);
         })
     });
-
-    // Optional local-only 0600 Unix control socket for instant CLI/UI ReloadConfig & RevokePeer.
-    let control_sock_path = state.inner.lock().ok().and_then(|g| g.control_socket_path.clone());
-    let unix_listener = control_sock_path.as_deref().and_then(bind_local_control_socket);
 
     // Inhibit AC auto-sleep (`systemd-inhibit --what=sleep:idle`) while running on AC power
     // (never spawned for loopback-only or test bindings so unit tests never touch host logind).
@@ -5679,8 +5683,7 @@ fn handle_worker_conn(
 
             let resp =
                 RpcResponse::Encoded { chunk_index, worker_hostname: hostname, elapsed_ms, payload_len: encoded.len() };
-            let line = serde_json::to_string(&resp).map_err(|e| e.to_string())?;
-            writeln!(writer, "{line}").map_err(|e| e.to_string())?;
+            write_rpc_response(&mut writer, &resp)?;
             writer.write_all(&encoded).map_err(|e| e.to_string())?;
             writer.flush().map_err(|e| e.to_string())
         }
@@ -5861,10 +5864,12 @@ fn mint_worker_build_credentials(worker_ip: &str) -> Result<BuildPoolCredentials
     parse_worker_build_creds_output(&stdout, &format!("http://{}", status.scheduler))
 }
 
+/// Answer in one write. When the connection is closed with unread bytes, as after a refused payload, the kernel drops what
+/// it hasn't sent yet: that was the end of the line, when the line was written in two parts (#470).
 fn write_rpc_response(writer: &mut TcpStream, resp: &RpcResponse) -> Result<(), String> {
-    let line = serde_json::to_string(resp).map_err(|e| e.to_string())?;
-    writeln!(writer, "{line}").map_err(|e| e.to_string())?;
-    writer.flush().map_err(|e| e.to_string())
+    let mut line = serde_json::to_string(resp).map_err(|e| e.to_string())?;
+    line.push('\n');
+    writer.write_all(line.as_bytes()).map_err(|e| e.to_string())
 }
 
 fn send_error(writer: &mut TcpStream, msg: &str) -> Result<(), String> {
@@ -6115,6 +6120,25 @@ pub fn distributed_encode_with_tokens(
     })
 }
 
+/// Send `payload` after its header, and return the line that the peer answers, with the reader for what follows it.
+///
+/// A peer that refuses the payload answers at once and closes the connection, so the rest of it can't be sent. The error
+/// of that write only says that the connection was reset; the answer has arrived by then, and says why.
+pub(crate) fn send_payload(
+    mut stream: TcpStream,
+    payload: &[u8],
+    timeout: Duration,
+) -> Result<(String, BufReader<TcpStream>), String> {
+    let sent = stream.write_all(payload);
+    let timeout = if sent.is_ok() { timeout } else { ANSWER_AFTER_FAILED_SEND };
+    let mut reader = BufReader::new(stream);
+    match (read_bounded_line_with_deadline(&mut reader, MAX_RPC_LINE_BYTES, timeout), sent) {
+        (Ok(line), _) => Ok((line, reader)),
+        (Err(_), Err(err)) => Err(format!("send payload: {err}")),
+        (Err(err), Ok(())) => Err(format!("read answer: {err}")),
+    }
+}
+
 fn send_chunk_to_peer(
     endpoint: &str,
     secret: &str,
@@ -6142,12 +6166,8 @@ fn send_chunk_to_peer(
     };
     let line = serde_json::to_string(&req).map_err(|e| e.to_string())?;
     writeln!(stream, "{line}").map_err(|e| format!("send header to {endpoint}: {e}"))?;
-    stream.write_all(payload).map_err(|e| format!("send chunk bytes to {endpoint}: {e}"))?;
-    stream.flush().map_err(|e| e.to_string())?;
-
-    let mut reader = BufReader::new(stream);
-    let resp_line = read_bounded_line_with_deadline(&mut reader, MAX_RPC_LINE_BYTES, Duration::from_secs(300))
-        .map_err(|e| format!("read encode response from {endpoint}: {e}"))?;
+    let (resp_line, mut reader) =
+        send_payload(stream, payload, Duration::from_secs(300)).map_err(|e| format!("encode on {endpoint}: {e}"))?;
     match serde_json::from_str::<RpcResponse>(resp_line.trim()).map_err(|e| e.to_string())? {
         RpcResponse::Encoded { worker_hostname, elapsed_ms, payload_len, .. } => {
             if payload_len > MAX_CHUNK_BYTES {
@@ -6565,6 +6585,49 @@ fn probe_drm_vram_mib(vendor: &str) -> Option<u64> {
 mod tests {
     use super::*;
 
+    /// How long an answer may take before it counts as none. Generous: a busy machine is not what these tests are about.
+    const ANSWER_LIMIT: Duration = Duration::from_secs(30);
+
+    /// A worker in a thread of this process, on a port of this PC that the system chose.
+    struct TestWorker {
+        port: u16,
+        stop: Arc<AtomicBool>,
+        thread: std::thread::JoinHandle<Result<(), String>>,
+    }
+
+    impl TestWorker {
+        /// Start it. It listens when this returns.
+        fn start(state: &Arc<ClusterRuntimeState>) -> Self {
+            let (ready, bound) = std::sync::mpsc::channel();
+            let stop = Arc::new(AtomicBool::new(false));
+            let (stopped, state) = (Arc::clone(&stop), Arc::clone(state));
+            let thread = std::thread::spawn(move || {
+                run_worker_daemon_with_notify("127.0.0.1", 0, None, &state, &stopped, Some(ready))
+            });
+            let port = bound.recv_timeout(ANSWER_LIMIT).unwrap().unwrap().port();
+            Self { port, stop, thread }
+        }
+
+        /// Start one that only has a secret.
+        fn with_secret(secret: &str) -> Self {
+            let cfg = ClusterConfig {
+                role: ClusterRole::Worker,
+                shared_secret: secret.to_owned(),
+                ..ClusterConfig::default()
+            };
+            Self::start(&Arc::new(ClusterRuntimeState::from_config(&cfg, None, None)))
+        }
+
+        fn endpoint(&self) -> String {
+            format!("127.0.0.1:{}", self.port)
+        }
+
+        fn end(self) {
+            self.stop.store(true, Ordering::Relaxed);
+            self.thread.join().unwrap().unwrap();
+        }
+    }
+
     #[allow(clippy::too_many_arguments)] // concise test fixture builder
     fn sample_node(
         hostname: &str,
@@ -6949,15 +7012,10 @@ mod tests {
     #[test]
     #[allow(clippy::too_many_lines)] // full end-to-end TCP LAN pairing, wire-audit, replay & revocation test
     fn lan_pairing_rpc_flow_end_to_end_zero_plaintext_replay_protection_and_revocation() {
-        let listener = TcpListener::bind("127.0.0.1:0").expect("ephemeral port");
-        let port = listener.local_addr().expect("addr").port();
-        drop(listener);
-
         let cfg = ClusterConfig {
             role: ClusterRole::Worker,
             cluster_name: "Studio Cluster".to_owned(),
             shared_secret: "ClusterSecret12345678901".to_owned(),
-            control_port: port,
             ..ClusterConfig::default()
         };
         let state = Arc::new(ClusterRuntimeState::from_config(&cfg, None, None));
@@ -6968,28 +7026,22 @@ mod tests {
             g.pairing_wrong_guess_delay = Duration::from_millis(10); // fast in this flow test; 400ms tested above
         }
 
-        let stop = Arc::new(AtomicBool::new(false));
-        let stop_bg = Arc::clone(&stop);
-        let state_bg = Arc::clone(&state);
-        let handle = std::thread::spawn(move || {
-            let _ = run_worker_daemon_with_state("127.0.0.1", port, None, &state_bg, &stop_bg);
-        });
-        std::thread::sleep(Duration::from_millis(60));
-        let ep = format!("127.0.0.1:{port}");
+        let worker = TestWorker::start(&state);
+        let (ep, port) = (worker.endpoint(), worker.port);
 
         // 1. Before pairing: read-only Discover reports "Available to Pair", while Ping & Encode are REJECTED.
-        let avail = probe_available_peer(&ep, Duration::from_secs(2)).expect("discover succeeds read-only");
+        let avail = probe_available_peer(&ep, ANSWER_LIMIT).expect("discover succeeds read-only");
         assert!(!avail.paired);
         assert_eq!(avail.status_label, "Available to Pair");
 
-        let ping_err = probe_peer(&ep, &cfg.shared_secret, Duration::from_secs(2)).expect_err("unpaired rejected");
+        let ping_err = probe_peer(&ep, &cfg.shared_secret, ANSWER_LIMIT).expect_err("unpaired rejected");
         assert!(ping_err.contains("unpaired LAN peer"), "unexpected error: {ping_err}");
         let enc_err = send_chunk_to_peer(&ep, &cfg.shared_secret, 0, "mp4", ClusterCodec::H264, b"x")
             .expect_err("encode rejected");
         assert!(enc_err.contains("unpaired LAN peer"), "unexpected encode error: {enc_err}");
 
         // 2. Pairing without an offer or with an expired/wrong 6-digit code fails.
-        assert!(pair_with_lan_peer(&ep, "123456", port, Duration::from_secs(2)).is_err());
+        assert!(pair_with_lan_peer(&ep, "123456", port, ANSWER_LIMIT).is_err());
         state.set_pairing_offer(PairingOffer {
             code: "654321".to_owned(),
             created_unix: 100,
@@ -6997,20 +7049,17 @@ mod tests {
             failed_attempts: 0,
             issued_challenges: 0,
         });
-        assert!(pair_with_lan_peer(&ep, "654321", port, Duration::from_secs(2)).is_err());
+        assert!(pair_with_lan_peer(&ep, "654321", port, ANSWER_LIMIT).is_err());
 
         // 3. Valid 6-digit pairing offer succeeds via 2-step challenge-response (zero plaintext code/token on wire!).
         let offer = state.create_pairing_offer().expect("create offer");
         let wrong = if offer.code == "111111" { "222222" } else { "111111" };
-        assert!(pair_with_lan_peer(&ep, wrong, port, Duration::from_secs(2)).is_err());
-        let paired = pair_with_lan_peer(&ep, &offer.code, port, Duration::from_secs(2)).expect("pairing succeeds");
+        assert!(pair_with_lan_peer(&ep, wrong, port, ANSWER_LIMIT).is_err());
+        let paired = pair_with_lan_peer(&ep, &offer.code, port, ANSWER_LIMIT).expect("pairing succeeds");
         assert_eq!(paired.address, "127.0.0.1");
         assert_eq!(paired.peer_token.len(), 64, "derived HMAC-SHA256 peer_token is 256-bit hex");
         assert_eq!(state.paired_lan_peers()[0].peer_token, paired.peer_token, "both sides derived identical token");
-        assert!(
-            pair_with_lan_peer(&ep, &offer.code, port, Duration::from_secs(2)).is_err(),
-            "single-use code consumed"
-        );
+        assert!(pair_with_lan_peer(&ep, &offer.code, port, ANSWER_LIMIT).is_err(), "single-use code consumed");
 
         // 4. Verify wire messages contain NEITHER the 6-digit code NOR the derived peer_token!
         let sample_complete_json = serde_json::to_string(&RpcRequest::PairComplete {
@@ -7035,7 +7084,7 @@ mod tests {
         assert!(!sample_approved_json.contains(&paired.peer_token), "PairApproved must not transmit peer_token");
 
         // 5. Now Ping authenticates cleanly using per-request timestamped nonce MAC!
-        let info = probe_peer(&ep, &paired.peer_token, Duration::from_secs(2)).expect("paired peer authenticates");
+        let info = probe_peer(&ep, &paired.peer_token, ANSWER_LIMIT).expect("paired peer authenticates");
         assert!(info.paired);
         assert!(info.cpu_cores >= 1);
 
@@ -7065,14 +7114,13 @@ mod tests {
 
         // 7. Revoke immediately invalidates access without restarting the daemon!
         assert!(state.revoke_peer("127.0.0.1"));
-        let revoked_err = probe_peer(&ep, &paired.peer_token, Duration::from_secs(2)).expect_err("revoked rejected");
+        let revoked_err = probe_peer(&ep, &paired.peer_token, ANSWER_LIMIT).expect_err("revoked rejected");
         assert!(
             revoked_err.contains("revoked") || revoked_err.contains("unpaired LAN peer"),
             "unexpected revoked error: {revoked_err}"
         );
 
-        stop.store(true, Ordering::Relaxed);
-        let _ = handle.join();
+        worker.end();
     }
 
     #[test]
@@ -7435,15 +7483,10 @@ mod tests {
         let cfg_path = td.path().join("cluster.toml");
         let sock_path = td.path().join("neodesk-cluster/daemon.sock");
 
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        drop(listener);
-
         let initial_secret = "InitialThunderboltSec123".to_owned();
         let cfg = ClusterConfig {
             role: ClusterRole::Coordinator,
             shared_secret: initial_secret.clone(),
-            control_port: port,
             peers: vec!["10.240.10.2:44710".to_owned()],
             ..ClusterConfig::default()
         };
@@ -7461,15 +7504,7 @@ mod tests {
             node_id: None,
         });
 
-        let (bound_tx, bound_rx) = std::sync::mpsc::channel();
-        let stop = Arc::new(AtomicBool::new(false));
-        let stop_bg = Arc::clone(&stop);
-        let state_bg = Arc::clone(&state);
-        let handle = std::thread::spawn(move || {
-            let _ = run_worker_daemon_with_notify("127.0.0.1", port, None, &state_bg, &stop_bg, Some(bound_tx));
-        });
-        assert!(bound_rx.recv_timeout(Duration::from_secs(2)).unwrap().is_ok());
-        std::thread::sleep(Duration::from_millis(60));
+        let worker = TestWorker::start(&state);
 
         // Verify Unix control socket permissions are strictly 0600!
         assert_eq!(fs::metadata(&sock_path).unwrap().permissions().mode() & 0o777, 0o600);
@@ -7497,7 +7532,7 @@ mod tests {
                 &serde_json::to_vec(&rejoin).unwrap(),
                 src,
                 Ipv4Addr::new(10, 240, 10, 1),
-                port,
+                worker.port,
                 &state,
             )
             .is_none()
@@ -7509,8 +7544,7 @@ mod tests {
         assert!(!state.revoked_peers().contains(&"10.240.10.2".to_owned()));
         assert!(!notify_daemon_unrevoke("10.240.10.2", Some(&sock_path)), "second unrevoke returns false");
 
-        stop.store(true, Ordering::Relaxed);
-        handle.join().unwrap();
+        worker.end();
         assert!(!sock_path.exists(), "control socket cleaned up on daemon stop");
     }
 
@@ -7669,9 +7703,9 @@ mod tests {
         });
 
         let ep = format!("127.0.0.1:{port}");
-        let deadline = Instant::now() + Duration::from_secs(3);
+        let deadline = Instant::now() + ANSWER_LIMIT;
         let err = loop {
-            match probe_peer(&ep, "wrong-secret", Duration::from_secs(2)) {
+            match probe_peer(&ep, "wrong-secret", ANSWER_LIMIT) {
                 Err(e) if e.contains("unauthorized") => break e,
                 Err(_) if Instant::now() < deadline => {
                     std::thread::sleep(Duration::from_millis(25));
@@ -7682,7 +7716,7 @@ mod tests {
         };
         assert!(err.contains("unauthorized"), "unexpected probe error: {err}");
 
-        let info = probe_peer(&ep, &secret, Duration::from_secs(2)).expect("valid secret must succeed");
+        let info = probe_peer(&ep, &secret, ANSWER_LIMIT).expect("valid secret must succeed");
         assert!(info.cpu_cores >= 1);
         assert!(info.ram_total_mib > 0);
 
@@ -7828,27 +7862,15 @@ Available devices:
                 .arg(&sample)
                 .status();
             if synth.is_ok_and(|s| s.success()) {
-                let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-                let port = listener.local_addr().unwrap().port();
-                drop(listener);
-                let stop = Arc::new(AtomicBool::new(false));
-                let stop_bg = Arc::clone(&stop);
-                let secret = "EncodeTestSecret12345678".to_owned();
-                let bg_secret = secret.clone();
-                let handle = std::thread::spawn(move || {
-                    let _ = run_worker_daemon("127.0.0.1", port, None, &bg_secret, &stop_bg);
-                });
-                std::thread::sleep(Duration::from_millis(80));
-
-                let ep = format!("127.0.0.1:{port}");
-                let rep = distributed_encode(&sample, &encoded, ClusterCodec::H264, &[ep], &secret)
+                let secret = "EncodeTestSecret12345678";
+                let worker = TestWorker::with_secret(secret);
+                let rep = distributed_encode(&sample, &encoded, ClusterCodec::H264, &[worker.endpoint()], secret)
                     .expect("distributed encode succeeds");
                 assert!(rep.chunks >= 1);
                 assert!(encoded.is_file() && fs::metadata(&encoded).unwrap().len() > 0);
                 assert!(probe_media_duration(&encoded).unwrap_or(0.0) >= 2.0);
 
-                stop.store(true, Ordering::Relaxed);
-                let _ = handle.join();
+                worker.end();
             }
         }
     }
@@ -7871,6 +7893,9 @@ Available devices:
                     let mut br = BufReader::new(stream.try_clone().unwrap());
                     let mut line = String::new();
                     let _ = br.read_line(&mut line);
+                    if let Ok(RpcRequest::EncodeChunk { payload_len, .. }) = serde_json::from_str(&line) {
+                        let _ = br.read_exact(&mut vec![0; payload_len]); // as a worker does before it answers
+                    }
                     let _ = writeln!(stream, "{}", serde_json::to_string(&resp).unwrap());
                     let _ = stream.write_all(trailing);
                     let _ = stream.flush();
@@ -7922,24 +7947,20 @@ Available devices:
             },
             b"",
         );
-        assert!(probe_peer(&ep_unexp, "sec", Duration::from_secs(2)).is_err());
+        assert!(probe_peer(&ep_unexp, "sec", ANSWER_LIMIT).is_err());
         h5.join().unwrap();
 
         // Real worker rejecting EncodeChunk with bad secret & zero-length payload
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        drop(listener);
-        let stop = Arc::new(AtomicBool::new(false));
-        let stop_bg = Arc::clone(&stop);
-        let wh = std::thread::spawn(move || {
-            let _ = run_worker_daemon("127.0.0.1", port, None, "GoodSecret12345678901234", &stop_bg);
-        });
-        std::thread::sleep(Duration::from_millis(60));
-        let ep = format!("127.0.0.1:{port}");
-        assert!(send_chunk_to_peer(&ep, "WrongSecret", 0, "mp4", ClusterCodec::Flac, b"x").is_err());
-        assert!(send_chunk_to_peer(&ep, "GoodSecret12345678901234", 0, "mp4", ClusterCodec::Flac, b"").is_err());
-        stop.store(true, Ordering::Relaxed);
-        wh.join().unwrap();
+        let worker = TestWorker::with_secret("GoodSecret12345678901234");
+        let ep = worker.endpoint();
+        let refused = |secret: &str, chunk: &[u8]| {
+            send_chunk_to_peer(&ep, secret, 0, "mp4", ClusterCodec::Flac, chunk).expect_err("refused")
+        };
+        let wrong = refused("WrongSecret", b"x");
+        assert!(wrong.contains(auth_rejection_message(RpcAuthDecision::Unauthorized)), "{wrong}");
+        let empty = refused("GoodSecret12345678901234", b"");
+        assert!(empty.contains("invalid media chunk size"), "{empty}");
+        worker.end();
 
         let _ = detect_gpus_from_sysfs(8192);
         let parsed = parse_llama_devices("CPU: ignore\nVulkan0: llvmpipe (100 MiB)\nVulkan1: no-parens\n");
@@ -8859,7 +8880,7 @@ Available devices:
         let handle = std::thread::spawn(move || {
             let _ = run_worker_daemon_with_notify("::", 0, None, &st_bg, &stop_bg, Some(tx));
         });
-        let bound_port = rx.recv_timeout(Duration::from_secs(2)).unwrap().expect("daemon bind").port();
+        let bound_port = rx.recv_timeout(ANSWER_LIMIT).unwrap().expect("daemon bind").port();
 
         // Open 8 silent TCP sockets from 127.0.0.1 (holding them open without sending any bytes).
         let mut silent_sockets = Vec::with_capacity(8);
@@ -8916,14 +8937,57 @@ Available devices:
                 Some(tx_timeout),
             );
         });
-        let addr2 = rx_timeout.recv_timeout(Duration::from_secs(2)).unwrap().expect("bind 2");
+        let addr2 = rx_timeout.recv_timeout(ANSWER_LIMIT).unwrap().expect("bind 2");
         let _silent: Vec<TcpStream> = (0..MAX_CONNS_PER_IP).map(|_| TcpStream::connect(addr2).unwrap()).collect();
-        std::thread::sleep(Duration::from_millis(350));
-        // After 200ms header timeout, all 4 silent connections were dropped and Ping from 127.0.0.1 succeeds!
-        assert!(probe_peer(&addr2.to_string(), &secret, Duration::from_secs(2)).is_ok());
+        // After the 200 ms header timeout, all 4 silent connections are dropped and Ping from 127.0.0.1 succeeds!
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while let Err(err) = probe_peer(&addr2.to_string(), &secret, ANSWER_LIMIT) {
+            assert!(Instant::now() < deadline, "the silent connections still hold their places: {err}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
 
         stop_timeout.store(true, Ordering::Relaxed);
         handle2.join().unwrap();
+    }
+
+    #[test]
+    fn the_answer_of_a_peer_that_reads_nothing_is_heard() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (mut peer, _) = listener.accept().unwrap();
+        send_error(&mut peer, "not paired").unwrap();
+        let closes = std::thread::spawn(move || {
+            peer.peek(&mut [0]).unwrap(); // the first bytes are there
+            drop(peer);
+        });
+        let (answer, _) = send_payload(stream, &vec![0; 1 << 24], Duration::from_secs(5)).unwrap();
+        assert!(answer.contains("not paired"), "{answer}");
+        closes.join().unwrap();
+    }
+
+    #[test]
+    fn a_refused_chunk_says_why_even_when_it_was_not_sent_completely() {
+        let (ready, bound) = std::sync::mpsc::channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_bg = Arc::clone(&stop);
+        let cfg = ClusterConfig {
+            role: ClusterRole::Worker,
+            shared_secret: "GoodSecret12345678901234".to_owned(),
+            ..ClusterConfig::default()
+        };
+        let state = Arc::new(ClusterRuntimeState::from_config(&cfg, None, None));
+        let worker = std::thread::spawn(move || {
+            let _ = run_worker_daemon_with_notify("127.0.0.1", 0, None, &state, &stop_bg, Some(ready));
+        });
+        let peer = bound.recv_timeout(Duration::from_secs(5)).unwrap().unwrap().to_string();
+
+        let chunk = vec![7_u8; 1 << 20]; // more than the connection holds by itself
+        for _ in 0..8 {
+            let refused = send_chunk_to_peer(&peer, "WrongSecret", 0, "mp4", ClusterCodec::Flac, &chunk).unwrap_err();
+            assert_eq!(refused, format!("peer {peer}: {}", auth_rejection_message(RpcAuthDecision::Unauthorized)));
+        }
+        stop.store(true, Ordering::Relaxed);
+        worker.join().unwrap();
     }
 
     #[test]
