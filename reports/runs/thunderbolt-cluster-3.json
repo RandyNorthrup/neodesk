@@ -1,0 +1,130 @@
+{
+  "schema_version": 2,
+  "provenance": {
+    "measured_at_utc": "2027-01-02T04:43:45+00:00",
+    "git_commit": "3d69842f92c88326a75f05079438f73f5b158711",
+    "run_index": 3,
+    "bridge_interface": "nd-cluster0",
+    "bridge_mtu": 65520,
+    "coordinator": {
+      "node_label": "macbook-air-t2",
+      "cpu": "Intel(R) Core(TM) i5-8210Y CPU @ 1.60GHz",
+      "cores": 4,
+      "ram_mib": 7795,
+      "kernel": "7.2.11-arch1-Watanare-T2-1-t2",
+      "ac_power": true,
+      "fabric_ip": "10.240.216.1"
+    },
+    "worker": {
+      "node_label": "neodesk-pc",
+      "cpu": "11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz",
+      "cores": 8,
+      "ram_mib": 15641,
+      "kernel": "7.3.9-zen1-1-zen",
+      "ac_power": true,
+      "fabric_ip": "10.240.51.150"
+    }
+  },
+  "raw_transport_tcp": {
+    "jumbo_ping_65000_df": {
+      "payload_bytes": 65000,
+      "packets_sent": 5,
+      "packets_received": 5,
+      "loss_pct": 0.0,
+      "min_rtt_ms": 6.193,
+      "avg_rtt_ms": 6.567,
+      "max_rtt_ms": 6.743
+    },
+    "tb4_nd_cluster0_mtu_65520_forward": {
+      "direction": "macbook-air-t2 -> neodesk-pc",
+      "payload_gib": 2,
+      "elapsed_s": 1.839,
+      "throughput_mib_s": 1113.4,
+      "throughput_gbps": 9.34
+    },
+    "tb4_nd_cluster0_mtu_65520_reverse": {
+      "direction": "neodesk-pc -> macbook-air-t2",
+      "payload_gib": 2,
+      "elapsed_s": 5.317,
+      "throughput_mib_s": 385.2,
+      "throughput_gbps": 3.23
+    }
+  },
+  "distributed_ffmpeg_encode": {
+    "source": "30s 1080p30 testsrc2 + stereo AAC (104.1 MiB MP4), ffprobe verified",
+    "h264_libx264_veryfast_crf21": {
+      "coordinator_solo_ms": 20765.8,
+      "worker_solo_ms": 9397.0,
+      "tb4_cluster_ms": 9828.6,
+      "speedup_vs_coordinator": 2.11,
+      "speedup_vs_worker": 0.96,
+      "output_duration_s": 30.12,
+      "output_bytes": 24985796,
+      "cluster_report": {
+        "input": "/tmp/tb4-src-1080p30.mp4",
+        "output": "/tmp/nd-tb4-bench-zkq7u86a/cl-h264-3.mp4",
+        "chunks": 4,
+        "total_ms": 9799,
+        "chunk_workers": [
+          [
+            0,
+            "neodesk",
+            3898
+          ],
+          [
+            1,
+            "randys-air",
+            4262
+          ],
+          [
+            2,
+            "neodesk",
+            3808
+          ],
+          [
+            3,
+            "randys-air",
+            2747
+          ]
+        ]
+      }
+    },
+    "hevc_libx265_fast_crf24": {
+      "coordinator_solo_ms": 85071.8,
+      "worker_solo_ms": 55193.5,
+      "tb4_cluster_ms": 36519.5,
+      "speedup_vs_coordinator": 2.33,
+      "speedup_vs_worker": 1.51,
+      "output_duration_s": 30.12,
+      "output_bytes": 31187231,
+      "cluster_report": {
+        "input": "/tmp/tb4-src-1080p30.mp4",
+        "output": "/tmp/nd-tb4-bench-zkq7u86a/cl-hevc-3.mp4",
+        "chunks": 4,
+        "total_ms": 36506,
+        "chunk_workers": [
+          [
+            0,
+            "neodesk",
+            16810
+          ],
+          [
+            1,
+            "randys-air",
+            22191
+          ],
+          [
+            2,
+            "neodesk",
+            16837
+          ],
+          [
+            3,
+            "randys-air",
+            11924
+          ]
+        ]
+      }
+    }
+  }
+}
