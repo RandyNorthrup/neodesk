@@ -747,7 +747,17 @@ fn walk_exes(dir: &Path, depth: usize, max_depth: usize, out: &mut BTreeMap<Path
                 let low = name.to_ascii_lowercase();
                 if matches!(
                     low.as_str(),
-                    "temp" | "tmp" | "package cache" | "winsxs" | "assembly" | "cache" | "windows" | "common files"
+                    "temp"
+                        | "tmp"
+                        | "package cache"
+                        | "winsxs"
+                        | "assembly"
+                        | "cache"
+                        | "windows"
+                        | "common files"
+                        | "internet explorer"
+                        | "windows media player"
+                        | "windows nt"
                 ) && depth <= 1
                 {
                     continue;
@@ -859,6 +869,12 @@ impl BeforeInstall {
             discover_shortcut_entries(pfx, self.started).into_iter().map(DiscoveredCandidate::from_shortcut);
         let exes = snapshot_prefix_exes(pfx).into_iter().filter(|(path, size)| self.exes.get(path) != Some(size));
         shortcuts.chain(exes.map(|(path, _)| DiscoveredCandidate::new(path, false, false))).collect()
+    }
+
+    /// Existing executables already in the prefix (marked `from_shortcut = false`), used only when
+    /// a reinstall or upgrade writes no `.lnk` files and leaves every binary's size unchanged.
+    fn existing_fallback(pfx: &Path) -> Vec<DiscoveredCandidate> {
+        snapshot_prefix_exes(pfx).into_keys().map(|path| DiscoveredCandidate::new(path, false, false)).collect()
     }
 }
 
@@ -1035,6 +1051,74 @@ fn pick_primary_launch(
         args: if cand.from_shortcut { cand.shortcut_args.clone() } else { Vec::new() },
         working_dir: if cand.from_shortcut { cand.shortcut_working_dir.clone() } else { None },
     })
+}
+
+fn pick_console_fallback(
+    candidates: &[DiscoveredCandidate],
+    pkg_id: &str,
+    pkg_name: &str,
+    commands: &[String],
+) -> Option<PathBuf> {
+    let (id_tail, base_clean) = package_id_tokens(pkg_id);
+    let name_clean: String =
+        pkg_name.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_ascii_lowercase();
+    let cmd_stems: HashSet<String> = commands
+        .iter()
+        .map(|c| c.trim().trim_end_matches(".exe").to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+
+    let mut best: Option<(i32, &PathBuf)> = None;
+    for cand in candidates {
+        if !cand.path.is_file()
+            || is_ignored_by_choco(&cand.path)
+            || is_noise_executable(&cand.path)
+            || is_windows_system_exe(&cand.path)
+        {
+            continue;
+        }
+        let Ok(info) = pe::inspect_path(&cand.path) else {
+            continue;
+        };
+        if info.arch == Architecture::Arm64
+            || matches!(info.binary_kind, BinaryKind::Installer(_))
+            || info.subsystem != Subsystem::Console
+        {
+            continue;
+        }
+        let rank = score_candidate(cand, Some(&info), &id_tail, &base_clean, &name_clean, &cmd_stems);
+        if best
+            .is_none_or(|(b_rank, b_path)| (rank, std::cmp::Reverse(&cand.path)) > (b_rank, std::cmp::Reverse(b_path)))
+        {
+            best = Some((rank, &cand.path));
+        }
+    }
+    best.map(|(_, path)| path.clone())
+}
+
+fn resolve_declared_command_bins(
+    candidates: &[DiscoveredCandidate],
+    pkg_id: &str,
+    pkg_name: &str,
+    commands: &[String],
+    primary_exe: &Path,
+    explicit_bins: &mut Vec<(String, PathBuf)>,
+) {
+    let cli_fallback = pick_console_fallback(candidates, pkg_id, pkg_name, commands);
+    for cmd in commands {
+        if !explicit_bins.iter().any(|(c, _)| c.eq_ignore_ascii_case(cmd)) {
+            let wanted = cmd.trim_end_matches(".exe");
+            let matched = candidates
+                .iter()
+                .find(|cand| {
+                    cand.path.file_stem().and_then(|s| s.to_str()).is_some_and(|st| st.eq_ignore_ascii_case(wanted))
+                })
+                .map(|c| c.path.clone())
+                .or_else(|| cli_fallback.clone())
+                .unwrap_or_else(|| primary_exe.to_path_buf());
+            explicit_bins.push((cmd.clone(), matched));
+        }
+    }
 }
 
 fn append_console_cli_bins(
@@ -1840,6 +1924,9 @@ pub(crate) fn install_winget_payload(
 
     let mut candidates = explicit_candidates;
     candidates.extend(before.arrived(pfx));
+    if candidates.is_empty() {
+        candidates.extend(BeforeInstall::existing_fallback(pfx));
+    }
 
     let primary = named_by_package
         .or_else(|| pick_primary_launch(&candidates, pkg_id, display_name, &resolved.commands))
@@ -1849,20 +1936,14 @@ pub(crate) fn install_winget_payload(
     app_manifest.args = primary.args;
     app_manifest.working_dir = primary.working_dir;
 
-    for cmd in &resolved.commands {
-        if !explicit_bins.iter().any(|(c, _)| c.eq_ignore_ascii_case(cmd)) {
-            let matched = candidates
-                .iter()
-                .find(|cand| {
-                    cand.path
-                        .file_stem()
-                        .and_then(|s| s.to_str())
-                        .is_some_and(|st| st.eq_ignore_ascii_case(cmd.trim_end_matches(".exe")))
-                })
-                .map_or_else(|| primary_exe.clone(), |c| c.path.clone());
-            explicit_bins.push((cmd.clone(), matched));
-        }
-    }
+    resolve_declared_command_bins(
+        &candidates,
+        pkg_id,
+        display_name,
+        &resolved.commands,
+        &primary_exe,
+        &mut explicit_bins,
+    );
     append_console_cli_bins(&candidates, pkg_id, &primary_exe, &mut explicit_bins);
 
     finalize_pkg_registration(
@@ -2405,6 +2486,9 @@ pub fn install_choco_package(
     };
 
     state.candidates.extend(before.arrived(&pfx));
+    if state.candidates.is_empty() {
+        state.candidates.extend(BeforeInstall::existing_fallback(&pfx));
+    }
 
     let cmd_names: Vec<String> = state.explicit_bins.iter().map(|(c, _)| c.clone()).collect();
     let display_name = if info.title.is_empty() { info.id.clone() } else { info.title.clone() };
@@ -3910,5 +3994,72 @@ mod primary_launcher_selection_tests {
         let primary = pick_primary_launch(&candidates, "vlc", "VLC media player", &[]).expect("vlc primary");
         assert_eq!(primary.executable, vlc_exe);
         assert!(primary.args.is_empty(), "expected plain VLC shortcut with no args, got {:?}", primary.args);
+    }
+
+    #[test]
+    fn reinstall_without_shortcuts_retains_unchanged_executables_as_non_shortcuts() {
+        let td = tempfile::tempdir().expect("tempdir");
+        let pfx = td.path().join("ch-tool");
+        let tool_dir = pfx.join("pfx/drive_c/Program Files/MyTool");
+        let ie_dir = pfx.join("pfx/drive_c/Program Files/Internet Explorer");
+        fs::create_dir_all(&tool_dir).expect("mkdir tool");
+        fs::create_dir_all(&ie_dir).expect("mkdir ie");
+
+        let tool_exe = tool_dir.join("mytool.exe");
+        let ie_exe = ie_dir.join("iexplore.exe");
+        fs::write(&tool_exe, pe_binary(PE_SUBSYSTEM_CONSOLE)).expect("mytool.exe");
+        fs::write(&ie_exe, pe_binary(PE_SUBSYSTEM_GUI)).expect("iexplore.exe");
+
+        // Reinstall leaves file sizes unchanged and writes no .lnk shortcuts.
+        let before = BeforeInstall::look(&pfx);
+        assert_eq!(before.arrived(&pfx).len(), 0);
+        let fallback = BeforeInstall::existing_fallback(&pfx);
+        assert_eq!(fallback.len(), 1, "expected only mytool.exe (skipping Wine IE stub), got {fallback:?}");
+        assert_eq!(fallback[0].path, tool_exe);
+        assert!(!fallback[0].from_shortcut, "existing fallback must never impersonate a Start Menu shortcut");
+        let primary = pick_primary_launch(&fallback, "mytool", "MyTool", &[]).expect("reinstall primary");
+        assert_eq!(primary.executable, tool_exe);
+    }
+
+    #[test]
+    fn declared_command_aliases_resolve_to_console_binary_not_gui_launcher() {
+        let td = tempfile::tempdir().expect("tempdir");
+        let pfx = td.path().join("wg-python");
+        let dir = pfx.join("pfx/drive_c/Program Files/Python312");
+        fs::create_dir_all(&dir).expect("mkdir python");
+
+        let py_cli = dir.join("python.exe");
+        let py_gui = dir.join("pythonw.exe");
+        fs::write(&py_cli, pe_binary(PE_SUBSYSTEM_CONSOLE)).expect("python.exe");
+        fs::write(&py_gui, pe_binary(PE_SUBSYSTEM_GUI)).expect("pythonw.exe");
+
+        let candidates = vec![
+            DiscoveredCandidate::new(py_cli.clone(), false, false),
+            DiscoveredCandidate::from_shortcut(DiscoveredShortcut {
+                name: "IDLE (Python 3.12 64-bit)".to_owned(),
+                executable: py_gui.clone(),
+                args: vec![r"C:\Program Files\Python312\Lib\idlelib\idle.pyw".to_owned()],
+                working_dir: Some(dir),
+            }),
+        ];
+        let commands = vec!["python".to_owned(), "python3".to_owned()];
+        let primary =
+            pick_primary_launch(&candidates, "Python.Python.3.12", "Python 3.12", &commands).expect("primary");
+        assert_eq!(primary.executable, py_gui);
+
+        let mut explicit_bins = Vec::new();
+        resolve_declared_command_bins(
+            &candidates,
+            "Python.Python.3.12",
+            "Python 3.12",
+            &commands,
+            &primary.executable,
+            &mut explicit_bins,
+        );
+        assert!(explicit_bins.iter().any(|(c, p)| c == "python" && p == &py_cli), "{explicit_bins:?}");
+        assert!(
+            explicit_bins.iter().any(|(c, p)| c == "python3" && p == &py_cli),
+            "python3 alias must target console python.exe, not GUI pythonw.exe: {explicit_bins:?}"
+        );
     }
 }
