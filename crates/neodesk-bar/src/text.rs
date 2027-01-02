@@ -18,7 +18,6 @@
 
 /// Waybar's clock format.
 pub const CLOCK_FORMAT: &str = "%a %b %d  %I:%M %p";
-const MINUTES_PER_HOUR: f64 = 60.0;
 
 /// The clock: "Fri Nov 20  09:14 AM" (two spaces before the time, as in the Waybar format), in the process's locale
 /// as C's `strftime` writes it.
@@ -120,115 +119,34 @@ pub fn volume(state: Option<&VolumeState>) -> String {
     }
 }
 
-/// The battery's state as Waybar names it: the kernel's (`/sys/class/power_supply/BAT*/status`), or Plugged.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Power {
-    /// Discharging.
-    Discharging,
-    /// Charging.
-    Charging,
-    /// Full.
-    Full,
-    /// Not charging.
-    NotCharging,
-    /// Waybar's own: on the charger while the battery says discharging or not charging.
-    Plugged,
-    /// Unknown.
-    Unknown,
-}
+pub use neodesk_core::battery::{BatteryKind, BatterySnapshot, format_duration, status_text};
 
-impl Power {
-    /// Every state, in the Python enum's order.
-    pub const ALL: [Power; 6] =
-        [Power::Discharging, Power::Charging, Power::Full, Power::NotCharging, Power::Plugged, Power::Unknown];
-
-    /// The state's name, as the kernel (or Waybar) writes it.
-    #[must_use]
-    pub fn name(self) -> &'static str {
-        match self {
-            Power::Discharging => "Discharging",
-            Power::Charging => "Charging",
-            Power::Full => "Full",
-            Power::NotCharging => "Not charging",
-            Power::Plugged => "Plugged",
-            Power::Unknown => "Unknown",
-        }
-    }
-
-    /// The state named `name`, if it is one.
-    #[must_use]
-    pub fn from_name(name: &str) -> Option<Power> {
-        Power::ALL.into_iter().find(|power| power.name() == name)
-    }
-}
-
-/// Charge, state and Waybar's estimate.
-///
-/// `hours` is Waybar's `time_remaining`, a C float: hours until empty when positive, until full when negative, 0
-/// when there is no estimate.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct BatteryState {
-    /// Percent.
-    pub capacity: i64,
-    /// State.
-    pub power: Power,
-    /// Waybar's estimate.
-    pub hours: f64,
-}
-
-/// The battery item: On battery <n>%, Charging <n>% or Plugged in <n>% ("" when there is no battery).
-///
-/// Full is labelled as plugged in: it is reported while on the charger. Unknown counts as on battery, Waybar's
-/// default format.
+/// The battery item's tooltip, using the same unified status text as the Power flyout (`""` when no battery).
 #[must_use]
-pub fn battery(state: Option<&BatteryState>) -> String {
-    let Some(state) = state else { return String::new() };
-    match state.power {
-        Power::Charging => format!("Charging {}%", state.capacity),
-        Power::Full | Power::NotCharging | Power::Plugged => format!("Plugged in {}%", state.capacity),
-        Power::Discharging | Power::Unknown => format!("On battery {}%", state.capacity),
-    }
-}
-
-/// `value` rounded to a C float, as Waybar's battery arithmetic keeps it.
-#[must_use]
-#[allow(clippy::cast_possible_truncation)] // the point: a C float
-pub fn f32_of(value: f64) -> f64 {
-    f64::from(value as f32)
-}
-
-/// Waybar's `formatTimeRemaining`: "<H> h <M> min", truncated, in float arithmetic; "" under a minute.
-#[must_use]
-#[allow(clippy::cast_possible_truncation)] // truncation is Waybar's
-pub fn time_remaining(hours: f64) -> String {
-    let hours = hours.abs();
-    let whole = hours.trunc();
-    let minutes = f32_of(MINUTES_PER_HOUR * f32_of(hours - whole)).trunc() as i64;
-    let whole = whole as i64;
-    if whole == 0 && minutes == 0 {
-        return String::new();
-    }
-    format!("{whole} h {minutes} min")
-}
-
-/// The battery item's tooltip: "Empty in ..." / "Full in ..." with an estimate, else the state ("": none).
-///
-/// Under a minute the estimate is empty and the tooltip is "Empty in " with its space, as Waybar showed it.
-#[must_use]
-pub fn battery_tooltip(state: Option<&BatteryState>) -> String {
-    let Some(state) = state else { return String::new() };
-    if state.hours > 0.0 {
-        format!("Empty in {}", time_remaining(state.hours))
-    } else if state.hours < 0.0 {
-        format!("Full in {}", time_remaining(state.hours))
-    } else {
-        state.power.name().to_owned()
-    }
+pub fn battery_tooltip(state: Option<&BatterySnapshot>) -> String {
+    state.map_or_else(String::new, BatterySnapshot::status_text)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn snap(
+        percentage: f64,
+        kind: BatteryKind,
+        plugged_in: Option<bool>,
+        seconds_left: Option<f64>,
+    ) -> BatterySnapshot {
+        BatterySnapshot {
+            percentage,
+            kind,
+            plugged_in,
+            seconds_left,
+            power_watts: None,
+            health_percent: None,
+            charge_cycles: None,
+        }
+    }
 
     #[test]
     fn the_items_say_what_waybar_said() {
@@ -237,20 +155,42 @@ mod tests {
         assert_eq!(bluetooth(None), "BT Off");
         assert_eq!(volume(Some(&VolumeState { percent: 40, muted: false })), "Vol 40%");
         assert_eq!(volume(None), "Muted");
-        let full = BatteryState { capacity: 100, power: Power::Full, hours: 0.0 };
-        assert_eq!(battery(Some(&full)), "Plugged in 100%");
-        assert_eq!(battery_tooltip(Some(&full)), "Full");
+        let full = snap(100.0, BatteryKind::Full, Some(true), None);
+        assert_eq!(battery_tooltip(Some(&full)), "Plugged in, fully charged");
+        assert_eq!(battery_tooltip(None), "");
         assert_eq!(volume_tooltip("a\nb\u{2028}c"), "a b c");
     }
 
     #[test]
-    fn under_a_minute_the_estimate_is_empty() {
-        assert_eq!(time_remaining(0.01), "");
+    fn unified_battery_status_texts_agree_across_states_and_subminute_edges() {
         assert_eq!(
-            battery_tooltip(Some(&BatteryState { capacity: 5, power: Power::Discharging, hours: 0.01 })),
-            "Empty in "
+            battery_tooltip(Some(&snap(50.0, BatteryKind::Discharging, Some(true), None))),
+            "Plugged in, but still using the battery"
         );
-        assert_eq!(time_remaining(-1.5), "1 h 30 min");
+        assert_eq!(
+            battery_tooltip(Some(&snap(50.0, BatteryKind::Discharging, Some(true), Some(9000.0)))),
+            "Plugged in, but still using the battery, 2 h 30 min left"
+        );
+        assert_eq!(
+            battery_tooltip(Some(&snap(80.0, BatteryKind::NotCharging, Some(true), None))),
+            "Plugged in, not charging"
+        );
+        assert_eq!(
+            battery_tooltip(Some(&snap(80.0, BatteryKind::Unknown, Some(true), None))),
+            "Plugged in, not charging"
+        );
+        assert_eq!(
+            battery_tooltip(Some(&snap(99.0, BatteryKind::Charging, Some(true), Some(30.0)))),
+            "Charging, almost full"
+        );
+        assert_eq!(
+            battery_tooltip(Some(&snap(85.0, BatteryKind::Charging, Some(true), Some(5400.0)))),
+            "Charging, full in 1 h 30 min"
+        );
+        assert_eq!(
+            battery_tooltip(Some(&snap(5.0, BatteryKind::Discharging, Some(false), Some(36.0)))),
+            "On battery, less than 1 min left"
+        );
     }
 
     #[test]

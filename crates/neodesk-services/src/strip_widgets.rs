@@ -372,32 +372,19 @@ pub struct PowerSnapshot {
 /// Read battery wattage and charge from `/sys/class/power_supply`.
 #[must_use]
 pub fn read_power() -> PowerSnapshot {
-    let Ok(entries) = fs::read_dir("/sys/class/power_supply") else {
+    let Some(snap) = neodesk_core::battery::read_sysfs(Path::new(neodesk_core::battery::POWER_SUPPLY_DIR)) else {
         return PowerSnapshot { status: "AC".to_owned(), ..PowerSnapshot::default() };
     };
-    let mut bats: Vec<PathBuf> = entries
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| fs::read_to_string(p.join("type")).is_ok_and(|t| t.trim() == "Battery"))
-        .collect();
-    bats.sort();
-    let Some(bat) = bats.first() else {
-        return PowerSnapshot { status: "AC".to_owned(), ..PowerSnapshot::default() };
-    };
-    let percent =
-        fs::read_to_string(bat.join("capacity")).ok().and_then(|s| s.trim().parse::<u8>().ok()).unwrap_or(0).min(100);
-    let status = fs::read_to_string(bat.join("status")).ok().map_or_else(|| "AC".to_owned(), |s| s.trim().to_owned());
-    let watts = fs::read_to_string(bat.join("power_now"))
-        .ok()
-        .and_then(|s| s.trim().parse::<f64>().ok())
-        .map(|uw| uw.abs() / 1_000_000.0)
-        .or_else(|| {
-            let current_ua: f64 = fs::read_to_string(bat.join("current_now")).ok()?.trim().parse().ok()?;
-            let voltage_uv: f64 = fs::read_to_string(bat.join("voltage_now")).ok()?.trim().parse().ok()?;
-            Some((current_ua.abs() * voltage_uv.abs()) / 1_000_000_000_000.0)
-        })
-        .filter(|w| w.is_finite() && *w > 0.05 && *w < 500.0);
-    PowerSnapshot { has_battery: true, percent, status, watts }
+    let status = match snap.kind {
+        neodesk_core::battery::BatteryKind::Charging => "Charging",
+        neodesk_core::battery::BatteryKind::Discharging => "Discharging",
+        neodesk_core::battery::BatteryKind::Full => "Full",
+        neodesk_core::battery::BatteryKind::NotCharging => "Not charging",
+        neodesk_core::battery::BatteryKind::Unknown => "AC",
+    }
+    .to_owned();
+    let watts = snap.power_watts.filter(|w| w.is_finite() && *w > 0.05 && *w < 500.0);
+    PowerSnapshot { has_battery: true, percent: snap.whole_percent(), status, watts }
 }
 
 /// Live weather reading fetched from Open-Meteo (zero API keys required).

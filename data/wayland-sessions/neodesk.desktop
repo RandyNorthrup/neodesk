@@ -3,3 +3,4 @@ Name=NeoDesk
 Comment=NeoDesk Native Glass Desktop Environment
 Exec=/usr/bin/neodesk-comp --auto --quiet
 Type=Application
+DesktopNames=neodesk;GNOME

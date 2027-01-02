@@ -9,6 +9,7 @@ Usage: ends-on-request.py [WINE]
 
 from __future__ import annotations
 
+import contextlib
 import os
 import signal
 import subprocess
@@ -51,10 +52,16 @@ def wait_for_controllers(prefix: Path) -> bool:
     return False
 
 
+def signal_all(prefix: Path, number: signal.Signals) -> None:
+    """Send a signal to all processes of the prefix. Each one that ends can take others with it, so some are gone."""
+    for process in processes_of(prefix):
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(process, number)
+
+
 def ask_to_end(prefix: Path) -> dict[int, str]:
     """Send SIGTERM to all processes at once and return those that are still there after the limit."""
-    for number in processes_of(prefix):
-        os.kill(number, signal.SIGTERM)
+    signal_all(prefix, signal.SIGTERM)
     deadline = time.monotonic() + END_LIMIT
     while (left := processes_of(prefix)) and time.monotonic() < deadline:
         time.sleep(STEP)
@@ -82,8 +89,7 @@ def main() -> int:
             time.sleep(1)  # SDL installs its handlers right after it is loaded
             left = ask_to_end(prefix)
         finally:
-            for number in processes_of(prefix):
-                os.kill(number, signal.SIGKILL)
+            signal_all(prefix, signal.SIGKILL)
             program.wait()
     for number, name in left.items():
         sys.stdout.write(f"{name} ({number}) is still running {END_LIMIT:.0f} seconds after SIGTERM.\n")

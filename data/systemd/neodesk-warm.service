@@ -2,8 +2,8 @@
 Description=NeoDesk resident host (dock, launcher, overlays)
 Documentation=https://github.com/RandyNorthrup/neodesk
 ConditionUser=!@system
-PartOf=graphical-session.target
-After=graphical-session.target
+PartOf=neodesk-session.target
+After=neodesk-session.target
 
 [Service]
 ExecStart=/usr/bin/neodesk warm
@@ -20,4 +20,4 @@ TasksMax=128
 OOMScoreAdjust=-200
 
 [Install]
-WantedBy=graphical-session.target
+WantedBy=neodesk-session.target

@@ -1960,7 +1960,9 @@ fn build_detail_about(detail: &PackageDetail, profile: Option<&showcase::Storefr
         let url = detail.url.clone();
         url_btn.connect_clicked(move |_| {
             let mut run = |argv: &[String]| neodesk_core::launching::spawn_here(argv);
-            let _ = neodesk_core::launching::open_target(&url, &mut run);
+            if let Err(err) = neodesk_core::launching::open_target(&url, &mut run) {
+                neodesk_core::launching::tell_not_opened_in_background(err);
+            }
         });
         desc_card.append(&url_btn);
     }

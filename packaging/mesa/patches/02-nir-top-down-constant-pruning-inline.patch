@@ -24,7 +24,7 @@ cold shader cache: 118 comparable OpenCL programs dropped from 301 s to
 0.3 s (331x), VRFractalNoiseGPU from 26.6 s to 0.7 s (38x), and all 309/309
 Premiere OpenCL programs compiled without error in 88 s cold / 12 s warm.
 
-Signed-off-by: Randy Northrup <randy@neodesk.dev>
+Signed-off-by: Randy Northrup <randy.northrup@gmail.com>
 ---
 --- a/src/compiler/nir/nir_functions.c	2026-11-18 07:56:09.000000000 -0800
 +++ b/src/compiler/nir/nir_functions.c	2026-12-16 14:07:56.486243834 -0800

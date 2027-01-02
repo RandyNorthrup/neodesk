@@ -78,6 +78,14 @@ pub fn start_xwayland(state: &mut NeoDeskComp) -> Result<bool, String> {
                         Ok(active) => comp.x11_active = Some(active),
                         Err(err) => crate::log_line(&format!("X11 apps are not told of native windows: {err}")),
                     }
+                    match crate::x11_tray::X11TrayHost::start(&display) {
+                        Ok(tray) => {
+                            comp.x11_tray = Some(tray);
+                            comp.sync_xwayland_client_scale();
+                            comp.sync_x11_tray_work_areas();
+                        }
+                        Err(err) => crate::log_line(&format!("X11 system tray host did not start: {err}")),
+                    }
                     comp.tell_x11_apps_who_is_active();
                 }
             }
@@ -86,6 +94,7 @@ pub fn start_xwayland(state: &mut NeoDeskComp) -> Result<bool, String> {
                 comp.xwayland_client = None;
                 comp.xwayland_display = None;
                 comp.x11_active = None;
+                comp.x11_tray = None;
             }
         })
         .map_err(|err| format!("failed registering XWayland source: {err}"))?;
@@ -156,6 +165,9 @@ impl XwmHandler for NeoDeskComp {
     fn new_override_redirect_window(&mut self, _xwm: XwmId, _window: X11Surface) {}
 
     fn map_window_request(&mut self, _xwm: XwmId, surface: X11Surface) {
+        if self.x11_tray.as_ref().is_some_and(|tray| tray.owns_window(surface.window_id())) {
+            return;
+        }
         let _ = surface.set_mapped(true);
         let work_area = self.usable_work_area();
         let current = surface.last_configure();
@@ -169,6 +181,9 @@ impl XwmHandler for NeoDeskComp {
     }
 
     fn mapped_override_redirect_window(&mut self, _xwm: XwmId, surface: X11Surface) {
+        if self.x11_tray.as_ref().is_some_and(|tray| tray.owns_window(surface.window_id())) {
+            return;
+        }
         let loc = without_shadow(&surface, surface.last_configure()).loc;
         let window = Window::new_x11_window(surface);
         // A menu stays above the windows, whatever happens to them while it is open, and its app stays active.

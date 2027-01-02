@@ -328,28 +328,10 @@ pub const fn live_source_label(source: LiveSource) -> &'static str {
     }
 }
 
-/// Whether the machine is currently running on battery power (any discharging battery and no online AC supply).
+/// Whether the machine is currently running on battery power (system battery discharging and no online external charger).
 #[must_use]
 pub fn is_on_battery() -> bool {
-    let Ok(entries) = fs::read_dir("/sys/class/power_supply") else { return false };
-    let mut saw_battery = false;
-    let mut discharging = false;
-    for entry in entries.flatten() {
-        let dir = entry.path();
-        let kind = fs::read_to_string(dir.join("type")).unwrap_or_default();
-        if kind.trim().eq_ignore_ascii_case("Mains")
-            && fs::read_to_string(dir.join("online")).unwrap_or_default().trim() == "1"
-        {
-            return false;
-        }
-        if kind.trim().eq_ignore_ascii_case("Battery") {
-            saw_battery = true;
-            if fs::read_to_string(dir.join("status")).unwrap_or_default().trim().eq_ignore_ascii_case("Discharging") {
-                discharging = true;
-            }
-        }
-    }
-    saw_battery && discharging
+    !neodesk_core::battery::is_on_external_power(Path::new(neodesk_core::battery::POWER_SUPPLY_DIR))
 }
 
 /// Generate or reuse a cached PNG poster thumbnail for a video live wallpaper using `ffmpegthumbnailer`

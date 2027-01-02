@@ -1,0 +1,67 @@
+name: Follow upstream projects
+
+# NeoDesk is built on other projects (packaging/repo/upstreams.toml). Every day this looks for their new versions, for
+# the changes that concern NeoDesk, and for answers to NeoDesk's reports there. One issue holds the current state;
+# whatever is new comes as a comment on it.
+
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+  # A change to the list is tried out: the report goes to the run's summary, not to the issue.
+  pull_request:
+    paths:
+      - ".github/workflows/upstreams.yml"
+      - "packaging/repo/upstreams.*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: upstreams-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  follow:
+    name: Look for news
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TITLE: "Upstream projects: versions, changes and answers"
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Read the issue
+        run: |
+          number="$(gh issue list --state open --search "in:title \"$TITLE\"" --json number --jq '.[0].number // empty')"
+          echo "NUMBER=$number" >>"$GITHUB_ENV"
+          : >old.md
+          if [ -n "$number" ]; then
+            gh issue view "$number" --json body --jq .body >old.md
+          fi
+
+      - name: Ask the projects
+        run: |
+          python3 packaging/repo/upstreams.py old.md new.md news.md
+          cat news.md new.md >>"$GITHUB_STEP_SUMMARY"
+
+      - name: Renew the issue
+        if: github.event_name != 'pull_request'
+        run: |
+          if [ -z "$NUMBER" ]; then
+            gh issue create --title "$TITLE" --body-file new.md
+            exit 0
+          fi
+          # The issue's text says what is known, so it comes last: news that could not be posted are news again.
+          if [ -s news.md ]; then
+            gh issue comment "$NUMBER" --body-file news.md
+          fi
+          gh issue edit "$NUMBER" --body-file new.md

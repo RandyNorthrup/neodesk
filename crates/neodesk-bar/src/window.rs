@@ -29,7 +29,7 @@ use crate::flyouts::frame::Anchor;
 use crate::icons::{self, StatusIcon};
 use crate::label::BarLabel;
 use crate::sources::{Workspace, Workspaces};
-use crate::text::{self, BatteryState, BluetoothState, NetworkState, VolumeState};
+use crate::text::{self, BatterySnapshot, BluetoothState, NetworkState, VolumeState};
 use crate::thumbnails::{Preview, Store};
 use crate::tooltip::{self, Browse, Query, Tooltip, py_round};
 use crate::{layer, log, theming, tray};
@@ -182,7 +182,7 @@ pub struct State {
     /// The shown output's volume.
     pub volume: Option<VolumeState>,
     /// The battery.
-    pub battery: Option<BatteryState>,
+    pub battery: Option<BatterySnapshot>,
     /// The Notification Centre bell (`None` when the notification daemon is not on the bus).
     pub notifications: Option<StateSnapshot>,
     /// The default output's description ("" without one).

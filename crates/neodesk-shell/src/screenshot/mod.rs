@@ -1050,5 +1050,6 @@ fn open_file(path: &Path) {
     };
     if let Err(err) = opened {
         warn(&format!("{} could not be opened: {err}", path.display()));
+        neodesk_core::launching::tell_not_opened_in_background(err);
     }
 }

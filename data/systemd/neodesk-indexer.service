@@ -2,6 +2,8 @@
 Description=NeoDesk file index (live file and folder names for the launcher)
 Documentation=https://github.com/RandyNorthrup/neodesk
 ConditionUser=!@system
+PartOf=neodesk-session.target
+After=neodesk-session.target
 
 [Service]
 ExecStart=/usr/bin/neodesk indexer serve
@@ -18,4 +20,4 @@ MemoryMax=192M
 TasksMax=32
 
 [Install]
-WantedBy=default.target
+WantedBy=neodesk-session.target

@@ -1,6 +1,7 @@
 post_upgrade() {
 	if usr/bin/pacman-key -l >/dev/null 2>&1; then
 		usr/bin/pacman-key --populate neodesk >/dev/null 2>&1 || true
+		usr/bin/pacman-key --lsign-key 8BF83094A2916B445502C525C3576DEB0EE55194 >/dev/null 2>&1 || true
 	fi
 }
 
@@ -8,5 +9,6 @@ post_install() {
 	if [ -x usr/bin/pacman-key ]; then
 		usr/bin/pacman-key --init >/dev/null 2>&1 || true
 		usr/bin/pacman-key --populate neodesk >/dev/null 2>&1 || true
+		usr/bin/pacman-key --lsign-key 8BF83094A2916B445502C525C3576DEB0EE55194 >/dev/null 2>&1 || true
 	fi
 }

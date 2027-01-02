@@ -17,6 +17,7 @@ pub mod cursor;
 pub mod decor;
 pub mod drm;
 pub mod effects;
+mod frames;
 #[cfg(test)]
 mod gpu_test;
 pub mod handlers;
@@ -31,9 +32,11 @@ pub mod smooth_scroll;
 pub mod state;
 pub mod stop_signals;
 pub mod switching;
+mod takeover;
 pub mod touch;
 pub mod virtual_keyboard;
 pub mod x11_active;
+pub mod x11_tray;
 pub mod xwayland;
 
 use std::path::PathBuf;

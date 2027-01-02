@@ -21,7 +21,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::rc::Rc;
 
-use neodesk_core::compositor::monitors::{EdidInfo, parse_edid};
+use neodesk_core::compositor::monitors::{EdidInfo, MonitorStore, parse_edid};
 use neodesk_core::compositor::neodesk::WireMode;
 use neodesk_core::shortcuts::Modifiers;
 use smithay::backend::allocator::gbm::{GbmAllocator, GbmBufferFlags, GbmDevice};
@@ -79,6 +79,7 @@ use crate::decor::{
 };
 use crate::ipc;
 use crate::state::{DrmMonitorChange, NeoDeskComp, OutputMeta};
+use crate::takeover::{keep_screens_on, property_of};
 use smithay::backend::renderer::element::utils::{Relocate, RelocateRenderElement};
 use smithay::backend::renderer::element::{Element, Id};
 use smithay::backend::renderer::utils::CommitCounter;
@@ -881,15 +882,8 @@ fn wire_modes_of(modes: &[DrmMode]) -> Vec<WireMode> {
 
 /// Read and parse a connector's VESA EDID blob when the kernel exposes it.
 fn read_connector_edid(device: &DrmDevice, conn: connector::Handle) -> Option<EdidInfo> {
-    let props = device.get_properties(conn).ok()?;
-    for (&prop_handle, &raw_value) in props.as_props_and_values().0.iter().zip(props.as_props_and_values().1.iter()) {
-        let Ok(info) = device.get_property(prop_handle) else { continue };
-        if info.name().to_str().ok() == Some("EDID") && raw_value != 0 {
-            let blob = device.get_property_blob(raw_value).ok()?;
-            return parse_edid(&blob);
-        }
-    }
-    None
+    let (_, blob) = property_of(device, conn, "EDID").ok()??;
+    parse_edid(&device.get_property_blob(blob).ok()?)
 }
 
 /// Find the DRM mode on `modes` matching `wanted` (within 0.5 Hz).
@@ -1439,17 +1433,41 @@ const FAILED_FRAMES_BEFORE_RESET: u32 = 30;
 /// Return `true` when the kernel DRM connector has the `"non-desktop"` property set to non-zero
 /// (characteristic of direct-mode VR headsets such as Valve Index, HTC Vive, Bigscreen Beyond, and PSVR2).
 fn connector_is_non_desktop(device: &DrmDevice, conn: connector::Handle) -> bool {
-    let Ok(props) = device.get_properties(conn) else {
-        return false;
-    };
-    props.into_iter().any(|(prop_handle, value)| {
-        value != 0
-            && device
-                .get_property(prop_handle)
-                .ok()
-                .and_then(|info| info.name().to_str().ok().map(str::to_owned))
-                .is_some_and(|name| name == "non-desktop")
-    })
+    property_of(device, conn, "non-desktop").is_ok_and(|found| found.is_some_and(|(_, value)| value != 0))
+}
+
+/// The screens that `NeoDesk` lights when it starts: a monitor is there, and the user hasn't turned it off. When every
+/// one was turned off, all of them, because one is lit anyway.
+fn screens_to_light(
+    device: &DrmDevice,
+    other_gpu_names: &HashSet<String>,
+    monitors: &MonitorStore,
+) -> Vec<connector::Handle> {
+    let connectors = device.resource_handles().map_or_default(|res| res.connectors().to_vec());
+    let (on, off): (Vec<_>, Vec<_>) = connectors
+        .into_iter()
+        .filter_map(|conn| device.get_connector(conn, false).ok())
+        .filter(|info| info.state() == ConnectorState::Connected && !connector_is_non_desktop(device, info.handle()))
+        .partition(|info| {
+            let name =
+                disambiguate_connector_name(&connector_name(info.interface(), info.interface_id()), other_gpu_names);
+            let edid = read_connector_edid(device, info.handle()).map_or_else(String::new, |edid| edid.id_string());
+            monitors.find(&name, &edid).is_none_or(|saved| saved.config.enabled)
+        });
+    let screens = if on.is_empty() { off } else { on };
+    screens.iter().map(connector::Info::handle).collect()
+}
+
+/// Everything on `gpu` that another program drives at the moment, by its number.
+fn lent_parts(gpu: &GpuDevice, state: &NeoDeskComp) -> HashSet<u32> {
+    let leases = state.active_drm_leases.get(&gpu.primary_node).into_iter().flatten();
+    leases
+        .flat_map(|lease| {
+            let connectors = lease.connectors().map(|&c| u32::from(c));
+            let crtcs = lease.crtcs().map(|&c| u32::from(c));
+            connectors.chain(crtcs).chain(lease.planes().map(|&p| u32::from(p)))
+        })
+        .collect()
 }
 
 /// Format a human-readable VR headset / non-desktop connector description from EDID metadata.
@@ -1553,8 +1571,16 @@ impl DrmRuntime {
             .map_err(|err| format!("libseat open {}: {err}", path.display()))?;
         let device_fd = DrmDeviceFd::new(DeviceFd::from(raw_fd));
         let syncobj_fd = device_fd.clone();
-        let (drm_device, notifier) =
-            DrmDevice::new(device_fd.clone(), true).map_err(|err| format!("DrmDevice {}: {err}", path.display()))?;
+        let (mut drm_device, notifier) =
+            DrmDevice::new(device_fd.clone(), false).map_err(|err| format!("DrmDevice {}: {err}", path.display()))?;
+        let screens = screens_to_light(&drm_device, &rt.screen_names_except(dev_id), &state.monitor_store);
+        match keep_screens_on(&drm_device, &HashSet::new(), |screen, _| screens.contains(&screen)) {
+            Ok(kept) => log_drm(&format!("{}: screens that stay on: {}", path.display(), kept.len())),
+            Err(err) => {
+                log_drm(&format!("{}: every screen is switched off first: {err}", path.display()));
+                drm_device.reset_state().map_err(|err| format!("DrmDevice {}: {err}", path.display()))?;
+            }
+        }
         let gbm = GbmDevice::new(device_fd).map_err(|err| format!("GbmDevice {}: {err}", path.display()))?;
 
         let sw_fallback = std::env::var("NEODESK_SW_RENDER_FALLBACK").is_ok_and(|v| v == "1");
@@ -1783,7 +1809,7 @@ impl DrmRuntime {
                             }
                             // Deliver VSync-aligned frame callbacks right on page-flip completion so active
                             // video playback, animations, and scrolling stay locked to this monitor's refresh.
-                            Self::send_output_frames(comp, &output);
+                            comp.send_output_frames(&output);
                         }
                         if needs_next_frame {
                             comp.needs_redraw = true;
@@ -1815,12 +1841,7 @@ impl DrmRuntime {
         if !self.active {
             return;
         }
-        let other_gpu_names: HashSet<String> = self
-            .devices
-            .iter()
-            .filter(|&(&id, _)| id != dev_id)
-            .flat_map(|(_, other)| other.crtcs.values().map(|a| a.connector_name.clone()))
-            .collect();
+        let other_gpu_names = self.screen_names_except(dev_id);
         let Some(gpu) = self.devices.get_mut(&dev_id) else {
             return;
         };
@@ -2258,12 +2279,12 @@ impl DrmRuntime {
                         clear,
                     );
                 }
-                // Only send frame callbacks immediately when no page-flip VBlank is in flight (e.g. damage was
-                // empty so no flip was queued). When a flip IS queued, real hardware VBlank delivers the
-                // callback so video playback and animations stay strictly locked to the monitor's refresh rate
-                // with zero double-firing or dropped frames.
-                if !active.waiting_vblank {
-                    Self::send_output_frames(state, &active.output);
+                // The page flip tells the programs about the frame when it is done. Without a flip a timer does, at the
+                // time of the next refresh, so that the pace is the monitor's in both cases.
+                if active.waiting_vblank {
+                    state.frame_is_coming(&active.output);
+                } else {
+                    state.send_output_frames_at_next_refresh(&active.output);
                 }
             }
             resets.extend(gpu_resets.into_iter().map(|crtc| (*dev_id, crtc)));
@@ -2282,66 +2303,6 @@ impl DrmRuntime {
         self.caches.decor.retain(|address, _| live.contains(address.as_str()));
         self.caches.blur.retain(|surface, _| state.display_handle.object_info(surface.clone()).is_ok());
         self.reset_failed_outputs(&resets, state);
-    }
-
-    /// Notify mapped windows, layer surfaces, and lock surfaces belonging to `output` that a frame completed.
-    ///
-    /// Strictly scoped to `output` so multi-monitor setups (`eDP-1` + `DVI-I-1`, or mixed 60 Hz / 144 Hz panels)
-    /// never cross-fire out-of-phase `VBlank` callbacks into windows on other monitors. Mirrors do not duplicate
-    /// callbacks already driven by their primary output. Uses `Duration::ZERO` throttling because hardware DRM
-    /// `VBlank` already paces scanout to the panel's exact refresh rate.
-    fn send_output_frames(state: &mut NeoDeskComp, output: &Output) {
-        let (render_output, _, _) = state.render_target_for_output(output);
-        if render_output != *output {
-            // Mirrored output: its source primary output owns frame pacing for the mirrored windows/layers.
-            return;
-        }
-        let time = state.start_time.elapsed();
-        let now: smithay::wayland::commit_timing::Timestamp = Clock::<Monotonic>::new().now().into();
-        let no_throttle = Some(std::time::Duration::ZERO);
-        let mut barrier_released = false;
-        for window in state.space.elements() {
-            if state.window_belongs_to_output(window, output) {
-                if let Some(surf) = window.wl_surface()
-                    && NeoDeskComp::release_surface_frame_barriers(&surf, now)
-                {
-                    barrier_released = true;
-                }
-                window.send_frame(output, time, no_throttle, |_, _| Some(output.clone()));
-            }
-        }
-        if state.send_background_frames(output, time) | state.send_drag_picture_frame(output, time) {
-            barrier_released = true;
-        }
-        let layer_map = layer_map_for_output(output);
-        for layer in layer_map.layers() {
-            if NeoDeskComp::release_surface_frame_barriers(layer.wl_surface(), now) {
-                barrier_released = true;
-            }
-            layer.send_frame(output, time, no_throttle, |_, _| Some(output.clone()));
-        }
-        if let Some(lock_surface) = state.lock_surfaces.get(&output.name()) {
-            if NeoDeskComp::release_surface_frame_barriers(lock_surface.wl_surface(), now) {
-                barrier_released = true;
-            }
-            smithay::desktop::utils::send_frames_surface_tree(
-                lock_surface.wl_surface(),
-                output,
-                time,
-                no_throttle,
-                |_, _| Some(output.clone()),
-            );
-        }
-        if let CursorImageStatus::Surface(cursor_surf) = &state.cursor_status
-            && state.space.output_geometry(output).is_some_and(|geo| geo.to_f64().contains(state.pointer_location))
-        {
-            smithay::desktop::utils::send_frames_surface_tree(cursor_surf, output, time, no_throttle, |_, _| {
-                Some(output.clone())
-            });
-        }
-        if barrier_released {
-            state.needs_redraw = true;
-        }
     }
 
     fn any_waiting_vblank(&self) -> bool {
@@ -2372,6 +2333,15 @@ impl DrmRuntime {
         state.needs_redraw = true;
     }
 
+    /// Names of the screens on all graphics devices but `dev_id`.
+    fn screen_names_except(&self, dev_id: u64) -> HashSet<String> {
+        self.devices
+            .iter()
+            .filter(|&(&id, _)| id != dev_id)
+            .flat_map(|(_, other)| other.crtcs.values().map(|a| a.connector_name.clone()))
+            .collect()
+    }
+
     fn pause(&mut self) {
         self.active = false;
         for gpu in self.devices.values_mut() {
@@ -2382,7 +2352,15 @@ impl DrmRuntime {
     fn activate(&mut self, state: &mut NeoDeskComp) {
         self.active = true;
         for gpu in self.devices.values_mut() {
-            let _ = gpu.output_manager.lock().activate(true);
+            let lent = lent_parts(gpu, state);
+            let ours = |screen, crtc| gpu.crtcs.get(&crtc).is_some_and(|active| active.connector == screen);
+            let kept = keep_screens_on(gpu.output_manager.device(), &lent, ours);
+            if let Err(err) = &kept {
+                log_drm(&format!("{}: every screen is switched off first: {err}", gpu.primary_node));
+            }
+            if let Err(err) = gpu.output_manager.lock().activate(kept.is_err()) {
+                log_drm(&format!("{} could not be activated: {err}", gpu.primary_node));
+            }
             // A connector plugged in while paused was never lit: give it a fresh chance now.
             gpu.failed_connectors.clear();
             for active in gpu.crtcs.values_mut() {
@@ -2997,6 +2975,7 @@ pub fn run_drm(config: &CompConfig) -> Result<(), String> {
             rt.apply_monitor_changes(&mut state);
             if state.needs_redraw {
                 state.look_under_pointer();
+                state.watch_unseen_windows();
             }
             rt.render_all(&mut state);
             rt.any_waiting_vblank()

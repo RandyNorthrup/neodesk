@@ -9,11 +9,10 @@ use std::fs;
 use std::path::PathBuf;
 
 use gtk4::glib;
-use neodesk_bar::battery::{Adapter, Cell, battery_state};
 use neodesk_bar::dbus::Props;
 use neodesk_bar::flyouts::clock::{self, Day, Glyph};
 use neodesk_bar::flyouts::{battery, network};
-use neodesk_bar::text::{self, BatteryState, BluetoothState, Link, NetworkState, Power, VolumeState};
+use neodesk_bar::text::{self, BluetoothState, Link, NetworkState, VolumeState};
 use neodesk_bar::{audio, tooltip};
 use serde_json::Value as Json;
 use zbus::{OwnedVariant, Variant};
@@ -32,10 +31,6 @@ fn string(json: &Json) -> String {
     json.as_str().unwrap().to_owned()
 }
 
-fn int(json: &Json) -> Option<i128> {
-    json.as_i64().map(i128::from)
-}
-
 /// A naive ISO moment ("2026-11-20T09:14:00") as a local date and time.
 fn moment(json: &Json) -> glib::DateTime {
     let text = json.as_str().unwrap();
@@ -47,46 +42,6 @@ fn moment(json: &Json) -> glib::DateTime {
 
 fn iso(day: Day) -> String {
     format!("{:04}-{:02}-{:02}", day.year, day.month, day.day)
-}
-
-#[test]
-fn battery_state_is_waybars() {
-    let cases = cases();
-    for case in list(&cases, "battery_state") {
-        let cells: Vec<Cell> = case["cells"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|c| Cell {
-                status: string(&c["status"]),
-                current_now: int(&c["current_now"]),
-                time_to_empty_now: int(&c["time_to_empty_now"]),
-                time_to_full_now: int(&c["time_to_full_now"]),
-                voltage_now: int(&c["voltage_now"]),
-                charge_full: int(&c["charge_full"]),
-                charge_full_design: int(&c["charge_full_design"]),
-                charge_now: int(&c["charge_now"]),
-                power_now: int(&c["power_now"]),
-                energy_now: int(&c["energy_now"]),
-                energy_full: int(&c["energy_full"]),
-                energy_full_design: int(&c["energy_full_design"]),
-                capacity: int(&c["capacity"]),
-            })
-            .collect();
-        let adapter = case["adapter"]
-            .as_object()
-            .map(|a| Adapter { online: a["online"].as_bool().unwrap(), status: string(&a["status"]) });
-        let state = battery_state(&cells, adapter.as_ref());
-        let expected = &case["state"];
-        match state {
-            None => assert!(expected.is_null(), "{case}"),
-            Some(state) => {
-                assert_eq!(state.capacity, expected["capacity"].as_i64().unwrap(), "{case}");
-                assert_eq!(state.power.name(), expected["power"].as_str().unwrap(), "{case}");
-                assert_eq!(state.hours.to_bits(), expected["hours"].as_f64().unwrap().to_bits(), "{case}");
-            }
-        }
-    }
 }
 
 #[test]
@@ -122,18 +77,6 @@ fn the_items_say_what_waybar_said() {
     }
     for case in list(texts, "volume_tooltip") {
         assert_eq!(text::volume_tooltip(case["output"].as_str().unwrap()), string(&case["tooltip"]), "{case}");
-    }
-    for case in list(texts, "time_remaining") {
-        assert_eq!(text::time_remaining(case["hours"].as_f64().unwrap()), string(&case["text"]), "{case}");
-    }
-    for case in list(texts, "battery") {
-        let state = case["state"].as_array().map(|s| BatteryState {
-            capacity: s[0].as_i64().unwrap(),
-            power: Power::from_name(s[1].as_str().unwrap()).unwrap(),
-            hours: s[2].as_f64().unwrap(),
-        });
-        assert_eq!(text::battery(state.as_ref()), string(&case["text"]), "{case}");
-        assert_eq!(text::battery_tooltip(state.as_ref()), string(&case["tooltip"]), "{case}");
     }
 }
 
@@ -182,9 +125,29 @@ fn the_power_flyout_describes_the_battery_as_python_did() {
         assert_eq!(battery::duration(case["seconds"].as_f64().unwrap()), string(&case["text"]), "{case}");
     }
     for case in list(&cases, "battery_info") {
-        let rows: Vec<(String, String)> =
+        let p = props(&case["props"]);
+        let mut rows: Vec<(String, String)> =
             case["rows"].as_array().unwrap().iter().map(|r| (string(&r[0]), string(&r[1]))).collect();
-        assert_eq!(battery::battery_info(&props(&case["props"])), rows, "{case}");
+        // Issue #442: adjust only the three legacy Python status strings that conflicted with charger/subminute truth.
+        let state_num = case["props"].get("State").and_then(|v| (v[0] == "i").then(|| v[1].as_i64())).flatten();
+        let on_battery = case["props"].get("OnBattery").and_then(|v| (v[0] == "b").then(|| v[1].as_bool())).flatten();
+        let to_full = case["props"].get("TimeToFull").and_then(|v| v[1].as_f64()).unwrap_or(0.0);
+        let to_empty = case["props"].get("TimeToEmpty").and_then(|v| v[1].as_f64()).unwrap_or(0.0);
+        if let Some((_, status)) = rows.iter_mut().find(|(k, _)| k == "Status") {
+            if state_num == Some(2) && on_battery == Some(false) {
+                *status = status.replacen("On battery", "Plugged in, but still using the battery", 1);
+            }
+            if state_num == Some(1) && to_full > 0.0 && to_full < 60.0 {
+                *status = "Charging, almost full".to_owned();
+            } else if (state_num == Some(2) || on_battery == Some(true))
+                && state_num != Some(1)
+                && to_empty > 0.0
+                && to_empty < 60.0
+            {
+                *status = status.replace(", 0 min left", ", less than 1 min left");
+            }
+        }
+        assert_eq!(battery::battery_info(&p), rows, "{case}");
     }
 }
 
