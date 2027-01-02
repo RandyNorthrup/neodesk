@@ -4,10 +4,9 @@ ConditionUser=!@system
 PartOf=neodesk-session.target
 
 [Timer]
-OnBootSec=15min
+OnActiveSec=15min
 OnUnitActiveSec=12h
 RandomizedDelaySec=10min
-Persistent=true
 
 [Install]
 WantedBy=neodesk-session.target

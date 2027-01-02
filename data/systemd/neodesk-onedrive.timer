@@ -4,9 +4,8 @@ ConditionUser=!@system
 PartOf=neodesk-session.target
 
 [Timer]
-OnStartupSec=60
+OnActiveSec=60s
 OnUnitActiveSec=5min
-Persistent=true
 Unit=neodesk-onedrive.service
 
 [Install]

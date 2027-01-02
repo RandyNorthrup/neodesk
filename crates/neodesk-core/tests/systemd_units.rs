@@ -142,6 +142,21 @@ fn user_units_define_exact_commands_and_session_lifetimes() {
                 "{name} must be WantedBy=neodesk-session.target, never global graphical-session/default/timers (#518)"
             );
         }
+        if path.extension().and_then(|e| e.to_str()) == Some("timer") {
+            assert!(
+                unit.contains_key(&("Timer".to_owned(), "OnActiveSec".to_owned())),
+                "{name} must schedule relative to session activation with OnActiveSec= (#518)"
+            );
+            assert!(
+                !unit.contains_key(&("Timer".to_owned(), "OnBootSec".to_owned()))
+                    && !unit.contains_key(&("Timer".to_owned(), "OnStartupSec".to_owned())),
+                "{name} must not use OnBootSec=/OnStartupSec= or it fires immediately on sign-in (#518)"
+            );
+            assert!(
+                !unit.contains_key(&("Timer".to_owned(), "Persistent".to_owned())),
+                "{name} uses monotonic timers only, so Persistent= has no effect (#518)"
+            );
+        }
     }
 }
 
