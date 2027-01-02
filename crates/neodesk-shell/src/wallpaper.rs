@@ -14,12 +14,13 @@ use std::time::UNIX_EPOCH;
 
 use gtk::prelude::*;
 use gtk4_layer_shell::{KeyboardMode, Layer};
+use neodesk_core::backdrop::{self, Image};
 use neodesk_core::config::{WallpaperConfig, expand_home};
 use neodesk_core::theme;
 use neodesk_services::compositor::sight::Sight;
 
 use crate::ui::layer;
-use crate::ui::pictures::{self, Pixels};
+use crate::ui::pictures;
 use crate::wallpaper_live::{self, ResolvedWallpaper};
 
 /// Image files a wallpaper may be.
@@ -144,15 +145,6 @@ pub fn background_for_theme(
     shown(None)
 }
 
-fn content_fit(fit: &str) -> gtk::ContentFit {
-    match fit {
-        "fit" => gtk::ContentFit::Contain,
-        "centre" => gtk::ContentFit::ScaleDown,
-        "stretch" => gtk::ContentFit::Fill,
-        _ => gtk::ContentFit::Cover,
-    }
-}
-
 /// A connector as a CSS class name.
 fn css_name(output: &str) -> String {
     let name: String = output.chars().map(|c| if c.is_alphanumeric() { c } else { '-' }).collect();
@@ -169,7 +161,8 @@ struct Surface {
     live_media: Option<gtk::MediaFile>,
 }
 
-type Shown = Option<(PathBuf, f64)>;
+/// The image of a monitor: its file, when that was changed, and how it was made to fit the monitor's pixels.
+type Shown = Option<(PathBuf, f64, (gtk::ContentFit, (i32, i32)))>;
 
 struct State {
     settings: WallpaperConfig,
@@ -215,18 +208,9 @@ impl Wallpaper {
         };
         let weak = Rc::downgrade(&wallpaper.state);
         monitors.connect_items_changed(move |_, _, _, _| {
-            // A burst of monitor events (a dock plugging in) becomes one sync, not one restyle per event.
-            let Some(state) = weak.upgrade() else { return };
-            if state.borrow().sync_queued {
-                return;
+            if let Some(state) = weak.upgrade() {
+                Self { state }.sync_soon();
             }
-            state.borrow_mut().sync_queued = true;
-            let idle_weak = Rc::downgrade(&state);
-            glib::idle_add_local_once(move || {
-                let Some(state) = idle_weak.upgrade() else { return };
-                state.borrow_mut().sync_queued = false;
-                Self { state }.sync();
-            });
         });
         let weak = Rc::downgrade(&wallpaper.state);
         glib::timeout_add_seconds_local(SLIDESHOW_CHECK_S, move || {
@@ -238,6 +222,19 @@ impl Wallpaper {
             glib::ControlFlow::Continue
         });
         wallpaper
+    }
+
+    /// A burst of monitor events (a dock plugging in) becomes one sync, not one restyle per event.
+    fn sync_soon(&self) {
+        if std::mem::replace(&mut self.state.borrow_mut().sync_queued, true) {
+            return;
+        }
+        let weak = Rc::downgrade(&self.state);
+        glib::idle_add_local_once(move || {
+            let Some(state) = weak.upgrade() else { return };
+            state.borrow_mut().sync_queued = false;
+            Self { state }.sync();
+        });
     }
 
     /// Follow compositor Game Mode, fullscreen occlusion, session lock, and monitor DPMS power so live
@@ -360,7 +357,7 @@ impl Wallpaper {
         }
         for (name, monitor) in &present {
             if !self.state.borrow().surfaces.contains_key(name) {
-                let surface = Self::surface(monitor, name);
+                let surface = self.surface(monitor, name);
                 self.state.borrow_mut().surfaces.insert(name.clone(), surface);
             }
             let (chosen, window, picture, provider) = {
@@ -389,8 +386,9 @@ impl Wallpaper {
             if colour_changed {
                 provider.load_from_string(&css);
             }
-            picture.set_content_fit(content_fit(&chosen.fit));
-            self.show_image(name, &picture, chosen.image.as_deref());
+            let fit = backdrop::content_fit(&chosen.fit);
+            picture.set_content_fit(fit);
+            self.show_image(name, &picture, chosen.image.as_deref(), (fit, backdrop::screen_size(monitor)));
             if !window.is_mapped() {
                 crate::trace::startup_frame(&window, "a wallpaper");
             }
@@ -398,8 +396,15 @@ impl Wallpaper {
         }
     }
 
-    /// Show `image` (static image OR live wallpaper video/GIF/package) on `picture`; nothing to do when already shown.
-    fn show_image(&self, name: &str, picture: &gtk::Picture, image: Option<&Path>) {
+    /// Show `image` (static image OR live wallpaper video/GIF/package) on `picture`, as large as `size` says; nothing to
+    /// do when already shown.
+    fn show_image(
+        &self,
+        name: &str,
+        picture: &gtk::Picture,
+        image: Option<&Path>,
+        size: (gtk::ContentFit, (i32, i32)),
+    ) {
         let resolved = image.and_then(wallpaper_live::resolve_media_source);
         let media_path = match &resolved {
             Some(ResolvedWallpaper::StaticImage(p)) => Some(p.as_path()),
@@ -409,7 +414,7 @@ impl Wallpaper {
         let wanted: Shown = media_path.and_then(|path| {
             let modified = std::fs::metadata(path).ok()?.modified().ok()?;
             let seconds = modified.duration_since(UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
-            Some((path.to_path_buf(), seconds)) // gone: the colour shows, as for no image
+            Some((path.to_path_buf(), seconds, size)) // gone: the colour shows, as for no image
         });
         if self.state.borrow().images.get(name) == Some(&wanted) {
             return;
@@ -424,7 +429,7 @@ impl Wallpaper {
             media.set_playing(false);
             media.clear();
         }
-        let Some((path, _)) = wanted.clone() else {
+        let Some((path, ..)) = wanted.clone() else {
             picture.set_paintable(None::<&gtk::gdk::Paintable>);
             return;
         };
@@ -448,7 +453,7 @@ impl Wallpaper {
             }
             return;
         }
-        let decoding = gio::spawn_blocking(move || decode(&path));
+        let decoding = gio::spawn_blocking(move || backdrop::load(&path, size.0, size.1));
         let (weak, picture, name) = (Rc::downgrade(&self.state), picture.clone(), name.to_owned());
         glib::spawn_future_local(async move {
             let Ok(decoded) = decoding.await else { return };
@@ -457,13 +462,11 @@ impl Wallpaper {
                 return; // another image was asked for meanwhile
             }
             match decoded {
-                Ok(Decoded::Pixels(pixels)) => {
-                    let mipmaps = larger_than_twice_the_screen(&picture, &pixels);
-                    picture.set_paintable(Some(&pictures::texture(&picture, &pixels, mipmaps)));
-                }
-                Ok(Decoded::Texture(texture)) => picture.set_paintable(Some(&texture)),
+                // No mipmaps: it is no larger than the screen shows it.
+                Ok(Image::Pixels(pixels)) => picture.set_paintable(Some(&pictures::texture(&picture, &pixels, false))),
+                Ok(Image::Texture(texture)) => picture.set_paintable(Some(&texture)),
                 Err(message) => {
-                    let shown = wanted.as_ref().map_or_default(|(p, _)| p.display().to_string());
+                    let shown = wanted.as_ref().map_or_default(|(p, ..)| p.display().to_string());
                     glib::g_warning!("neodesk-shell", "the wallpaper {shown} could not be shown: {message}");
                     picture.set_paintable(None::<&gtk::gdk::Paintable>);
                 }
@@ -471,7 +474,7 @@ impl Wallpaper {
         });
     }
 
-    fn surface(monitor: &gtk::gdk::Monitor, name: &str) -> Surface {
+    fn surface(&self, monitor: &gtk::gdk::Monitor, name: &str) -> Surface {
         let window = gtk::Window::builder().title(format!("Wallpaper {name}")).build();
         window.add_css_class(&format!("wallpaper-{}", css_name(name)));
         layer::init(&window, "neodesk-wallpaper", Layer::Background, KeyboardMode::None);
@@ -481,52 +484,21 @@ impl Wallpaper {
         let picture = gtk::Picture::builder().can_shrink(true).hexpand(true).vexpand(true).build();
         window.set_child(Some(&picture));
         let provider = crate::ui::style::add_provider("", gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 2);
+        // Another resolution or scale: the image is made for the new size.
+        let weak = Rc::downgrade(&self.state);
+        let resized = move || {
+            if let Some(state) = weak.upgrade() {
+                Self { state }.sync_soon();
+            }
+        };
+        monitor.connect_geometry_notify(glib::clone!(
+            #[strong]
+            resized,
+            move |_| resized()
+        ));
+        monitor.connect_scale_notify(move |_| resized());
         Surface { window, picture, provider, colour_css: String::new(), live_media: None }
     }
-}
-
-/// An image as decoded off the main loop: its pixels in a format the GPU is handed, or (any other format) the
-/// texture as decoded.
-enum Decoded {
-    Pixels(Pixels),
-    Texture(gtk::gdk::Texture),
-}
-
-/// Decode `path`. Eight-bit RGB stays as it is and eight-bit RGBA becomes premultiplied, as GTK's renderer converts
-/// it for its own copy; deeper formats stay the decoded texture, so their precision is kept.
-fn decode(path: &Path) -> Result<Decoded, String> {
-    use gtk::gdk::MemoryFormat as F;
-    let texture = gtk::gdk::Texture::from_filename(path).map_err(|e| e.message().to_owned())?;
-    let format = match texture.format() {
-        F::R8g8b8 => F::R8g8b8,
-        F::R8g8b8a8
-        | F::R8g8b8a8Premultiplied
-        | F::B8g8r8a8
-        | F::B8g8r8a8Premultiplied
-        | F::A8r8g8b8
-        | F::A8r8g8b8Premultiplied
-        | F::A8b8g8r8 => F::R8g8b8a8Premultiplied,
-        _ => return Ok(Decoded::Texture(texture)),
-    };
-    let mut downloader = gtk::gdk::TextureDownloader::new(&texture);
-    downloader.set_format(format);
-    let (bytes, stride) = downloader.download_bytes();
-    Ok(Decoded::Pixels(Pixels { bytes, width: texture.width(), height: texture.height(), stride, format }))
-}
-
-/// Whether `pixels` may be drawn at less than half their size on `widget`'s monitor (GTK's renderer then samples
-/// mipmaps, which a texture handed to it must already have).
-fn larger_than_twice_the_screen(widget: &gtk::Picture, pixels: &Pixels) -> bool {
-    let Some(monitor) = widget
-        .native()
-        .and_then(|native| native.surface())
-        .and_then(|surface| widget.display().monitor_at_surface(&surface))
-    else {
-        return true; // unknown: have them
-    };
-    let geometry = monitor.geometry();
-    let scale = monitor.scale_factor();
-    pixels.width > 2 * geometry.width() * scale || pixels.height > 2 * geometry.height() * scale
 }
 
 #[cfg(test)]
