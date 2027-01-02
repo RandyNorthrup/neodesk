@@ -1050,9 +1050,20 @@ pub fn try_generate_hex_nonce(byte_len: usize) -> Result<String, String> {
     try_generate_hex_nonce_from(Path::new("/dev/urandom"), byte_len)
 }
 
+fn read_random_vec_from(source: &Path, byte_len: usize) -> Result<Vec<u8>, String> {
+    let f = fs::File::open(source).map_err(|err| format!("OS CSPRNG ({}) unavailable: {err}", source.display()))?;
+    let mut bytes = Vec::with_capacity(byte_len);
+    f.take(u64::try_from(byte_len).unwrap_or(u64::MAX))
+        .read_to_end(&mut bytes)
+        .map_err(|err| format!("OS CSPRNG ({}) read failed: {err}", source.display()))?;
+    if bytes.len() != byte_len {
+        return Err(format!("OS CSPRNG ({}) read failed: short read ({}/{byte_len})", source.display(), bytes.len()));
+    }
+    Ok(bytes)
+}
+
 fn try_generate_hex_nonce_from(source: &Path, byte_len: usize) -> Result<String, String> {
-    let mut bytes = vec![0_u8; byte_len];
-    fill_random_bytes_from(source, &mut bytes)?;
+    let bytes = read_random_vec_from(source, byte_len)?;
     let mut out = String::with_capacity(byte_len * 2);
     for b in bytes {
         let _ = write!(out, "{b:02x}");
