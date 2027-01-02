@@ -12,6 +12,7 @@ use futures_util::StreamExt;
 use gtk::gdk;
 use gtk::prelude::*;
 use gtk4_session_lock::SessionLockInstance;
+use neodesk_core::backdrop;
 use neodesk_core::compositor::{PrimaryCandidate, choose_primary_monitor};
 use neodesk_core::theme::model::Theme;
 use neodesk_core::theme::render::neodesk_css;
@@ -269,15 +270,6 @@ fn attach_lock_accessories(overlay: &gtk::Overlay, entry: &gtk::Entry) -> Option
     battery_label
 }
 
-fn content_fit(fit: &str) -> gtk::ContentFit {
-    match fit {
-        "fit" => gtk::ContentFit::Contain,
-        "centre" => gtk::ContentFit::ScaleDown,
-        "stretch" => gtk::ContentFit::Fill,
-        _ => gtk::ContentFit::Cover,
-    }
-}
-
 /// Choose the primary (main) display connector from all currently connected GDK monitors using the canonical
 /// policy: explicit user preference -> built-in panel (`eDP-*`/`LVDS-*`/`DSI-*`) -> largest external monitor.
 fn select_primary_connector(display: &gdk::Display, preferred: Option<&str>) -> Option<String> {
@@ -448,8 +440,10 @@ impl LockController {
         overlay.set_vexpand(true);
 
         if let Backdrop::Image(path) = &self.resolved.backdrop {
-            let picture = gtk::Picture::for_filename(path);
-            picture.set_content_fit(content_fit(&self.resolved.wallpaper_fit));
+            let fit = backdrop::content_fit(&self.resolved.wallpaper_fit);
+            let shown = backdrop::load(path, fit, backdrop::screen_size(monitor)).map(backdrop::Image::into_texture);
+            let picture = gtk::Picture::builder().content_fit(fit).build();
+            picture.set_paintable(shown.ok().as_ref());
             picture.set_hexpand(true);
             picture.set_vexpand(true);
             overlay.set_child(Some(&picture));

@@ -17,6 +17,7 @@ use std::cell::RefCell;
 
 use gtk::gdk;
 use gtk::prelude::*;
+pub use neodesk_core::backdrop::Pixels;
 
 use super::gl::{self, Layout, Rows};
 
@@ -29,21 +30,6 @@ const MIN_GL: (i32, i32) = (3, 0); // sized formats, UNPACK_ROW_LENGTH and fence
 thread_local! {
     /// The pictures' own context, made once per display (GL contexts are used on the thread they were made on).
     static CONTEXT: RefCell<Option<gdk::GLContext>> = const { RefCell::new(None) };
-}
-
-/// A picture's pixels: rows of `stride` bytes, one byte a channel.
-#[derive(Debug, Clone)]
-pub struct Pixels {
-    /// The rows.
-    pub bytes: glib::Bytes,
-    /// Width in pixels.
-    pub width: i32,
-    /// Height in pixels.
-    pub height: i32,
-    /// Bytes from one row to the next.
-    pub stride: usize,
-    /// `R8g8b8` or `R8g8b8a8Premultiplied` go to the GPU; any other format stays a memory texture.
-    pub format: gdk::MemoryFormat,
 }
 
 /// Where a picture is kept.
@@ -61,16 +47,12 @@ pub enum Kept {
 pub fn texture(widget: &impl IsA<gtk::Widget>, pixels: &Pixels, mipmaps: bool) -> gdk::Texture {
     let (texture, kept) = match on_gpu(widget.as_ref(), pixels, mipmaps) {
         Ok(texture) => (texture, Kept::Gpu),
-        Err(reason) => (in_memory(pixels), Kept::Memory(reason)),
+        Err(reason) => (pixels.texture(), Kept::Memory(reason)),
     };
     if crate::trace::enabled() {
         glib::g_message!("neodesk-shell", "picture {}x{}: {kept:?}", pixels.width, pixels.height);
     }
     texture
-}
-
-fn in_memory(pixels: &Pixels) -> gdk::Texture {
-    gdk::MemoryTexture::new(pixels.width, pixels.height, pixels.format, &pixels.bytes, pixels.stride).upcast()
 }
 
 /// The layout GL reads `pixels` with, or why it cannot.

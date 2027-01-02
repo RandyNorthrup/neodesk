@@ -221,7 +221,7 @@ impl NeoDeskComp {
     }
 
     /// The screen that shows `surface`, be it a window, a panel, or a part or a menu of one.
-    fn output_with(&self, surface: &WlSurface) -> Option<&Output> {
+    pub(crate) fn output_with(&self, surface: &WlSurface) -> Option<&Output> {
         let mut root = surface.clone();
         while let Some(parent) = get_parent(&root) {
             root = parent;
@@ -237,6 +237,11 @@ impl NeoDeskComp {
                 None => layer_map_for_output(output).layer_for_surface(&root, WindowSurfaceType::TOPLEVEL).is_some(),
             })
             .or_else(|| self.outputs.first())
+    }
+
+    /// The time between two pictures of the screen that shows `surface`.
+    pub(crate) fn refresh_with(&self, surface: &WlSurface) -> Duration {
+        self.output_with(surface).map_or(crate::FRAME_INTERVAL, refresh_of)
     }
 
     /// The windows that no lit screen shows: minimized, on another workspace, locked away, or all screens are off.

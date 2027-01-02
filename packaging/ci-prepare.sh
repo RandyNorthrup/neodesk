@@ -16,6 +16,20 @@ setcap -r /usr/bin/sway
 sed -i 's/^#\(en_US.UTF-8 UTF-8\)/\1/' /etc/locale.gen
 locale-gen >/dev/null
 
+# PowerShell runs the install scripts of Chocolatey packages, and isn't in Arch's repositories: the one NeoDesk packages.
+# shellcheck disable=SC1091,SC2154 # the PKGBUILD, which says where it is and what its checksum is
+(
+	. "$workspace/packaging/powershell/PKGBUILD"
+	archive=$(mktemp)
+	curl -fsSL --retry 5 --retry-all-errors -o "$archive" "${source[0]#*::}"
+	echo "${sha256sums[0]}  $archive" | sha256sum --check --quiet
+	mkdir -p /opt/microsoft/powershell/7
+	tar -xzf "$archive" -C /opt/microsoft/powershell/7
+	rm "$archive"
+	chmod 755 /opt/microsoft/powershell/7/pwsh
+	ln -s /opt/microsoft/powershell/7/pwsh /usr/bin/pwsh
+)
+
 # The gates run unprivileged: as root, the tests of unreadable and unwritable files could not fail, and the desktop
 # never runs as root.
 useradd --create-home tester

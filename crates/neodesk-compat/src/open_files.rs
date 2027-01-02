@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use gtk::gio;
 use gtk::prelude::*;
 use neodesk_compat_core::file_types::{self, FILES_OPTION, MimeTypes};
-use neodesk_compat_core::prefix::{AppManifest, load_manifest, prefix_dir, save_manifest};
+use neodesk_compat_core::prefix::{AppManifest, load_manifest, lock_app, prefix_dir, save_manifest};
 use neodesk_core::compositor::neodesk::{NeoDeskComp, WireWindow};
 use neodesk_core::paths::XdgDirs;
 
@@ -55,7 +55,9 @@ pub fn refresh_when_saved(dirs: &XdgDirs, app_id: &str) -> Result<(), String> {
 /// If the app isn't there, or its menu entry or the MIME data can't be written.
 pub fn refresh(dirs: &XdgDirs, app_id: &str) -> Result<(), String> {
     let prefix = prefix_dir(dirs, app_id);
-    let manifest = load_manifest(&prefix).map_err(|err| format!("unknown Windows app '{app_id}': {err}"))?;
+    let unknown = |err: std::io::Error| format!("unknown Windows app '{app_id}': {err}");
+    let _lock = lock_app(&prefix).map_err(unknown)?; // it may just be removed, by now or while this waits
+    let manifest = load_manifest(&prefix).map_err(unknown)?;
     let last = fs::read_to_string(prefix.join(STAMP)).unwrap_or_default();
     if manifest.is_native_linux || last == registry_state(&prefix) + &entries_state(&manifest) {
         return Ok(());
@@ -382,6 +384,23 @@ mod tests {
         manifest.extra_desktop_entries.push(entries.join("other.desktop"));
         save_manifest(&prefix, &manifest).expect("manifest");
         (dirs, prefix)
+    }
+
+    #[test]
+    fn an_app_that_is_just_removed_gets_no_types() {
+        let home = tempfile::tempdir().expect("folder");
+        let (dirs, prefix) = installed(home.path(), MODEL);
+        let package = dirs.data_home.join("mime/packages/neodesk-win-app.xml");
+        let removal = lock_app(&prefix).expect("lock");
+        std::thread::scope(|scope| {
+            let reader = scope.spawn(|| refresh(&dirs, "app"));
+            std::thread::sleep(Duration::from_millis(200));
+            assert!(!package.exists(), "it has to wait for the removal");
+            fs::remove_dir_all(&prefix).expect("remove");
+            drop(removal);
+            reader.join().expect("thread").expect_err("there is no app any more");
+        });
+        assert!(!prefix.exists() && !package.exists(), "nothing of the app comes back");
     }
 
     #[test]

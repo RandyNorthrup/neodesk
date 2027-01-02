@@ -231,3 +231,38 @@ def test_every_crate_is_listed() -> None:
     table = (ROOT / "docs" / "wiki" / "Architecture.md").read_text(encoding="utf-8")
     rows = {name for row in re.findall(r"(?m)^\| (`.*?`) \|", table) for name in re.findall(r"`([\w-]+)`", row)}
     assert crates <= rows
+
+
+DOWNLOAD_DOCS = [
+    ROOT / "README.md",
+    ROOT / "docs" / "install.md",
+    ROOT / "docs" / "wiki" / "Installation-and-Setup.md",
+]
+R2_BASE = "https://pub-892d3117c73547cd9810eb3cced6b052.r2.dev"
+GH_RELEASES = "https://github.com/RandyNorthrup/neodesk/releases"
+
+
+def _workspace_version() -> str:
+    manifest = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))
+    version: str = manifest["workspace"]["package"]["version"]
+    return version
+
+
+@pytest.mark.parametrize("path", DOWNLOAD_DOCS, ids=lambda path: path.name)
+def test_download_links_and_checksums_match_current_version(path: Path) -> None:
+    """ISO download links and checksum file names always match the version in Cargo.toml (#498)."""
+    version = _workspace_version()
+    text = path.read_text(encoding="utf-8")
+
+    assert f"{GH_RELEASES}/download/v{version}/neodesk-os-online-{version}-x86_64.iso" in text
+    assert f"{R2_BASE}/releases/v{version}/neodesk-os-{version}-x86_64.iso" in text
+    assert f"{GH_RELEASES}/download/v{version}/ISO-SHA512SUMS" in text
+    assert f"{R2_BASE}/releases/v{version}/SHA512SUMS" in text
+    assert "sha512sum -c --ignore-missing ISO-SHA512SUMS" in text
+    assert "sha512sum -c --ignore-missing SHA512SUMS" in text
+    assert f"[`SHA512SUMS`]({GH_RELEASES}/latest)" not in text
+
+    iso_versions = set(re.findall(r"neodesk-os-(?:online-)?(\d+\.\d+\.\d+)-x86_64\.iso", text))
+    assert iso_versions == {version}, f"{path.name} references stale ISO versions: {iso_versions}"
+    url_versions = set(re.findall(r"releases/(?:download/)?v(\d+\.\d+\.\d+)/", text))
+    assert url_versions == {version}, f"{path.name} references stale release URLs: {url_versions}"

@@ -12,6 +12,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::SystemTime;
 
 use neodesk_compat_core::installer_script::{
     CatalogGame, InstallScript, ScriptFileSource, ScriptStep, ScriptVars, builtin_catalog_games,
@@ -168,6 +169,7 @@ pub fn execute_install_script<S: std::hash::BuildHasher>(
         sync_user_folder_links(&pfx_root, &dirs.home);
     }
 
+    let started = SystemTime::now();
     let mut resolved_files: BTreeMap<String, PathBuf> = BTreeMap::new();
     for file_spec in &script.files {
         match &file_spec.source {
@@ -437,7 +439,7 @@ pub fn execute_install_script<S: std::hash::BuildHasher>(
             manifest.working_dir = exe_path.parent().map(Path::to_path_buf);
         }
     } else if !is_native_linux {
-        let shortcuts = discover_installed_shortcuts(&pfx_root);
+        let shortcuts = discover_installed_shortcuts(&pfx_root, started);
         if let Some(primary) = shortcuts.first() {
             manifest.executable = primary.executable.to_string_lossy().into_owned();
             if manifest.args.is_empty() {
