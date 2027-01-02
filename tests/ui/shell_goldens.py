@@ -21,6 +21,7 @@ import gi
 gi.require_version("GdkPixbuf", "2.0")
 
 from tests.images import load_png, save_png  # noqa: E402 - after gi.require_version, as the imports above
+from tests.ui.harness import Session  # noqa: E402
 from tests.ui.shell_driver import BINARY, SCREEN, Screen, Shell, extents, name_of, running, wait_for  # noqa: E402
 
 GOLDEN = Path(__file__).parents[1] / "golden" / "shell"
@@ -42,6 +43,9 @@ mode = "colour"
 """
 SETTLE_S = 0.3
 PARK = (1, 1)  # the pointer waits in a corner, hovering over nothing
+# NeoDesk's GTK shows the keyboard's focus as long as the keyboard is used (packaging/gtk4). The distribution's GTK,
+# which the tests run on, hides it after 3 seconds unless told not to: a picture would depend on how soon it was taken.
+GTK_SETTINGS = "[Settings]\ngtk-keyboard-focus-visible-timeout=0\n"
 
 
 @dataclass(frozen=True)
@@ -159,7 +163,14 @@ SCENES = [
 def capture(tmp_path: Path, command: list[str] | None) -> dict[str, Screen]:
     """Every scene's picture, from ``command`` (the reference) or the native desktop process."""
     pictures: dict[str, Screen] = {}
-    with running(tmp_path, CONFIG, command=command, extra_env={"GSETTINGS_BACKEND": "memory"}) as shell:
+
+    def keep_the_focus(_session: Session) -> None:
+        folder = tmp_path / "home" / ".config" / "gtk-4.0"
+        folder.mkdir(parents=True)
+        (folder / "settings.ini").write_text(GTK_SETTINGS, encoding="utf-8")
+
+    backend = {"GSETTINGS_BACKEND": "memory"}
+    with running(tmp_path, CONFIG, command=command, extra_env=backend, prepare=keep_the_focus) as shell:
         shell.pointer(*PARK)
         wait_for(lambda: bool(shell.showing("NeoDesk dock", "button")))
         for scene in SCENES:
