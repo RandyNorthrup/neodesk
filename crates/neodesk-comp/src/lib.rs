@@ -34,6 +34,7 @@ pub mod switching;
 pub mod touch;
 pub mod virtual_keyboard;
 pub mod x11_active;
+pub mod x11_tray;
 pub mod xwayland;
 
 use std::path::PathBuf;

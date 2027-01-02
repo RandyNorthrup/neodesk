@@ -3929,6 +3929,15 @@ DRILLS = [
         r"alt_f4_closes_what_has_the_keyboard",
     ),
     Drill(
+        "neodesk-comp-x11-tray-host",
+        "X11 apps dock into the system tray and appear as StatusNotifierItems instead of empty windows (#474)",
+        "crates/neodesk-comp/src/x11_tray.rs",
+        "        let _ = self.conn.send_event(false, client_win, EventMask::NO_EVENT, embedded_msg);\n",
+        "        let _ = embedded_msg;\n",
+        (CARGO, "test", "-p", "neodesk-comp", "--locked", "--test", "x11_tray"),
+        r"client did not receive XEMBED_EMBEDDED_NOTIFY",
+    ),
+    Drill(
         "bus-gone-takes-no-program-with-it",
         "a name that vanishes because the bus is gone comes without a connection, and nothing aborts over it (#455)",
         "crates/neodesk-core/src/bus_names.rs",
