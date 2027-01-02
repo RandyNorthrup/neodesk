@@ -4,21 +4,21 @@
 # Arch's official `ggml` package uses dynamic backend loading (`/usr/lib/ggml/libggml-*.so`) but omits
 # the RPC backend and `ggml-rpc-server` binary; this package builds both directly against system `ggml`.
 pkgname=ggml-rpc-neodesk
-pkgver=1.3.0
-_llama_ver=1.2.0
+pkgver=1.4.0
+_llama_ver=1.3.0
 pkgrel=1
 pkgdesc="GGML distributed RPC backend plugin and ggml-rpc-server daemon for NeoDesk Thunderbolt Clusters"
 arch=('x86_64' 'aarch64')
 url="https://github.com/ggml-org/ggml"
 license=('MIT')
-depends=('ggml>=1.3.0' 'glibc' 'libgcc' 'libstdc++' 'libgomp')
+depends=('ggml>=1.4.0' 'glibc' 'libgcc' 'libstdc++' 'libgomp')
 makedepends=('cmake' 'ninja' 'git')
 provides=('ggml-rpc' 'llama-cpp-rpc')
 options=('!debug')
 source=("ggml-${pkgver}.tar.gz::https://github.com/ggml-org/ggml/archive/refs/tags/v${pkgver}.tar.gz"
         "llama.cpp-${_llama_ver}.tar.gz::https://github.com/ggml-org/llama.cpp/archive/refs/tags/v${_llama_ver}.tar.gz")
-sha256sums=('23607509b44d9a6ced6f0ebfbc19505c014a47395e8edd1082b1a9fc61322832'
-            '37b7738ab4410424bc0534720c39b9cfd0157f2ee99f971b2428f512c386f895')
+sha256sums=('73189376d02d4df570a08c0a7a6bfedaecb80a45fcff24311cbc622f3c048575'
+            'dd8df5a3c2ce85d42f6a5fbaedfaac9211916fa39c1ed5b2ddf34bbc6b1f097c')
 
 build() {
 	# Build only the dynamic `libggml-rpc.so` backend module linked against system `libggml-base.so.1`.
