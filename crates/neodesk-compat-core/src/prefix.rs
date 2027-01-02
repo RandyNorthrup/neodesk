@@ -1634,14 +1634,44 @@ fn arrived_since(path: &Path, since: SystemTime) -> bool {
     })
 }
 
-/// Scan an isolated prefix's Start Menu & Desktop `.lnk` files (and fall back to `Program Files`
-/// executables) to discover newly installed Windows applications automatically after an installer finishes.
+/// Returns `true` when a shortcut label describes a maintenance or alternate launch mode (such as
+/// VLC's "reset preferences and cache files" or "skinned" shortcuts) rather than the primary app.
+#[must_use]
+pub fn is_secondary_shortcut_name(name: &str) -> bool {
+    let low = name.to_ascii_lowercase();
+    ["reset", "safe mode", "troubleshoot", "repair", "skinned"].iter().any(|tok| low.contains(tok))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct ShortcutPriority {
+    secondary_name: bool,
+    has_args: bool,
+    arg_count: usize,
+    name_len: usize,
+    name_lower: String,
+}
+
+fn shortcut_priority_key(stem: &str, shortcut: &DiscoveredShortcut) -> ShortcutPriority {
+    ShortcutPriority {
+        secondary_name: is_secondary_shortcut_name(stem) || is_secondary_shortcut_name(&shortcut.name),
+        has_args: !shortcut.args.is_empty(),
+        arg_count: shortcut.args.len(),
+        name_len: shortcut.name.len(),
+        name_lower: shortcut.name.to_ascii_lowercase(),
+    }
+}
+
+/// Scan an isolated prefix's Start Menu & Desktop `.lnk` files only (without falling back to
+/// arbitrary `Program Files` executables).
+///
+/// When multiple shortcuts point to the same executable (e.g. VLC's main shortcut and its
+/// `--reset-config` / `-Iskins` shortcuts), the plain no-argument shortcut deterministically wins.
 ///
 /// Every app has its own `C:` drive, but the folders of the person in it, such as the desktop, are the real ones and
 /// hold the shortcuts of all other apps as well. From there only a shortcut counts that arrived since `since`, the
 /// start of the installation, and only when its program is on this app's own drive or arrived since then too.
 #[must_use]
-pub fn discover_installed_shortcuts(prefix_path: &Path, since: SystemTime) -> Vec<DiscoveredShortcut> {
+pub fn discover_shortcut_entries(prefix_path: &Path, since: SystemTime) -> Vec<DiscoveredShortcut> {
     let drive_c = prefix_path.join("pfx/drive_c");
     if !drive_c.is_dir() {
         return Vec::new();
@@ -1659,8 +1689,9 @@ pub fn discover_installed_shortcuts(prefix_path: &Path, since: SystemTime) -> Ve
             collect_files_recursive(&u.join("Desktop"), "lnk", 2, &mut lnk_files);
         }
     }
+    lnk_files.sort();
 
-    let mut seen_exes: BTreeMap<PathBuf, DiscoveredShortcut> = BTreeMap::new();
+    let mut seen_exes: BTreeMap<PathBuf, (ShortcutPriority, DiscoveredShortcut)> = BTreeMap::new();
     for lnk_path in lnk_files {
         let stem = lnk_path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
         if stem.is_empty() || is_noise_shortcut_or_exe(&stem.to_ascii_lowercase()) {
@@ -1696,54 +1727,79 @@ pub fn discover_installed_shortcuts(prefix_path: &Path, since: SystemTime) -> Ve
             .description
             .filter(|d| !d.trim().is_empty() && !is_noise_shortcut_or_exe(&d.to_ascii_lowercase()))
             .unwrap_or_else(|| stem.to_owned());
-        let args = parsed.arguments.map_or_default(|a| a.split_whitespace().map(str::to_owned).collect());
+        let args = parsed.arguments.map_or_default(|a| crate::pkgmgr::split_windows_args(&a));
         let working_dir = parsed
             .working_dir
             .as_deref()
             .and_then(|w| resolve_windows_path_in_drive_c(&drive_c, w))
             .or_else(|| resolved_exe.parent().map(Path::to_path_buf));
 
-        seen_exes.entry(resolved_exe.clone()).or_insert(DiscoveredShortcut {
-            name,
-            executable: resolved_exe,
-            args,
-            working_dir,
-        });
-    }
-
-    // Fallback: if the installer wrote no Start Menu `.lnk` files, inspect newly created Program Files `.exe`s.
-    if seen_exes.is_empty() {
-        let mut exes = Vec::new();
-        for root in [drive_c.join("Program Files"), drive_c.join("Program Files (x86)")] {
-            if let Ok(dirs) = fs::read_dir(&root) {
-                for entry in dirs.flatten() {
-                    let p = entry.path();
-                    let folder_lower = entry.file_name().to_string_lossy().to_ascii_lowercase();
-                    if matches!(
-                        folder_lower.as_str(),
-                        "common files" | "internet explorer" | "windows media player" | "windows nt"
-                    ) {
-                        continue;
-                    }
-                    collect_files_recursive(&p, "exe", 3, &mut exes);
+        let candidate = DiscoveredShortcut { name, executable: resolved_exe.clone(), args, working_dir };
+        let key = shortcut_priority_key(stem, &candidate);
+        match seen_exes.entry(resolved_exe) {
+            std::collections::btree_map::Entry::Vacant(vacant) => {
+                vacant.insert((key, candidate));
+            }
+            std::collections::btree_map::Entry::Occupied(mut occupied) => {
+                if key < occupied.get().0 {
+                    occupied.insert((key, candidate));
                 }
             }
         }
-        for exe in exes {
-            let fname = exe.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            let lower = fname.to_ascii_lowercase();
-            if is_noise_shortcut_or_exe(&lower) {
-                continue;
+    }
+
+    let mut out: Vec<DiscoveredShortcut> = seen_exes.into_values().map(|(_, sc)| sc).collect();
+    out.sort_by_key(|s| s.name.to_lowercase());
+    out
+}
+
+/// Scan an isolated prefix's Start Menu & Desktop `.lnk` files (and fall back to `Program Files`
+/// executables) to discover newly installed Windows applications automatically after an installer finishes, which was
+/// started at `since`.
+#[must_use]
+pub fn discover_installed_shortcuts(prefix_path: &Path, since: SystemTime) -> Vec<DiscoveredShortcut> {
+    let from_links = discover_shortcut_entries(prefix_path, since);
+    if !from_links.is_empty() {
+        return from_links;
+    }
+
+    let drive_c = prefix_path.join("pfx/drive_c");
+    if !drive_c.is_dir() {
+        return Vec::new();
+    }
+
+    let mut seen_exes: BTreeMap<PathBuf, DiscoveredShortcut> = BTreeMap::new();
+    // Fallback: if the installer wrote no Start Menu `.lnk` files, inspect newly created Program Files `.exe`s.
+    let mut exes = Vec::new();
+    for root in [drive_c.join("Program Files"), drive_c.join("Program Files (x86)")] {
+        if let Ok(dirs) = fs::read_dir(&root) {
+            for entry in dirs.flatten() {
+                let p = entry.path();
+                let folder_lower = entry.file_name().to_string_lossy().to_ascii_lowercase();
+                if matches!(
+                    folder_lower.as_str(),
+                    "common files" | "internet explorer" | "windows media player" | "windows nt"
+                ) {
+                    continue;
+                }
+                collect_files_recursive(&p, "exe", 3, &mut exes);
             }
-            let stem = exe.file_stem().and_then(|s| s.to_str()).unwrap_or("App").replace(['_', '-'], " ");
-            let working_dir = exe.parent().map(Path::to_path_buf);
-            seen_exes.entry(exe.clone()).or_insert(DiscoveredShortcut {
-                name: stem,
-                executable: exe,
-                args: Vec::new(),
-                working_dir,
-            });
         }
+    }
+    for exe in exes {
+        let fname = exe.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        let lower = fname.to_ascii_lowercase();
+        if is_noise_shortcut_or_exe(&lower) {
+            continue;
+        }
+        let stem = exe.file_stem().and_then(|s| s.to_str()).unwrap_or("App").replace(['_', '-'], " ");
+        let working_dir = exe.parent().map(Path::to_path_buf);
+        seen_exes.entry(exe.clone()).or_insert(DiscoveredShortcut {
+            name: stem,
+            executable: exe,
+            args: Vec::new(),
+            working_dir,
+        });
     }
 
     let mut out: Vec<DiscoveredShortcut> = seen_exes.into_values().collect();
@@ -2501,6 +2557,105 @@ mod tests {
             }
         }
         lnk_bytes
+    }
+
+    #[test]
+    fn shortcut_discovery_prefers_plain_shortcut_and_preserves_quoted_args() {
+        fn make_lnk(target: &str, desc: &str, workdir: &str, args: Option<&str>) -> Vec<u8> {
+            let mut flags = 0x02_u32 | 0x04 | 0x10 | 0x80;
+            if args.is_some() {
+                flags |= 0x20;
+            }
+            let mut bytes = vec![0_u8; 76];
+            bytes[0..4].copy_from_slice(&0x4C_u32.to_le_bytes());
+            bytes[4..20].copy_from_slice(&[
+                0x01, 0x14, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46,
+            ]);
+            bytes[20..24].copy_from_slice(&flags.to_le_bytes());
+            let mut local_path = target.as_bytes().to_vec();
+            local_path.push(0);
+            let mut info = vec![0_u8; 28 + local_path.len() + 1];
+            let link_info_size = u32::try_from(info.len()).unwrap();
+            info[0..4].copy_from_slice(&link_info_size.to_le_bytes());
+            info[4..8].copy_from_slice(&28_u32.to_le_bytes());
+            info[8..12].copy_from_slice(&1_u32.to_le_bytes());
+            info[16..20].copy_from_slice(&28_u32.to_le_bytes());
+            let suffix_off = u32::try_from(28 + local_path.len()).unwrap();
+            info[24..28].copy_from_slice(&suffix_off.to_le_bytes());
+            info[28..28 + local_path.len()].copy_from_slice(&local_path);
+            bytes.extend_from_slice(&info);
+            for s in [desc, workdir].into_iter().chain(args) {
+                let units: Vec<u16> = s.encode_utf16().collect();
+                bytes.extend_from_slice(&u16::try_from(units.len()).unwrap().to_le_bytes());
+                for u in units {
+                    bytes.extend_from_slice(&u.to_le_bytes());
+                }
+            }
+            bytes
+        }
+
+        let td = tempfile::tempdir().unwrap();
+        let pfx = td.path().join("pfx-root");
+        let vlc_dir = pfx.join("pfx/drive_c/Program Files/VideoLAN/VLC");
+        let py_dir = pfx.join("pfx/drive_c/Program Files/Python312");
+        let sm_dir = pfx.join("pfx/drive_c/ProgramData/Microsoft/Windows/Start Menu/Programs");
+        fs::create_dir_all(&vlc_dir).unwrap();
+        fs::create_dir_all(&py_dir).unwrap();
+        fs::create_dir_all(&sm_dir).unwrap();
+        let vlc_exe = vlc_dir.join("vlc.exe");
+        let pyw_exe = py_dir.join("pythonw.exe");
+        fs::write(&vlc_exe, b"MZ").unwrap();
+        fs::write(&pyw_exe, b"MZ").unwrap();
+
+        // Name the reset shortcut so it sorts alphabetically BEFORE the main VLC shortcut.
+        fs::write(
+            sm_dir.join("00 VLC media player - reset preferences and cache files.lnk"),
+            make_lnk(
+                r"C:\Program Files\VideoLAN\VLC\vlc.exe",
+                "VLC media player",
+                r"C:\Program Files\VideoLAN\VLC",
+                Some("--reset-config --reset-plugins-cache vlc://quit"),
+            ),
+        )
+        .unwrap();
+        fs::write(
+            sm_dir.join("01 VLC media player skinned.lnk"),
+            make_lnk(
+                r"C:\Program Files\VideoLAN\VLC\vlc.exe",
+                "VLC media player skinned",
+                r"C:\Program Files\VideoLAN\VLC",
+                Some("-Iskins"),
+            ),
+        )
+        .unwrap();
+        fs::write(
+            sm_dir.join("ZZ VLC media player.lnk"),
+            make_lnk(
+                r"C:\Program Files\VideoLAN\VLC\vlc.exe",
+                "VLC media player",
+                r"C:\Program Files\VideoLAN\VLC",
+                None,
+            ),
+        )
+        .unwrap();
+        // Python IDLE shortcut passes a quoted script path with spaces.
+        fs::write(
+            sm_dir.join("IDLE (Python 3.12 64-bit).lnk"),
+            make_lnk(
+                r"C:\Program Files\Python312\pythonw.exe",
+                "IDLE (Python 3.12 64-bit)",
+                r"C:\Program Files\Python312",
+                Some(r#""C:\Program Files\Python312\Lib\idlelib\idle.pyw""#),
+            ),
+        )
+        .unwrap();
+
+        let shortcuts = discover_shortcut_entries(&pfx, SystemTime::now());
+        assert_eq!(shortcuts.len(), 2);
+        let vlc = shortcuts.iter().find(|s| s.executable == vlc_exe).expect("vlc shortcut");
+        assert!(vlc.args.is_empty(), "plain VLC shortcut must beat --reset-config, got {:?}", vlc.args);
+        let idle = shortcuts.iter().find(|s| s.executable == pyw_exe).expect("idle shortcut");
+        assert_eq!(idle.args, vec![r"C:\Program Files\Python312\Lib\idlelib\idle.pyw"]);
     }
 
     #[test]

@@ -4748,8 +4748,8 @@ DRILLS = [
         "compat-a-store-app-starts-what-its-package-names",
         "An app from the Microsoft Store starts the program that its package names, not one with a fitting name",
         "crates/neodesk-compat/src/pkgmgr.rs",
-        "            named_by_package = Some(shortcut.executable.clone());",
-        "            named_by_package = None;",
+        "    let primary = named_by_package\n        .or_else(",
+        "    let _ = named_by_package;\n    let primary = None\n        .or_else(",
         (CARGO, "test", "-p", "neodesk-compat", "--locked", "--lib", "old_shortcut_tests"),
         r"a_store_app_starts_the_program_that_its_package_names",
     ),
@@ -4833,6 +4833,48 @@ DRILLS = [
             "rom::tests::path_hints_require_whole_words_prefer_closest_folder_and_yield_to_disc_content",
         ),
         r"path_hints_require_whole_words_prefer_closest_folder_and_yield_to_disc_content",
+    ),
+    Drill(
+        "compat-choco-gui-shortcut-beats-cli-command",
+        "a GUI Start Menu shortcut (7zFM, Git GUI, Python IDLE) beats a CLI command binary for the launcher (#515)",
+        "crates/neodesk-compat/src/pkgmgr.rs",
+        "    let active_pool: Vec<(&DiscoveredCandidate, Option<&pe::PeInfo>)> = if gui_shortcuts.is_empty() {\n"
+        "        inspected.iter().map(|(c, i)| (*c, i.as_ref())).collect()\n"
+        "    } else {\n"
+        "        gui_shortcuts\n"
+        "    };",
+        "    let _ = &gui_shortcuts;\n"
+        "    let active_pool: Vec<(&DiscoveredCandidate, Option<&pe::PeInfo>)> =\n"
+        "        inspected.iter().map(|(c, i)| (*c, i.as_ref())).collect();",
+        (
+            CARGO,
+            "test",
+            "-p",
+            "neodesk-compat",
+            "--locked",
+            "--lib",
+            "pkgmgr::primary_launcher_selection_tests",
+        ),
+        r"git_selects_gui_shortcut_and_keeps_git_cli_shim",
+    ),
+    Drill(
+        "compat-shortcut-prefers-plain-entry-and-keeps-args",
+        "Start Menu shortcut discovery prefers the plain shortcut (VLC) and keeps quoted args (Python IDLE) (#515)",
+        "crates/neodesk-compat-core/src/prefix.rs",
+        "                if key < occupied.get().0 {\n"
+        "                    occupied.insert((key, candidate));\n"
+        "                }",
+        "                let _ = (&key, candidate);",
+        (
+            CARGO,
+            "test",
+            "-p",
+            "neodesk-compat-core",
+            "--locked",
+            "--lib",
+            "prefix::tests::shortcut_discovery_prefers_plain_shortcut_and_preserves_quoted_args",
+        ),
+        r"shortcut_discovery_prefers_plain_shortcut_and_preserves_quoted_args",
     ),
 ]
 
